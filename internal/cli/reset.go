@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/githubclient"
+	"github.com/tsukumogami/niwa/internal/guardrail"
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -63,6 +65,10 @@ ended. For a damaged record the refusal names the file and what to do about it.
 With or without --force, reset refuses while a Claude Code process of one of
 the instance's sessions is still running, which can outlast the session's
 stop, or when the running processes can't be listed to check for one.
+
+With or without --force, reset refuses when the workspace configuration holds
+plaintext secrets and comes from a public GitHub repository, or when niwa
+can't tell from its snapshot marker whether it does.
 
 Before anything else, reset places its caller as niwa destroy does, and
 --force doesn't reach that check. A person at a terminal outside any agent
@@ -208,6 +214,14 @@ func runReset(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
 	cfg := result.Config
+
+	// The create below checks this config for plaintext secrets and would stop
+	// with the instance already gone, so the same check runs here first, and
+	// --force doesn't reach it. The create prints the check's warnings; here
+	// they are dropped.
+	if err := guardrail.CheckGitHubPublicRemoteSecrets(ctx, configDir, cfg, false, io.Discard, false); err != nil {
+		return err
+	}
 
 	// The authority record goes with the instance; which dispatch it
 	// belongs to is read now, so the record can come back from the root's

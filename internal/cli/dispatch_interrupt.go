@@ -19,11 +19,12 @@ var dispatchInterruptSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 
 // dispatchInterruptGrace is how long a signalled dispatch has to clean up
 // before niwa ends by the signal regardless. The git commands it stops take at
-// most gitWaitDelay (internal/workspace) once killed, and the rollback is local
-// work, so this is room for those with a margin, not for a stage that ignores
-// the signal. A workspace make whose clones take longer than this to remove is
-// cut off part way, as a second signal would cut it off. A variable so tests
-// can shorten it.
+// most five seconds: two for git's process group (StopGitGroup in
+// internal/mirror) and gitWaitDelay (internal/workspace) for its output. The
+// rollback is local work, so this is room for those with a margin, not for a
+// stage that ignores the signal. A workspace make whose clones take longer than
+// this to remove is cut off part way, as a second signal would cut it off. A
+// variable so tests can shorten it.
 var dispatchInterruptGrace = 10 * time.Second
 
 // dispatchInterruptExit is what the grace period ends with. A variable so a
@@ -70,12 +71,13 @@ func (e *dispatchInterruptedError) exit() {
 // finish or remove.
 //
 // The first signal also puts the default action back, so a second one ends
-// niwa at once, as one did before this handler existed. And it starts a grace
-// period: not every stage of a dispatch watches the context (a setup script
-// runs to its end), and a caller that sends one TERM and waits must not wait on
-// such a stage, so if the dispatch hasn't released the handler within
-// dispatchInterruptGrace of the signal, niwa ends by the signal there and then,
-// cleaned up or not, as it did before.
+// niwa at once, as one did before this handler existed; a git helper that
+// ignores SIGTERM can outlive that. And it starts a grace period: not every
+// stage of a dispatch watches the context (a setup script runs to its end), and
+// a caller that sends one TERM and waits must not wait on such a stage, so if
+// the dispatch hasn't released the handler within dispatchInterruptGrace of the
+// signal, niwa ends by the signal there and then, cleaned up or not, as it did
+// before.
 //
 // release stops listening and stops the grace period. A signal that arrives as
 // it runs still cancels the context, so after release ctx.Err() says whether

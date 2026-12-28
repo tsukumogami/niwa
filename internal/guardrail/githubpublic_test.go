@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,7 +101,7 @@ func TestCheckGitHubPublicRemoteSecretsOriginPrivateUpstreamPublic(t *testing.T)
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	var stderr bytes.Buffer
 
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err == nil {
 		t.Fatalf("expected guardrail error, got nil")
 	}
@@ -132,7 +133,7 @@ func TestCheckGitHubPublicRemoteSecretsHidesUserInformation(t *testing.T) {
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	for _, allow := range []bool{false, true} {
 		var warned bytes.Buffer
-		err := CheckGitHubPublicRemoteSecrets(childoutput.Apart(context.Background()), dir, cfg, allow, &warned)
+		err := CheckGitHubPublicRemoteSecrets(childoutput.Apart(context.Background()), dir, cfg, allow, &warned, true)
 		text := fmt.Sprint(err, warned.String())
 		if !strings.Contains(text, " https://github.com/acme/tools.git") || strings.Contains(text, "made-up") {
 			t.Errorf("allowed %v: the text is %q", allow, text)
@@ -147,7 +148,7 @@ func TestCheckGitHubPublicRemoteSecretsAllowsPlaintextOneShot(t *testing.T) {
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	var stderr bytes.Buffer
 
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, true, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, true, &stderr, true)
 	if err != nil {
 		t.Fatalf("expected nil error when flag is set, got: %v", err)
 	}
@@ -177,7 +178,7 @@ func TestCheckGitHubPublicRemoteSecretsNoGitTree(t *testing.T) {
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	var stderr bytes.Buffer
 
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err != nil {
 		t.Fatalf("expected nil error on missing git tree, got: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestCheckGitHubPublicRemoteSecretsOnlyWalksSecretsTables(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err == nil {
 		t.Fatal("expected guardrail error, got nil")
 	}
@@ -246,7 +247,7 @@ func TestCheckGitHubPublicRemoteSecretsGithubEnterpriseNotFlagged(t *testing.T) 
 
 			cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 			var stderr bytes.Buffer
-			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 			if err != nil {
 				t.Fatalf("non-github remote %s must not trigger guardrail; got: %v", url, err)
 			}
@@ -270,7 +271,7 @@ func TestCheckGitHubPublicRemoteSecretsGithubComCaseInsensitive(t *testing.T) {
 
 			cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 			var stderr bytes.Buffer
-			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 			if err == nil {
 				t.Fatalf("case-variant GitHub URL %s must trigger guardrail", url)
 			}
@@ -290,7 +291,7 @@ func TestCheckGitHubPublicRemoteSecretsOneShotReevaluates(t *testing.T) {
 
 	// First call: flag on, expect pass with warning.
 	var stderr1 bytes.Buffer
-	if err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, true, &stderr1); err != nil {
+	if err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, true, &stderr1, true); err != nil {
 		t.Fatalf("first call with flag must succeed, got: %v", err)
 	}
 	if !strings.Contains(stderr1.String(), "warning:") {
@@ -301,7 +302,7 @@ func TestCheckGitHubPublicRemoteSecretsOneShotReevaluates(t *testing.T) {
 	// would have produced. No state may have been written on disk or
 	// in a process-level map.
 	var stderr2 bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr2)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr2, true)
 	if err == nil {
 		t.Fatal("second call without flag must re-fire the guardrail (one-shot contract)")
 	}
@@ -320,7 +321,7 @@ func TestCheckGitHubPublicRemoteSecretsNoSecretsClean(t *testing.T) {
 	cfg := newCfgWithResolvedSecret("API_KEY", "resolved-value")
 
 	var stderr bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err != nil {
 		t.Fatalf("clean all-vault config must pass, got: %v", err)
 	}
@@ -337,7 +338,7 @@ func TestCheckGitHubPublicRemoteSecretsNoRemotesSkipped(t *testing.T) {
 
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	var stderr bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err != nil {
 		t.Fatalf("no remotes must not produce an error, got: %v", err)
 	}
@@ -355,7 +356,7 @@ func TestCheckGitHubPublicRemoteSecretsNoPublicRemotesClean(t *testing.T) {
 
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	var stderr bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err != nil {
 		t.Fatalf("no public remotes must pass even with plaintext, got: %v", err)
 	}
@@ -381,7 +382,7 @@ func TestCheckGitHubPublicRemoteSecretsWalksClaudeEnvSecrets(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err == nil {
 		t.Fatal("expected guardrail error for claude.env.secrets plaintext")
 	}
@@ -421,7 +422,7 @@ func TestCheckGitHubPublicRemoteSecretsWalksRepoAndInstanceOverrides(t *testing.
 		},
 	}
 	var stderr bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err == nil {
 		t.Fatal("expected guardrail to catch repo/instance overrides")
 	}
@@ -443,7 +444,7 @@ func TestCheckGitHubPublicRemoteSecretsDeduplicatesRemotes(t *testing.T) {
 
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
 	var stderr bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err == nil {
 		t.Fatal("expected guardrail error")
 	}
@@ -479,7 +480,7 @@ func TestCheckGitHubPublicRemoteSecretsUnresolvedVaultURINotFlagged(t *testing.T
 		},
 	}
 	var stderr bytes.Buffer
-	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr)
+	err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, true)
 	if err != nil {
 		t.Fatalf("unresolved vault:// URI must pass the guardrail, got: %v", err)
 	}
@@ -603,8 +604,8 @@ func TestEnumerateGitHubRemotesRegexSamples(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.url, func(t *testing.T) {
-			if got := isGitHubPublicRemote(tc.url); got != tc.isGitHub {
-				t.Errorf("isGitHubPublicRemote(%q) = %v, want %v", tc.url, got, tc.isGitHub)
+			if _, got := gitHubRemote(tc.url); got != tc.isGitHub {
+				t.Errorf("gitHubRemote(%q) = %v, want %v", tc.url, got, tc.isGitHub)
 			}
 		})
 	}
@@ -616,8 +617,52 @@ func TestEnumerateGitHubRemotesRegexSamples(t *testing.T) {
 // top-level "guardrail skipped" warning.
 func TestEnumerateGitHubRemotesRejectsUnknownPath(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nope")
-	_, haveGit := EnumerateGitHubRemotes(dir)
+	_, haveGit, _ := EnumerateGitHubRemotes(dir)
 	if haveGit {
 		t.Error("expected haveGit=false for non-existent path")
+	}
+}
+
+// Every address the two patterns take counts, however the conversion of an
+// old checkout reads it, and each is named once and without its user.
+func TestEnumerateGitHubRemotesKeepsThePatterns(t *testing.T) {
+	dir := initGitRepo(t, t.TempDir())
+	addRemote(t, dir, "a", "GIT@GitHub.com:acme/one.git")
+	addRemote(t, dir, "b", "https://github.com/acme/.git")
+	addRemote(t, dir, "c", "https://made-up-user@github.com/acme/two.git")
+	addRemote(t, dir, "d", "https://other-user:made-up-word@github.com/acme/two.git")
+
+	matches, haveGit, err := EnumerateGitHubRemotes(dir)
+	if err != nil || !haveGit {
+		t.Fatalf("haveGit = %v, err = %v", haveGit, err)
+	}
+	want := []string{"GIT@GitHub.com:acme/one.git", "https://github.com/acme/.git", "https://github.com/acme/two.git"}
+	if !slices.Equal(matches, want) {
+		t.Errorf("matches = %q, want %q", matches, want)
+	}
+}
+
+// An origin git finds outside its list of remotes is a remote like any other:
+// the check goes by it and doesn't say it found none.
+func TestCheckGoesByAnOriginGitDoesntList(t *testing.T) {
+	for address, stops := range map[string]bool{
+		"https://github.com/acme/cfg.git":  true,
+		"https://git.example/acme/cfg.git": false,
+	} {
+		dir := initGitRepo(t, t.TempDir())
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "remotes"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "remotes", "origin"), []byte("URL: "+address+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, newCfgWithPlaintextSecret("API_KEY", "abcd1234"), false, &stderr, true)
+		if (err != nil) != stops {
+			t.Errorf("%s: err = %v, want a stop: %v", address, err, stops)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%s: the check printed:\n%s", address, stderr.String())
+		}
 	}
 }

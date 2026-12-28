@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -18,8 +17,9 @@ type disposableGitKey struct{}
 // call starts under it stops completely when ctx is done, its remote helper
 // included: under the mark each git process leads a session of its own, and
 // cancelling ctx sends SIGTERM to that whole process group, then SIGKILL a
-// second later. Without it, cancelling kills git alone, and an https fetch's
-// git-remote-https outlives it until its own connect timeout. It's the
+// second later to what is left of it, and the call returns once the group is
+// gone (see StopGitGroup). Without it, cancelling kills git alone, and an https
+// fetch's git-remote-https outlives it until its own connect timeout. It's the
 // mirror's side of workspace.WithDisposableGit, which sets both marks, so a
 // caller that cancels its context on SIGTERM, such as niwa dispatch, leaves
 // no mirror git process behind either. Every mirror call already runs with
@@ -83,61 +83,101 @@ func unattendedGit(ctx context.Context) (Unattended, bool) {
 	return u, ok
 }
 
-// gitKillDelay is how long a cancelled git process group has to end on
-// SIGTERM before it is sent SIGKILL; gitWaitDelay bounds the wait for its
-// output pipes after that, and is longer, so the group is killed first.
+// How long stopping a git process group can take. gitKillDelay is how long the
+// group has to end on SIGTERM before it is sent SIGKILL, and gitKilledWait how
+// long after that it is waited for. gitWaitDelay then bounds the wait for the
+// output pipes, which only a process that left the group can still hold.
+// Together they have to fit in the grace period of a signalled niwa
+// (dispatchInterruptGrace in internal/cli).
 const (
-	gitKillDelay = time.Second
-	gitWaitDelay = 3 * time.Second
+	gitKillDelay  = time.Second
+	gitKilledWait = time.Second
+	gitWaitDelay  = 3 * time.Second
 )
 
-// killGroup sends sig to the process group pgid leads. The tests replace it
-// to count the signals a cancelled command's group is sent.
-var killGroup = func(pgid int, sig syscall.Signal) error {
-	return syscall.Kill(-pgid, sig)
-}
+// gitGroupPoll is how often StopGitGroup looks whether the group is gone.
+const gitGroupPoll = 5 * time.Millisecond
 
-// makeDisposable sets cmd up as WithDisposableGit describes when ctx carries
-// the mark, and leaves it as exec.CommandContext made it otherwise. It
-// returns the function the caller runs once cmd's Wait has returned, however
-// it returned: it stops the delayed SIGKILL a cancel started, so a timer
-// left over from a git that already exited can never signal a process group
-// whose id the system has since given to another process. git's remote
-// helper holds its stderr open, and Wait waits up to gitWaitDelay for that
-// pipe, longer than gitKillDelay, so the SIGKILL still reaches a helper that
-// ignored the SIGTERM before Wait returns.
-func makeDisposable(ctx context.Context, cmd *exec.Cmd) (exited func()) {
-	if !disposableGit(ctx) {
-		return func() {}
-	}
-	var (
-		mu    sync.Mutex
-		timer *time.Timer
-		done  bool
-	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error {
-		// Setsid makes git's pid its process group id. TERM first, so git
-		// removes its lock files; KILL follows for anything that ignored it.
-		pgid := cmd.Process.Pid
-		err := killGroup(pgid, syscall.SIGTERM)
+// kill is syscall.Kill. The tests replace it to see the signals a stopped
+// group is sent, and to stand in for a group that behaves as none they can
+// start would.
+var kill = syscall.Kill
+
+// StopGitGroup stops the process group that the git process with id pgid
+// leads, and returns once no process of it is running: SIGTERM first, so git
+// removes its lock files, then SIGKILL, gitKillDelay later, for anything that
+// ignored it. It waits at most gitKilledWait more, whatever the group does. An
+// error is the SIGTERM's; os.ErrProcessDone means there was no group left.
+//
+// It is meant for the Cancel of an exec.Cmd that leads a session of its own.
+// Wait on such a command doesn't return before Cancel has, so whoever ran git,
+// and with it niwa, doesn't go on while a helper of git's still runs. Only
+// niwa's own end cuts it short: a second Ctrl-C ends niwa at once, and a helper
+// that ignores SIGTERM can outlive that. And Cancel runs only until Wait has
+// seen git end: a helper left by a git that ended before the cancel isn't
+// signalled, since the group's id is no longer known to be git's.
+//
+// On Linux a process that has ended counts as part of the group until its
+// parent has waited for it, and no signal tells it from a running one. For a
+// helper that git left behind that parent is normally the system's first
+// process, so in a container whose first process waits for no one even a normal
+// stop takes the whole two seconds.
+//
+// The group's id can't pass to another process while git hasn't been waited
+// for or a process of the group is left. Once both are over it can, so nothing
+// is sent after a look that found the group gone, or found a process under
+// git's own id again after git had been waited for. Only an id given away
+// and taken again between two looks, gitGroupPoll apart, goes unnoticed.
+func StopGitGroup(pgid int) error {
+	if err := kill(-pgid, syscall.SIGTERM); err != nil {
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}
-		mu.Lock()
-		if !done {
-			timer = time.AfterFunc(gitKillDelay, func() { _ = killGroup(pgid, syscall.SIGKILL) })
-		}
-		mu.Unlock()
 		return err
 	}
-	cmd.WaitDelay = gitWaitDelay
-	return func() {
-		mu.Lock()
-		done = true
-		if timer != nil {
-			timer.Stop()
-		}
-		mu.Unlock()
+	reaped := false
+	if groupEnds(pgid, gitKillDelay, &reaped) {
+		return nil
 	}
+	_ = kill(-pgid, syscall.SIGKILL)
+	groupEnds(pgid, gitKilledWait, &reaped)
+	return nil
+}
+
+// groupEnds reports whether the process group git led under pgid is gone
+// within limit. reaped is set once git has been waited for, and is carried
+// from one call to the next.
+//
+// A group counts as there only while signal 0 reaches it. ESRCH says it has no
+// process. EPERM says it has none niwa may signal, so neither the SIGKILL nor
+// more waiting would do anything: on macOS that is a group whose processes
+// have all ended and not all been waited for, where Linux reports success
+// until they are.
+func groupEnds(pgid int, limit time.Duration, reaped *bool) bool {
+	for deadline := time.Now().Add(limit); ; time.Sleep(gitGroupPoll) {
+		if kill(-pgid, 0) != nil {
+			return true
+		}
+		if errors.Is(kill(pgid, 0), syscall.ESRCH) {
+			*reaped = true
+		} else if *reaped {
+			// A new process has git's id, so the group is another one.
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+	}
+}
+
+// makeDisposable sets cmd up as WithDisposableGit describes when ctx carries
+// the mark, and leaves it as exec.CommandContext made it otherwise.
+func makeDisposable(ctx context.Context, cmd *exec.Cmd) {
+	if !disposableGit(ctx) {
+		return
+	}
+	// Setsid makes git's pid its process group id.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return StopGitGroup(cmd.Process.Pid) }
+	cmd.WaitDelay = gitWaitDelay
 }
