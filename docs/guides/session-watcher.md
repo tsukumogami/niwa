@@ -1151,7 +1151,7 @@ own state word instead of a word listed here.
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it (a permission prompt that follows another is a dialog of its own, and one niwa can't tell from the last starts the time again), or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
-| `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, or stopped with a turn run since the act began, so the act's outcome is lost; no attempt is counted |
+| `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, or stopped after a turn that began since and ended by itself, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
 | `stopped-on-purpose` | `leave` | somebody stopped the session with `niwa stop`, and nobody has taken it up again since with a turn typed in it, an answer to a permission prompt, `niwa retask` or `niwa resume`; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `release-unknown` | `cant-tell` | somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped |
@@ -1654,8 +1654,9 @@ never left behind to be read as an outcome a restart lost.
 is an act a restart lost. When the session reads as stopped, it is owed a
 wake built from `in_flight` and its transcript's last turn; when that turn
 can't be read, the wake carries the time of this pass instead. When the session
-is running, or its transcript shows a turn since `in_flight`, nothing is owed:
-the line is `cant-tell` with `outcome-lost`, and no attempt is counted.
+is running, or it holds no `pending_wake` yet and its transcript shows a turn
+since `in_flight` and ends on one the model ended itself, nothing is owed: the
+line is `cant-tell` with `outcome-lost`, and no attempt is counted.
 
 The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
@@ -1713,7 +1714,8 @@ is still owed a wake, whose act isn't settled, or whose state file can't be
 read. Another instance made at the same path doesn't count: when its
 `.niwa/authority.json` names another dispatch than the session's marker, the
 marker and the state file go. A session that goes on under a new id keeps its
-dispatch, so it isn't taken for another one.
+dispatch, so it isn't taken for another one. While an act is under way, both
+stay whatever became of the instance.
 
 **What this doesn't cover.**
 
@@ -1737,7 +1739,10 @@ dispatch, so it isn't taken for another one.
   made it, or if the marker names no dispatch.
 - A state file that can't be read counts as an act under way, so a newer niwa
   doesn't replace the running watcher while the file is there. The refusal names
-  the file.
+  the file. Look at the session it is named after first: whether niwa cut it
+  off is what the file would have said. Once that session's work is safe, delete
+  the file; the watcher then keeps nothing for it, and the next niwa command can
+  replace the watcher.
 
 ### The same prompt, and no other
 

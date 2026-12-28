@@ -134,8 +134,8 @@ const PendingWakeMaxAge = 24 * time.Hour
 // when no marker is there, so whoever writes it keeps the marker and this file
 // for as long as it stands, also for a session that is gone or finished.
 // Both go once the instance's folder is gone, or another dispatch's instance is
-// at its path, and a pass reads the session finished or gone, since nothing is
-// left to protect then; a look at the folder that fails for any other reason
+// at its path, and a pass reads the session finished or gone with no act under
+// way, since nothing is left to protect then; a look at the folder that fails for any other reason
 // leaves them.
 type DroppedWake struct {
 	StoppedAt time.Time `json:"stopped_at"`

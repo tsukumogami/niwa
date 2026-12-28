@@ -567,6 +567,27 @@ func TestAMarkedSessionGoesWhenItsInstanceIsRetaken(t *testing.T) {
 	}
 }
 
+// An act whose outcome isn't settled keeps the session although no act is under
+// way, as when the pass that would have settled it couldn't write the state.
+func TestAnUnsettledActKeepsTheSession(t *testing.T) {
+	h, _ := newMarkHarness(t, delivered)
+	marker := func() Marker {
+		ms, errs := ReadMarkers(hostdir.ObserverWatchedDir(h.home))
+		if len(ms) != 1 || len(errs) != 0 {
+			t.Fatalf("markers %v, %v", ms, errs)
+		}
+		return ms[0]
+	}
+	h.seed(t, UnstickState{InFlight: armAt})
+	if !h.w.keepsWatching(marker()) {
+		t.Fatal("a session with an unsettled act was let go")
+	}
+	h.seed(t, UnstickState{})
+	if h.w.keepsWatching(marker()) {
+		t.Fatal("a session with nothing owed was kept")
+	}
+}
+
 // An act still under way when the instance goes writes its outcome first, so no
 // state is left behind with no marker.
 func TestAnActUnderWayLeavesNoStateBehind(t *testing.T) {
@@ -593,9 +614,10 @@ func TestAnActUnderWayLeavesNoStateBehind(t *testing.T) {
 	}
 }
 
-// An act a restart lost is owed nothing once a turn ran after it began: its
-// wake arrived. Anything less than a turn leaves the stop possible.
-func TestALostActOwesNothingAfterATurn(t *testing.T) {
+// An act a restart lost is owed nothing once a turn that began after it has
+// ended by itself. Anything less leaves it possible that a stop cut the session
+// off: the act's own, or a second one after its wake.
+func TestALostActOwesNothingAfterATurnEnded(t *testing.T) {
 	turn := []string{laterTurn[0], strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)}
 	seeded := func(t *testing.T) *actHarness {
 		h, _ := newMarkHarness(t, delivered)
@@ -615,14 +637,24 @@ func TestALostActOwesNothingAfterATurn(t *testing.T) {
 			t.Fatalf("markers %v, a state %v, an outcome-lost line %v", ids, exists(statePath(h)), lost(t, h))
 		}
 	})
-	t.Run("a turn, stopped", func(t *testing.T) {
+	t.Run("a turn that ended, stopped", func(t *testing.T) {
 		h := seeded(t)
-		h.add(t, laterTurn...)
+		h.add(t, turn...)
 		h.stop()
 		pass(t, h.w)
 		h.wantNoMark(t)
 		if reqs := h.f.requests(); len(reqs) != 0 || !lost(t, h) {
 			t.Fatalf("requests = %+v, an outcome-lost line %v", reqs, lost(t, h))
+		}
+	})
+	t.Run("a turn cut off, stopped", func(t *testing.T) {
+		h := seeded(t)
+		h.add(t, laterTurn...)
+		h.stop()
+		pass(t, h.w)
+		h.waitAct(t)
+		if reqs := h.f.requests(); len(reqs) != 1 || !reqs[0].Finish || reqs[0].TurnID != "turn-2" {
+			t.Fatalf("requests = %+v, want the owed wake of the turn cut off", reqs)
 		}
 	})
 	t.Run("no turn, finished", func(t *testing.T) {

@@ -725,7 +725,7 @@ func observerInstanceRetaken(m observe.Marker) bool {
 		return false
 	}
 	rec, found, err := workspace.ReadAuthorityRecord(m.Instance)
-	return err == nil && found && authority.ValidDispatchID(rec.DispatchID) && rec.DispatchID != m.DispatchID
+	return err == nil && found && rec.DispatchID != m.DispatchID
 }
 
 // movedRecordedID is the id niwa's records have m's session by when they don't

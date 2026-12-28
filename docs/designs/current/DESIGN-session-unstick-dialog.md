@@ -239,7 +239,8 @@ start time) to the session's state file, and when it drains the outcome it
 writes the attempt or the pending wake. A restart that finds `in_flight` with
 no outcome reads the session: stopped means a pending wake (the one
 pass already wrote from the drained result, or, if the restart came first,
-one built from `in_flight`'s time and the transcript's last turn id), running means the
+one built from `in_flight`'s time and the transcript's last turn id); running,
+or stopped after a turn that began since and ended by itself, means the
 outcome was lost and the line is `cant-tell`, `outcome-lost`, with no attempt
 counted. The queue itself isn't kept; on shutdown the context is cancelled,
 retask returns early with the worker stopped, and the next start finds
@@ -585,8 +586,8 @@ the result carries `StoppedAt` and `TurnID` when the stop reached `PreWake`
 does); the
 actor sends the result on its one outcome channel, and the next pass drains
 it and, when the session was stopped but no wake delivered, writes them as
-`pending_wake`. A restart before that drain finds only `in_flight`, and
-builds the pending wake from `in_flight`'s time and the transcript's last
+`pending_wake`. A restart before that drain finds only `in_flight`, and,
+unless a turn has run since and ended by itself, builds the pending wake from `in_flight`'s time and the transcript's last
 turn id: the turn id is what the finish check matches on, and the earlier
 time only makes the 24-hour drop come sooner. For a pending
 wake (`Finish` true) the request carries `pending_wake`'s stop time and turn

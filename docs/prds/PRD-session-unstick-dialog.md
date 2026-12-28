@@ -258,8 +258,8 @@ treat the next 30 minutes as a person being present.
   held), refusals after it (for example `settle-timeout`), a started copy, and
   `wake-unconfirmed`. An act the observer began but whose outcome it never
   recorded, because it restarted mid-act, is read at the next start: a
-  stopped session gets a pending wake (R15), and a running one is recorded as
-  `cant-tell` with `outcome-lost` and counts no attempt.
+  stopped session gets a pending wake (R15), and a running one, or one whose
+  turn since the act began has ended by itself, is recorded as `cant-tell` with `outcome-lost` and counts no attempt.
 - **R15.** When an act stopped the session but no wake was delivered, the
   observer keeps a pending wake for it. Each later pass wakes it in place with
   the same message, through retask's path for a stopped session, after
