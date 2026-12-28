@@ -655,7 +655,8 @@ var sharedParts = map[string]parts{
 			GoneWorktreeRemover.RemoveWorktree IsPIDAlive IsProcessAlive ListIgnoredFiles
 			ListSessionLifecycleStates LiveAt NewSessionID NewSessionLifecycleState NewUUID PIDStartedAt
 			PIDStartTime PPIDChain ReadAttachState ReadSessionLifecycleState
-			RemoveAttachState ReserveID SessionLifecycleState.EffectiveBranchName
+			RemoveAttachState ReserveID SessionLifecycleState.EffectiveBranchName ShownName SubmodulePaths
+			UnseenInSubmodules
 			ValidateRecordFields ValidClaudeSessionID ValidRecordBranchName ValidSessionID
 			WorktreeFingerprint.Diff WorktreeUnchanged WriteAttachState WriteSessionLifecycleState`,
 		was: map[string]string{

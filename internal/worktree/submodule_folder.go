@@ -1,4 +1,4 @@
-package workspace
+package worktree
 
 import (
 	"errors"
@@ -68,9 +68,9 @@ func UnseenInSubmodules(treeDir string, submodules []string) ([]string, error) {
 	return out, nil
 }
 
-// parseSubmodulePaths is the path of each submodule in git ls-files -s -z output,
+// SubmodulePaths is the path of each submodule in git ls-files -s -z output,
 // "<mode> <object> <stage>\t<path>" per record.
-func parseSubmodulePaths(out string) []string {
+func SubmodulePaths(out string) []string {
 	var paths []string
 	for _, rec := range strings.Split(out, "\x00") {
 		if entry, p, ok := strings.Cut(rec, "\t"); ok && strings.HasPrefix(entry, "160000 ") {

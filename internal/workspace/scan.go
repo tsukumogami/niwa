@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // LossKind enumerates categories of work that would be lost when the
@@ -94,7 +95,7 @@ type Loss struct {
 	// its working tree's root; empty for every other kind.
 	Files []string
 	// Unseen marks an untracked finding whose Files git's status says nothing
-	// of (UnseenInSubmodules).
+	// of (worktree.UnseenInSubmodules).
 	Unseen bool
 	// Commits are the commits a finding about a branch or a detached HEAD
 	// is for, newest first, set only by a scan WithCommits. Some may have
@@ -524,11 +525,11 @@ func scanWorkingTree(treeDir, treePath, repo, name string, nested map[string]boo
 	if len(unseen) > 0 {
 		shown := make([]string, len(unseen))
 		for i, p := range unseen {
-			shown[i] = ShownName(p)
+			shown[i] = worktree.ShownName(p)
 		}
 		losses = append(losses, Loss{
 			Kind:   LossUntracked,
-			Detail: UnseenLead + ": " + someFiles(shown),
+			Detail: worktree.UnseenLead + ": " + someFiles(shown),
 			Path:   treePath,
 			Files:  unseen,
 			Unseen: true,
@@ -581,13 +582,13 @@ func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked []string, err 
 	return dirty, untracked, nil
 }
 
-// scanUnseen is UnseenInSubmodules with the submodules git lists in the index.
+// scanUnseen is worktree.UnseenInSubmodules with the submodules git lists in the index.
 func scanUnseen(cfg scanConfig, treeDir string) ([]string, error) {
 	idx, err := gitOutput(cfg, treeDir, "ls-files", "-s", "-z")
 	if err != nil {
 		return nil, err
 	}
-	return UnseenInSubmodules(treeDir, parseSubmodulePaths(idx))
+	return worktree.UnseenInSubmodules(treeDir, worktree.SubmodulePaths(idx))
 }
 
 // parsePorcelainV1Z splits `git status --porcelain=v1 -z` output: each entry

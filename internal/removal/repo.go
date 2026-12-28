@@ -15,7 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/testhook"
-	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // maxNamed bounds how many paths or refs one check names in its evidence;
@@ -1041,7 +1041,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		keepFiles(&w.untracked, "untracked files", untrackedShown, untrackedPaths)
 	}
 	if len(unseenShown) > 0 {
-		keepFiles(&w.untracked, workspace.UnseenLead, unseenShown, unseenPaths)
+		keepFiles(&w.untracked, worktree.UnseenLead, unseenShown, unseenPaths)
 	}
 	if len(ignoredShown) > 0 {
 		keepFiles(&w.untracked, "git-ignored files counted as unique", ignoredShown, ignoredPaths)
