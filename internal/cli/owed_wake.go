@@ -109,12 +109,10 @@ func repairWith(names []string) string {
 
 // moveOut is the way on for the directories names while niwa can't tell what is
 // owed for them and nothing can be repaired. No command removes them, and nobody is
-// told to delete one that may hold the work a session was stopped in. With the folder
-// away, a later pass can drop the session's record, destroy --workspace does, and
-// niwa resume makes a new instance in its place. So the move can be undone only until
-// one of them ran.
+// told to delete one that may hold the work a session was stopped in. The move can't be
+// relied on to be undone: moving the folder back doesn't bring the wake back.
 func moveOut(names []string) string {
-	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but gives up waking or resuming a session there; until the next niwa command, moving back to the old path undoes that" + cloneAdvice
+	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but gives up waking or resuming a session there" + cloneAdvice
 }
 
 // mayBeNext are the folders under the root that may be the one a session worked in as
@@ -290,11 +288,10 @@ func namedFirst(what, dir string, found []removalpass.PreflightItem) []removalpa
 }
 
 // looseWakes are the wakes owed for directories niwa doesn't list. When there is
-// one, names has every directory that is in the way, by the names the reasons give,
-// and at has them as onDisk gives them.
+// one, at has every directory that is in the way, by the names onDisk gives them.
 type looseWakes struct {
-	items     []removalpass.PreflightItem
-	names, at []string
+	items []removalpass.PreflightItem
+	at    []string
 }
 
 // unlistedWakes asks for the owed wakes of the directories unlisted.
@@ -311,7 +308,6 @@ func unlistedWakes(workspaceRoot string, unlisted []string) looseWakes {
 		}
 		// A half-removed instance blocks only while something is owed for it.
 		if len(items) > 0 || !workspace.IsLeftoverShape(at) {
-			found.names = append(found.names, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
 			found.at = append(found.at, onDisk(at))
 		}
 	}
@@ -350,7 +346,7 @@ func (w wholeWakes) way(lead string) string {
 		ways = append(ways, lead+owedWakeWay(w.root, w.owing, w.items))
 	}
 	if len(w.loose.items) > 0 {
-		ways = append(ways, unlistedWakeWay(w.loose.names))
+		ways = append(ways, unlistedWakeWay(w.loose.at))
 	}
 	unread, others := mayBeNext(w.root, w.stopping(), w.loose.at)
 	next := askedNext(append(folderNames(w.stopping()), w.loose.at...), append(others, unread...))

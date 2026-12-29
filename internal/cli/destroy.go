@@ -384,8 +384,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	}
 
 	// An earlier removal's leftovers are finished under the lock before any
-	// judgment, and a marker or .niwa/ that can't be used is kept with the
-	// way out by hand.
+	// judgment, and a directory whose marker or .niwa/ can't be used is kept.
 	if err := markerUnreadableError(instanceDir); err != nil {
 		return err
 	}

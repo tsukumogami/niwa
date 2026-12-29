@@ -1412,9 +1412,9 @@ up the wake. The destroy that follows removes the session's record with the root
 while the workspace stands, `niwa reap`, or another command that reaps, can drop the
 record of a session Claude Code no longer lists. `niwa resume` doesn't look for the
 folder where it is now: it makes a new instance at the old path, without the work that
-was never pushed. Until one of them has run, moving the folder back to where it was
-undoes the move. Before you move it, make its clones independent as above, because they
-can't read their history once the mirrors are gone.
+was never pushed. Moving the folder back doesn't bring the wake back. Before you move
+it, make its clones independent as above, because they can't read their history once the
+mirrors are gone.
 A linked git worktree in the folder needs `git worktree repair` with its new path, run
 in the clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what
@@ -1435,18 +1435,20 @@ see. There's no need to remove a directory.
 
 Such a directory may also be an instance that somebody renamed and whose state is gone
 or can't be read. So it stays as well while a wake is owed for work in a folder of the workspace
-that is gone. The reason names the session and that folder. This holds for every
+that is gone. That can end without a niwa command, so don't rename such a folder. The
+reason names the session and the folder that is gone. This holds for every
 directory niwa doesn't list, since niwa can't tell which one it was, and also when the
 folder is gone because you removed it. The exception is a [half-removed
 instance](half-made-and-half-removed.md) with nothing left but an empty `.niwa/`: it
 has nothing to lose. `niwa reap` finishes it even while a wake is owed. Running `niwa destroy`
 again finishes it too, unless its own session is still owed a wake.
 
-An instance whose folder somebody renamed by hand is still kept, because its own
-state holds the old path until the next `niwa apply`. After that apply, niwa finds
-only what names the new path. To have the session go on, rename the folder back
-first: resuming looks for the old path. A renamed instance whose state can't be read
-is kept like a directory that niwa doesn't list. A copy of an
+Don't rename the folder of an instance whose session is owed a wake: niwa may stop
+keeping it. Until the next `niwa apply`, niwa still looks for the instance under its old
+path too, which its own state holds. After that apply, niwa finds only what names the new
+path. To have the session go on, rename the folder back first: resuming looks for the old
+path. For a renamed instance whose state can't be read, the same goes as for a directory
+that niwa doesn't list. A copy of an
 instance holds the original's path in its state, so a wake owed for the original
 keeps both until the next `niwa apply` in the copy.
 

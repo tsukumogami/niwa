@@ -612,7 +612,7 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 		if err := recoverAside(c.InstancePath); err != nil {
 			return unfinished(err)
 		}
-		// The marker and .niwa/ are usable or the way out is by hand, and an
+		// The marker and .niwa/ are usable or the refusal says how to go on, and an
 		// earlier removal's staged remains and begun worktree removals are
 		// finished, all before any judgment.
 		if err := markerUnreadableError(c.InstancePath); err != nil {
@@ -1035,17 +1035,17 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// Neither --discard-unpushed nor --confirm waives it. What can't be told adds
 	// no reason to a cleanup that is refused already: what stopped the check may be
 	// what refused it, and running cleanup again asks afresh. But the ways on from a
-	// wake that counts name what a person can repair of it, and the repair first:
-	// the removal could lose that wake too.
+	// wake that counts offer a removal that could lose that wake too, so they name it
+	// first, and the repair where there is one.
 	checkOwedWakes := func() {
 		refused := b.blocked()
-		var items, repairs []removalpass.PreflightItem
+		var items, untold []removalpass.PreflightItem
 		hidden := ""
 		for _, it := range removalpass.OwedWakeItems(root, dir) {
 			if !refused || it.Answer != clidoc.AnswerCouldNotCheck {
 				items = append(items, it)
-			} else if it.Repair {
-				repairs = append(repairs, it)
+			} else {
+				untold = append(untold, it)
 				hidden += "; " + it.Reason
 			}
 		}
@@ -1053,7 +1053,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			// The ways on are for all of them, so they come once, after the last.
 			way := ""
 			if i == len(items)-1 {
-				way = hidden + "; " + owedWakeWay(root, []string{dir}, append(slices.Clone(items), repairs...))
+				way = hidden + "; " + owedWakeWay(root, []string{dir}, append(slices.Clone(items), untold...))
 			}
 			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed%s", c.InstanceName, it.Reason, way)
 		}

@@ -123,9 +123,8 @@ func TestOwedWake_TwoReasons(t *testing.T) {
 }
 
 // Cleanup refused for something else gives no line of its own to a wake it can't
-// tell. But while a person can repair what hides that wake, the advice for a wake
-// that counts names the record and its repair before the removal, and with nothing
-// to repair it is the advice for that wake alone.
+// tell. But the advice for a wake that counts offers a removal that would lose that
+// one too, so it names what hides it first, and the repair where there is one.
 func TestCleanup_ARepairComesBeforeTheForceWhereItIsRefusedAlready(t *testing.T) {
 	const force = "niwa destroy --force st+alpha-1111aaaa from the workspace root, which deletes unpushed work in it too, so push or copy that out first"
 	for name, tc := range map[string]struct {
@@ -152,8 +151,9 @@ func TestCleanup_ARepairComesBeforeTheForceWhereItIsRefusedAlready(t *testing.T)
 					`{"type":"assistant","uuid":"call-1","cwd":"`+there+`"}`+"\n"+`{"type":"attachment"`+"\n")
 			},
 			reason: "a line of its transcript doesn't parse",
-			way: func(string) string {
-				return "; nothing was removed; a person can resume the session, or have the program that registered it launch it if it never ran, so that its work goes on, or remove the instance anyway with " + force
+			way: func(reason string) string {
+				return "; nothing was removed; " + reason +
+					"; a person can resume each session named above, or have the program that registered one launch it if it never ran, so that their work goes on, or remove the instance anyway with " + force
 			},
 		},
 	} {

@@ -162,7 +162,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
 	if !resetForce {
-		// An unreadable marker names its own way out, which is by hand.
+		// An unreadable marker names its own ways on.
 		if err := markerUnreadableError(instanceDir); err != nil {
 			return err
 		}

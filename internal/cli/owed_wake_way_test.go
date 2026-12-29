@@ -29,7 +29,7 @@ var (
 
 const (
 	// movesOut is the way past for a folder no command removes. It deletes nothing.
-	movesOut = "out of the workspace root, which deletes nothing but gives up waking or resuming a session there; until the next niwa command, moving back to the old path undoes that"
+	movesOut = "out of the workspace root, which deletes nothing but gives up waking or resuming a session there"
 	// deletesUnpushed goes with each command that removes an instance despite an owed
 	// wake.
 	deletesUnpushed = ", which deletes unpushed work in it too, so push or copy that out first"
@@ -205,13 +205,8 @@ func TestOwedWake_TheWayOutOfAnUnreadableState(t *testing.T) {
 
 			err, stderr := run(t, root, held)
 			want := []string{"repair that and run the same command again, or a person can move held " + movesOut, unshareFirst}
-			nots := []string{"destroy --force", "resume the session", "by hand"}
-			if name == "destroy" {
-				// Refused before the wakes are asked about, for the state alone.
-				want, nots = []string{"by hand"}, nots[:2]
-			}
 			out := assertWakeKept(t, err, stderr, want...)
-			for _, not := range nots {
+			for _, not := range []string{"destroy --force", "resume the session", "by hand", "undoes"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
 				}
@@ -219,25 +214,18 @@ func TestOwedWake_TheWayOutOfAnUnreadableState(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(held, "app", "README")); err != nil {
 				t.Errorf("part of the instance is gone: %v", err)
 			}
-			if name != "destroy" {
-				followMove(t, root, held, name == "destroy --workspace --force")
-			}
+			followMove(t, root, held, name == "destroy --workspace --force")
 		})
 	}
 }
 
 // followMove moves the folder at dir out of the workspace, as a refusal says, and
-// destroys the workspace, which goes then. Until that ran, moving the folder back
-// undoes it: the workspace is kept again.
+// destroys the workspace, which goes then. The folder stays where it was moved to.
 func followMove(t *testing.T, root, dir string, force bool) {
 	t.Helper()
 	chdirTo(t, root)
 	moved := moveAway(t, dir)
-	rename(t, moved, dir)
-	err, stderr := destroyWhole(t, root, force)
-	assertWakeKept(t, err, stderr, "a person can move "+filepath.Base(dir)+" "+movesOut, unshareFirst)
-	rename(t, dir, moved)
-	if err, stderr = destroyWhole(t, root, force); err != nil {
+	if err, stderr := destroyWhole(t, root, force); err != nil {
 		t.Fatalf("destroy --workspace once %s was moved out: %v\n%s", filepath.Base(dir), err, stderr)
 	}
 	assertDirGone(t, root)
@@ -632,16 +620,20 @@ func TestDestroyWorkspace_AProgramsHoldAnnouncesTheUnlistedFolder(t *testing.T) 
 func TestDestroyWorkspace_ADirectoryToMoveOutUnderAHoldingName(t *testing.T) {
 	root, held := owedPair(t)
 	oweWake(t, held, ownerSID)
-	writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
 	moved := filepath.Join(root, workspace.HoldingName("notes", "0a1b2c3d"))
 	rename(t, held, moved)
 	if err := os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)); err != nil {
 		t.Fatal(err)
 	}
-	err := owedWakesInWorkspace(root, nil)
-	if err == nil || !strings.Contains(err.Error(), "a person can move notes (or "+filepath.Base(moved)+", if it has that name)"+movedOut) {
-		t.Errorf("the refusal doesn't give both names of the directory: %v", err)
+	gives := func(when string) {
+		err := owedWakesInWorkspace(root, nil)
+		if err == nil || !strings.Contains(err.Error(), "a person can move notes (or "+filepath.Base(moved)+", if it has that name)"+movedOut) {
+			t.Errorf("%s, the refusal doesn't give both names of the directory: %v", when, err)
+		}
 	}
+	gives("with nothing to repair")
+	writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
+	gives("with a state file to repair")
 }
 
 // Whoever does what the refusal says about a job entry still finds the wake kept.

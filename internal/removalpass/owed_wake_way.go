@@ -17,7 +17,7 @@ import (
 // WakeWay is the two ways on from a wake that keeps a directory. Both are empty
 // when niwa can't read the directory's instance state or won't follow a link to
 // it: then no session can be resumed in it and no command removes it, and a person
-// does so by hand.
+// moves it out of the workspace root.
 type WakeWay struct {
 	// Resume is how the session's work goes on.
 	Resume string
