@@ -147,23 +147,15 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 			t.Error("the refusal wrote something")
 		}
 	})
-	// One that is gone comes to the same here, but git can't clone from it.
-	t.Run("a folder niwa can't look up", func(t *testing.T) {
-		if os.Getuid() == 0 {
-			t.Skip("root can look up every folder")
-		}
-		above := filepath.Join(t.TempDir(), "above")
-		must(t, os.MkdirAll(filepath.Join(above, "here"), 0o755))
-		t.Chdir(filepath.Join(above, "here"))
-		must(t, os.Chmod(above, 0))
-		defer os.Chmod(above, 0o755)
-		inst, err := niwa.PrepareInstance(t.Context(), opts)
-		must(t, err)
-		if inst.PermissionMode != "bypassPermissions" || inst.PermissionModeFrom != "workspace" {
-			t.Errorf("the mode is %q from %q", inst.PermissionMode, inst.PermissionModeFrom)
-		}
-		if said := limitWarning(t, inst); !strings.Contains(said, "which folder this program runs in") {
-			t.Errorf("the call warned %q", inst.Warnings)
+	// The limit lets the call go on, and then git can't clone from there.
+	t.Run("a folder that is gone", func(t *testing.T) {
+		gone := filepath.Join(t.TempDir(), "gone")
+		must(t, os.Mkdir(gone, 0o755))
+		t.Chdir(gone)
+		must(t, os.Remove(gone))
+		_, err := niwa.PrepareInstance(t.Context(), opts)
+		if err == nil || !strings.Contains(err.Error(), "cloning repo") {
+			t.Errorf("the call gave %v, want git's refusal to clone", err)
 		}
 	})
 }
