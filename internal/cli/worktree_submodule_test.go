@@ -777,6 +777,26 @@ func TestWorktreeSubmodule_TheCloneAndASubmoduleAreBothNamed(t *testing.T) {
 	}
 }
 
+// A worktree of the submodule that is still there keeps the repository for a file
+// git ignores: without the repository its folder is no checkout any more.
+func TestWorktreeSubmodule_AnIgnoredFileInAWorktreeOfTheSubmoduleKeeps(t *testing.T) {
+	w := newSubmoduleWorktree(t)
+	sub := w.checkOut(t, "sub")
+	store := revParse(t, sub, "--absolute-git-dir")
+	// With a configuration for each worktree the submodule's own work tree isn't
+	// named for the other one, which would keep it whatever it holds.
+	path := revParse(t, sub, "--show-toplevel")
+	passGit(t, sub, "config", "extensions.worktreeConfig", "true")
+	passGit(t, sub, "config", "--worktree", "core.worktree", path)
+	passGit(t, sub, "config", "--file", filepath.Join(store, "config"), "--unset", "core.worktree")
+	other := filepath.Join(w.root, "other")
+	passGit(t, sub, "worktree", "add", "-q", "--detach", other)
+	writeTestFile(t, filepath.Join(store, "info", "exclude"), "*.local\n")
+	writeTestFile(t, filepath.Join(other, "notes.local"), "notes\n")
+	w.deleteFolder(t)
+	w.refused(t, "notes.local")
+}
+
 // The submodules of another worktree that is gone keep that one, not this one.
 func TestWorktreeSubmodule_AnotherGoneWorktreeIsNoReason(t *testing.T) {
 	w := newSubmoduleWorktree(t)
