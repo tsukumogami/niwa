@@ -90,6 +90,7 @@ func waitForSession(ctx context.Context, q SettleQuestion) KeepWhy {
 	}
 	env := removal.NewProcessEnv(os.Getenv("PATH"), q.Open.Root)
 	helpers := q.helpers()
+	again := true
 	for {
 		l := ListProcessesFunc(ctx, env)
 		if err := ctx.Err(); err != nil {
@@ -102,15 +103,19 @@ func waitForSession(ctx context.Context, q SettleQuestion) KeepWhy {
 			}
 			return FailedWhy(reason)
 		}
-		own, foreign := q.using(l, helpers)
+		own, gone, foreign := q.using(l, helpers)
 		if foreign != "" {
 			return HeldWhy(foreign)
 		}
-		if len(own) == 0 {
-			return KeepWhy{}
-		}
 		left := time.Until(until)
-		if left <= 0 {
+		switch {
+		case len(own) == 0 && gone && again:
+			// A process that runs can read as gone while it starts another
+			// program, so one that is still listed gets a second look.
+			again, left = false, max(left, time.Millisecond)
+		case len(own) == 0:
+			return KeepWhy{}
+		case left <= 0:
 			return HeldWhy(own[0].outlasted(time.Since(start)))
 		}
 		select {
@@ -156,8 +161,9 @@ func (s settling) outlasted(waited time.Duration) string {
 
 // using sorts the processes of l that use q's folders: own are the ones to wait
 // for, and foreign is the reason to keep for the first that isn't known to be
-// the session's. One that has exited since it was listed is neither.
-func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (own []settling, foreign string) {
+// the session's. One that has exited since it was listed is neither, and sets
+// gone.
+func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (own []settling, gone bool, foreign string) {
 	seen := map[int]bool{}
 	look := func(p removal.Process, dir, name string, keeps bool) {
 		if seen[p.PID] || foreign != "" {
@@ -172,6 +178,7 @@ func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (
 		switch {
 		case o == removal.OwnedBySession:
 		case o == removal.ProcessGone:
+			gone = true
 			return
 		case q.attached(p.PID):
 			s.attached = true
@@ -198,7 +205,7 @@ func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (
 			look(p, q.JobDir, "its session's job directory", true)
 		}
 	}
-	return own, foreign
+	return own, gone, foreign
 }
 
 // recordedOwn reports whether p is one of q.Own.

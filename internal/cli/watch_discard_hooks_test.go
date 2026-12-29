@@ -20,9 +20,9 @@ import (
 // setHookWait shortens discard's wait for the session's own processes.
 func setHookWait(t *testing.T, wait time.Duration) {
 	t.Helper()
-	prevWait, prevPoll := sessionHookWait, sessionHookPoll
-	sessionHookWait, sessionHookPoll = wait, 50*time.Millisecond
-	t.Cleanup(func() { sessionHookWait, sessionHookPoll = prevWait, prevPoll })
+	prev := sessionHookWait
+	sessionHookWait = wait
+	t.Cleanup(func() { sessionHookWait = prev })
 }
 
 func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *testing.T) {
@@ -34,19 +34,15 @@ func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *te
 	if err == nil {
 		t.Errorf("discard exited 0 with a kept review:\n%s", out)
 	}
-	want := fmt.Sprintf("discard waited 300ms for pid %d in the instance, a process of the review's own session, and it is still running", pid)
+	want := fmt.Sprintf("process %d, a process of its own session, still works in the instance", pid)
 	if !strings.Contains(out, want) {
 		t.Fatalf("no line naming the hook it waited for (%q):\n%s", want, out)
-	}
-	if !strings.Contains(out, "the removal rule kept its instance") || !strings.Contains(out, fmt.Sprintf("pid %d", pid)) {
-		t.Fatalf("the rule didn't keep the instance for the running hook:\n%s", out)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatal("the instance was destroyed with the hook still running")
 	}
-	// Nothing but the live process keeps it, which is read only once the
-	// session is gone. The record stays with the instance (issue 1335).
-	if got := d.stagedNumbers(t); !slices.Equal(got, []int{1}) || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
+	// The record stays with the instance (issue 1335), and so does the session.
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{1}) || len(d.claude.rms) != 0 {
 		t.Errorf("staged %v, rms %v", got, d.claude.rms)
 	}
 }
@@ -72,11 +68,8 @@ func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *t
 			if took := time.Since(began); took >= 15*time.Second {
 				t.Errorf("discard took %s; it shouldn't wait for a process it can't tie to the session", took)
 			}
-			if !strings.Contains(out, fmt.Sprintf("discard didn't wait for pid %d in the instance: niwa can't tie it to the review's session", pid)) {
-				t.Fatalf("no line saying why discard didn't wait for pid %d:\n%s", pid, out)
-			}
-			if !strings.Contains(out, "the removal rule kept its instance") {
-				t.Fatalf("the instance wasn't kept:\n%s", out)
+			if !strings.Contains(out, fmt.Sprintf("process %d works in the instance and isn't known to be its session's", pid)) {
+				t.Fatalf("no line saying why process %d keeps the review:\n%s", pid, out)
 			}
 			if slices.Contains(*d.destroyed, rec.InstancePath) {
 				t.Fatal("the instance was destroyed")
@@ -106,10 +99,10 @@ func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing
 	if took := time.Since(began); took >= 15*time.Second {
 		t.Errorf("discard took %s waiting on an unreadable process", took)
 	}
-	if !strings.Contains(out, fmt.Sprintf("discard didn't wait for pid %d in the instance: niwa can't tie it to the review's session: its environment can't be read", pid)) {
+	if !strings.Contains(out, fmt.Sprintf("process %d works in the instance and isn't known to be its session's (its environment can't be read", pid)) {
 		t.Fatalf("no line naming the unreadable process:\n%s", out)
 	}
-	if !strings.Contains(out, "the removal rule kept its instance") || slices.Contains(*d.destroyed, rec.InstancePath) {
+	if len(d.claude.rms) != 0 || slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the instance wasn't kept:\n%s", out)
 	}
 }
@@ -133,11 +126,11 @@ func TestWatchDiscard_AHookWhoseEnvironmentReadsEmptyKeepsTheInstanceWithoutAWai
 	if took := time.Since(began); took >= 15*time.Second {
 		t.Errorf("discard took %s waiting on a process it can't tie to the session", took)
 	}
-	want := fmt.Sprintf("discard didn't wait for pid %d in the instance: niwa can't tie it to the review's session: its environment reads empty", pid)
+	want := fmt.Sprintf("process %d works in the instance and isn't known to be its session's (its environment reads empty", pid)
 	if !strings.Contains(out, want) {
 		t.Fatalf("no line saying the hook's environment reads empty (%q):\n%s", want, out)
 	}
-	if !strings.Contains(out, "the removal rule kept its instance") || slices.Contains(*d.destroyed, rec.InstancePath) {
+	if len(d.claude.rms) != 0 || slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the instance wasn't kept:\n%s", out)
 	}
 }
