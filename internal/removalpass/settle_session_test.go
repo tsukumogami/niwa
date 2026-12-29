@@ -43,6 +43,12 @@ func startAs(t *testing.T, argv []string) int {
 	return cmd.Process.Pid
 }
 
+// settled is SettleSession's reason alone.
+func settled(ctx context.Context, q SettleQuestion) KeepWhy {
+	why, _ := SettleSession(ctx, q)
+	return why
+}
+
 var settleStart = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 // settleFixture is an open pair with nobody holding either session, and a
@@ -115,12 +121,12 @@ func TestSettleSession_WaitsForTheSessionsOwn(t *testing.T) {
 					}
 					return nil
 				}
-				wantFree(t, SettleSession(t.Context(), s.question()))
+				wantFree(t, settled(t.Context(), s.question()))
 				if s.looks != 4 {
 					t.Errorf("%s: %d looks, want 4", name, s.looks)
 				}
 				s.procs = always(p)
-				wantHeld(t, SettleSession(t.Context(), s.question()), fmt.Sprintf("process %d", settlePID), place, "wait for it to end, or end it")
+				wantHeld(t, settled(t.Context(), s.question()), fmt.Sprintf("process %d", settlePID), place, "wait for it to end, or end it")
 			}
 		})
 	}
@@ -131,7 +137,7 @@ func TestSettleSession_AnotherProcessKeepsAtOnce(t *testing.T) {
 	s.owned = removal.NotOwned
 	for _, dir := range []string{s.kept, s.jobDir} {
 		s.looks, s.procs = 0, always(s.in(dir))
-		wantHeld(t, SettleSession(t.Context(), s.question()), fmt.Sprintf("process %d works in", settlePID), "holds no Claude Code session id")
+		wantHeld(t, settled(t.Context(), s.question()), fmt.Sprintf("process %d works in", settlePID), "holds no Claude Code session id")
 		if s.looks != 1 {
 			t.Errorf("%d looks, want one", s.looks)
 		}
@@ -141,17 +147,17 @@ func TestSettleSession_AnotherProcessKeepsAtOnce(t *testing.T) {
 	p := s.in("/")
 	p.Files = []string{filepath.Join(s.kept, "log")}
 	s.procs = always(p)
-	wantFree(t, SettleSession(t.Context(), s.question()))
+	wantFree(t, settled(t.Context(), s.question()))
 	p.Files = []string{filepath.Join(s.jobDir, "log")}
 	s.procs = always(p)
-	wantHeld(t, SettleSession(t.Context(), s.question()), "job directory")
+	wantHeld(t, settled(t.Context(), s.question()), "job directory")
 	q := s.question()
 	q.JobDir = ""
-	wantFree(t, SettleSession(t.Context(), q))
+	wantFree(t, settled(t.Context(), q))
 	// The program that has the session open is named rather than its process.
 	s.looks, s.procs = 0, always(s.in(s.kept))
 	s.open(t, "held", heldSession)
-	wantHeld(t, SettleSession(t.Context(), s.question()), sessionhold.ReasonOpenElsewhere+": quit pid ")
+	wantHeld(t, settled(t.Context(), s.question()), sessionhold.ReasonOpenElsewhere+": quit pid ")
 	if s.looks != 1 {
 		t.Errorf("%d looks, want one", s.looks)
 	}
@@ -161,9 +167,9 @@ func TestSettleSession_AProcessThatExitedKeepsNothing(t *testing.T) {
 	s := newSettleFixture(t)
 	s.owned, s.procs = removal.ProcessGone, always(s.in(s.kept))
 	q := s.question()
-	wantFree(t, SettleSession(t.Context(), q))
+	wantFree(t, settled(t.Context(), q))
 	q.Until = time.Now().Add(-time.Hour)
-	wantFree(t, SettleSession(t.Context(), q))
+	wantFree(t, settled(t.Context(), q))
 }
 
 // The worker counts as the session's only by its number and its start time.
@@ -189,7 +195,7 @@ func TestSettleSession_TheWorkerByNumberAndStart(t *testing.T) {
 			}
 			q := s.question()
 			q.Own = tc.own
-			why := SettleSession(t.Context(), q)
+			why := settled(t.Context(), q)
 			if tc.waited {
 				wantFree(t, why)
 			} else {
@@ -203,7 +209,7 @@ func TestSettleSession_TheWorkerByNumberAndStart(t *testing.T) {
 	s.procs = always(removal.Process{PID: settlePID, Cwd: s.kept})
 	q := s.question()
 	q.Own = []removal.Process{{PID: settlePID}}
-	wantHeld(t, SettleSession(t.Context(), q), "isn't known to be its session's")
+	wantHeld(t, settled(t.Context(), q), "isn't known to be its session's")
 }
 
 // Only `claude attach` with the session's own short id is an attached terminal.
@@ -225,7 +231,7 @@ func TestSettleSession_AnAttachedTerminal(t *testing.T) {
 			s.owned = removal.NotOwned
 			pid := startAs(t, tc.argv)
 			s.procs = always(removal.Process{PID: pid, Start: settleStart, Cwd: s.kept})
-			why := SettleSession(t.Context(), s.question())
+			why := settled(t.Context(), s.question())
 			if tc.attached {
 				wantHeld(t, why, fmt.Sprintf("process %d", pid), "a terminal attached to its session", "close the terminal")
 				if s.looks < 2 {
@@ -245,7 +251,7 @@ func TestSettleSession_AnAttachedTerminal(t *testing.T) {
 	t.Run("a command line that can't be read", func(t *testing.T) {
 		s := newSettleFixture(t)
 		s.owned, s.procs = removal.NotOwned, always(removal.Process{PID: 1 << 30, Start: settleStart, Cwd: s.kept})
-		wantHeld(t, SettleSession(t.Context(), s.question()), "isn't known to be its session's")
+		wantHeld(t, settled(t.Context(), s.question()), "isn't known to be its session's")
 	})
 }
 
@@ -256,9 +262,9 @@ func TestSettleSession_ARegisteredHelper(t *testing.T) {
 		PID: settlePID, Started: settleStart, Command: "server", Purpose: "test helper", WrittenAt: settleStart,
 	}))
 	s.procs = always(s.in(s.jobDir))
-	wantFree(t, SettleSession(t.Context(), s.question()))
+	wantFree(t, settled(t.Context(), s.question()))
 	s.procs = always(s.in(s.kept))
-	wantHeld(t, SettleSession(t.Context(), s.question()), "isn't known to be its session's")
+	wantHeld(t, settled(t.Context(), s.question()), "isn't known to be its session's")
 }
 
 // The rule is asked once the processes are gone, and who has the session open
@@ -281,10 +287,10 @@ func TestSettleSession_AsksTheRuleThenWhoHasItOpen(t *testing.T) {
 		s.open(t, "held", heldSession)
 		return KeepWhy{}
 	}
-	wantHeld(t, SettleSession(t.Context(), q), sessionhold.ReasonOpenElsewhere)
+	wantHeld(t, settled(t.Context(), q), sessionhold.ReasonOpenElsewhere)
 
 	q.Judge = func() KeepWhy { return HeldWhy("unpushed work") }
-	if why := SettleSession(t.Context(), q); why != HeldWhy("unpushed work") {
+	if why := settled(t.Context(), q); why != HeldWhy("unpushed work") {
 		t.Errorf("the rule's reason came back as %+v", why)
 	}
 }
@@ -296,15 +302,15 @@ func TestSettleSession_PastItsLimitItLooksOnce(t *testing.T) {
 	settlePoll = time.Hour
 	q := s.question()
 	q.Until = time.Now().Add(-time.Minute)
-	wantFree(t, SettleSession(t.Context(), q))
+	wantFree(t, settled(t.Context(), q))
 	s.procs, s.looks = always(s.in(s.kept)), 0
-	wantHeld(t, SettleSession(t.Context(), q), fmt.Sprintf("process %d", settlePID))
+	wantHeld(t, settled(t.Context(), q), fmt.Sprintf("process %d", settlePID))
 	if s.looks != 1 {
 		t.Errorf("%d looks, want one", s.looks)
 	}
 	s.procs = nil
 	s.open(t, "held", heldSession)
-	wantHeld(t, SettleSession(t.Context(), q), sessionhold.ReasonOpenElsewhere)
+	wantHeld(t, settled(t.Context(), q), sessionhold.ReasonOpenElsewhere)
 }
 
 func TestSettleSession_CannotTell(t *testing.T) {
@@ -316,25 +322,52 @@ func TestSettleSession_CannotTell(t *testing.T) {
 	}
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	wantUntold(t, SettleSession(ended, q), "cut short")
+	wantUntold(t, settled(ended, q), "cut short")
 
 	// It ends during the wait.
 	settleWait, settlePoll = time.Hour, time.Hour
 	s.procs = always(s.in(s.kept))
 	during, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	wantUntold(t, SettleSession(during, q), "cut short")
+	wantUntold(t, settled(during, q), "cut short")
 
 	for _, l := range []*removal.Listing{nil, {Err: errors.New("lsof failed")}} {
 		ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return l }
-		wantUntold(t, SettleSession(t.Context(), q), "could not be listed")
+		wantUntold(t, settled(t.Context(), q), "could not be listed")
 	}
 
 	// It ends while the rule is asked.
 	ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &removal.Listing{} }
 	late, cancel := context.WithCancel(t.Context())
 	q.Judge = func() KeepWhy { cancel(); return KeepWhy{} }
-	wantUntold(t, SettleSession(late, q), "cut short")
+	wantUntold(t, settled(late, q), "cut short")
+}
+
+// The answer says apart whether a program that has the session open, or may have,
+// is what keeps the folders. A look cut short once the rule was asked isn't that.
+func TestSettleSession_SaysWhetherAProgramIsWhy(t *testing.T) {
+	s := newSettleFixture(t)
+	ask := func(ctx context.Context, q SettleQuestion, wantKept, wantOpen bool) {
+		t.Helper()
+		if why, open := SettleSession(ctx, q); (why.Reason != "") != wantKept || open != wantOpen {
+			t.Errorf("kept for %q, a program %v; want kept %v, a program %v", why.Reason, open, wantKept, wantOpen)
+		}
+	}
+	q := s.question()
+	ask(t.Context(), q, false, false)
+	late, cancel := context.WithCancel(t.Context())
+	q.Judge = func() KeepWhy { cancel(); return KeepWhy{} }
+	ask(late, q, true, false)
+	q.Judge = func() KeepWhy { return HeldWhy("unpushed work") }
+	ask(t.Context(), q, true, false)
+	q.Judge = nil
+	s.procs = always(s.in(s.kept))
+	ask(t.Context(), q, true, false)
+
+	s.open(t, "held", heldSession)
+	ask(t.Context(), q, true, true)
+	s.procs = nil
+	ask(t.Context(), q, true, true)
 }
 
 // Only the one record is excused, and only while it holds no session id.

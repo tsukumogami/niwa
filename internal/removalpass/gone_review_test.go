@@ -52,7 +52,7 @@ func TestGoneReviewHold(t *testing.T) {
 
 	const unknown = sessionhold.ReasonOpenElsewhereUnknown
 	// JOBS stands for the jobs folder.
-	ownEntry := "clear its job entry JOBS/" + heldSession[:8]
+	ownEntry := "it still has the job entry JOBS/" + heldSession[:8]
 	link := func(t *testing.T, at string) {
 		must(t, os.RemoveAll(at))
 		must(t, os.Symlink(filepath.Join(t.TempDir(), "nothing"), at))
@@ -89,12 +89,12 @@ func TestGoneReviewHold(t *testing.T) {
 		}, false, ownEntry},
 		"another job entry says the session runs under it": {func(t *testing.T, f *heldFixture) {
 			f.jobEntry(t, thirdSession, f.root, heldSession)
-		}, false, "clear its job entry JOBS/" + thirdSession[:8]},
+		}, false, "it still has the job entry JOBS/" + thirdSession[:8]},
 		"another job entry can't be read": {func(t *testing.T, f *heldFixture) {
 			dir := filepath.Join(f.jobsDir(), "zz")
 			must(t, os.Mkdir(dir, 0o700))
 			must(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600))
-		}, false, "clear the job entry JOBS/zz once"},
+		}, false, "JOBS/zz"},
 		"the jobs folder is missing":      {func(t *testing.T, f *heldFixture) { must(t, os.RemoveAll(f.jobsDir())) }, false, "folder JOBS can't be listed"},
 		"the jobs folder can't be listed": {func(t *testing.T, f *heldFixture) { file(t, f.jobsDir()) }, false, "JOBS readable"},
 		"the sessions folder is there and holds a program": {func(t *testing.T, f *heldFixture) {
@@ -123,14 +123,7 @@ func TestGoneReviewHold(t *testing.T) {
 			dir := filepath.Dir(stagedPath(t, f.root))
 			must(t, os.WriteFile(filepath.Join(dir, "review_b-0a1b2c3d.json"), []byte("{"), 0o600))
 		}, false, "review_b-0a1b2c3d"},
-		"a wake owed to the session": {func(t *testing.T, f *heldFixture) {
-			home := filepath.Dir(f.claude)
-			must(t, hostdir.EnsureObserverTree(home))
-			stopped := time.Now().Add(-time.Hour)
-			must(t, observe.WriteUnstickState(home, heldSession, observe.UnstickState{
-				Updated: stopped, PendingWake: &observe.PendingWake{StoppedAt: stopped, TurnID: "call-1"},
-			}))
-		}, false, "niwa stopped it"},
+		"a wake owed to the session": {oweWake, false, "niwa stopped it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := goneReview(t)
@@ -146,6 +139,34 @@ func TestGoneReviewHold(t *testing.T) {
 				t.Errorf("wake %v, want %v", wake, want)
 			}
 		})
+	}
+}
+
+func oweWake(t *testing.T, f *heldFixture) {
+	home := filepath.Dir(f.claude)
+	must(t, hostdir.EnsureObserverTree(home))
+	stopped := time.Now().Add(-time.Hour)
+	must(t, observe.WriteUnstickState(home, heldSession, observe.UnstickState{
+		Updated: stopped, PendingWake: &observe.PendingWake{StoppedAt: stopped, TurnID: "call-1"},
+	}))
+}
+
+// A session that is owed a wake and still has its job entry is kept for the wake,
+// and the reason has no word on removing the session. Without the wake it says
+// when to remove it, and when not to.
+func TestGoneReviewHold_TheWakeComesBeforeTheJobEntry(t *testing.T) {
+	f := goneReview(t)
+	f.jobEntry(t, heldSession, f.instance, "")
+	why, wake := f.askGoneWake()
+	wantUntold(t, why, "only once its work is over and nobody has it open", "leave it when unsure")
+	if wake {
+		t.Errorf("a wake is given as the reason: %s", why.Reason)
+	}
+	oweWake(t, f)
+	why, wake = f.askGoneWake()
+	wantUntold(t, why, "niwa stopped it")
+	if !wake || strings.Contains(why.Reason, "agent view") {
+		t.Errorf("wake %v, reason: %s", wake, why.Reason)
 	}
 }
 

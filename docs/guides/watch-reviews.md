@@ -1019,9 +1019,8 @@ What a refusal has already done depends on when it comes:
 
 In each case the same command finishes the discard once the cause is gone. It
 doesn't repeat what is done. After `claude rm`, quit the program the reason names
-before you run it again. A resumed session runs under a second id that only its job
-entry gives, and `claude rm` deletes that entry. If the program has the session open
-under that id and works outside the instance, the next run can't see it.
+before you run it again. The next run may not see that the session is still open
+there, and then removes the instance.
 
 While the review's own job still runs, the reason can instead be that Claude
 Code lists the session under another id; the review is kept either way.

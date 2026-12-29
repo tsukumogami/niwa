@@ -117,8 +117,9 @@ niwa watch discard <handle>
 ```
 
 If discard says to remove the session in Claude Code's agent view, it still has a job
-entry, and the line names it. Remove the session once nobody uses it, and run discard
-again.
+entry, and the line names it. Remove the session only once its work is over and nobody
+has it open, and run discard again. When you're unsure, leave it.
+
 Discard goes on only when all of these hold, and prints that it did:
 
 - The instance is gone, and the folder it was in is there.

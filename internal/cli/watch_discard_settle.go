@@ -3,13 +3,11 @@ package cli
 import (
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -20,7 +18,7 @@ import (
 
 // sessionHookWait bounds how long discard waits for one review's processes,
 // both times together. A variable so a test can shorten it.
-var sessionHookWait = 10 * time.Second
+var sessionHookWait = removalpass.SettleWait
 
 // rerunDiscard ends the reason of a review kept for a process or an open
 // session.
@@ -117,11 +115,11 @@ func (d *discarder) noteWorker(pid int) {
 // use up the second wait.
 func (d *discarder) settle(rec watch.StagedRecord, jobDir, done string, judge func() removalpass.KeepWhy) (why removalpass.KeepWhy, open bool) {
 	until := time.Now().Add(d.waitLeft)
-	judged, ruled := false, false
-	why = removalpass.SettleSession(d.ctx, removalpass.SettleQuestion{
+	ruled := false
+	why, open = removalpass.SettleSession(d.ctx, removalpass.SettleQuestion{
 		Open: d.openQuestion(rec, nil), JobDir: jobDir, Own: d.worker, Until: until,
 		Judge: func() removalpass.KeepWhy {
-			judged, d.waitLeft = true, max(0, time.Until(until))
+			d.waitLeft = max(0, time.Until(until))
 			kept := judge()
 			ruled = kept.Reason != ""
 			return kept
@@ -130,9 +128,6 @@ func (d *discarder) settle(rec watch.StagedRecord, jobDir, done string, judge fu
 	if why.Reason == "" || ruled {
 		return why, false
 	}
-	// After the rule only the open question is left. Before it, a process keeps
-	// the review, or the program that has the session open does.
-	open = judged || strings.HasPrefix(why.Reason, sessionhold.ReasonOpenElsewhere+": ")
 	if open {
 		why.Reason = programHoldText(why)
 	}

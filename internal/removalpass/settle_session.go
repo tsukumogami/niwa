@@ -14,10 +14,13 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// settleWait is how long SettleSession waits when its caller sets no limit, and
-// settlePoll how often it looks. Variables so a test can shorten them.
+// SettleWait is how long SettleSession waits when its caller sets no limit.
+const SettleWait = 10 * time.Second
+
+// settleWait is SettleWait, and settlePoll how often SettleSession looks.
+// Variables so a test can shorten them.
 var (
-	settleWait = 10 * time.Second
+	settleWait = SettleWait
 	settlePoll = 250 * time.Millisecond
 )
 
@@ -41,8 +44,8 @@ type SettleQuestion struct {
 	// Judge, if set, is asked once the wait is over and before Open. Its reason
 	// to keep is returned as it is.
 	Judge func() KeepWhy
-	// Until ends the wait, so that several calls can share one limit. Zero is ten
-	// seconds from now. Once it is past, the call looks once without waiting.
+	// Until ends the wait, so that several calls can share one limit. Zero is
+	// SettleWait from now. Once it is past, the call looks once without waiting.
 	Until time.Time
 }
 
@@ -60,7 +63,8 @@ type SettleQuestion struct {
 // each counts by both, and the registered helpers of the instance are left out,
 // as in the check before claude rm. A terminal attached to the session is waited
 // for like a process of its own. When a process keeps the folders and a program
-// has the session open too, the reason is that program's.
+// has the session open too, the reason is that program's. open is true when the
+// folders are kept because a program has the session open, or may have.
 //
 // The session's own open files count because deleting a file under a process that
 // is still writing it loses what it writes. Another process's don't, as in the
@@ -69,28 +73,29 @@ type SettleQuestion struct {
 // It stops nothing. An ended ctx, or processes that can't be listed, answer
 // that niwa couldn't check. A registered helper that works in the instance keeps
 // the folders like any process that isn't known to be the session's, and Judge
-// isn't asked then. Two things it doesn't say, so a caller that needs them asks
+// isn't asked then, so this isn't for a removal that goes on past one. Two things it doesn't say, so a caller that needs them asks
 // for itself, in Judge for example: whether a background worker of the session
 // runs outside the two folders, and what the system doesn't let niwa see, such as
 // where another user's process works on Linux.
-func SettleSession(ctx context.Context, q SettleQuestion) KeepWhy {
+func SettleSession(ctx context.Context, q SettleQuestion) (why KeepWhy, open bool) {
 	q.Open.Records, q.Open.Now = nil, time.Now()
 	if why := waitForSession(ctx, q); why.Reason != "" {
-		if open := OpenHold(q.Open); strings.HasPrefix(open.Reason, sessionhold.ReasonOpenElsewhere+": ") {
-			return open
+		if held := OpenHold(q.Open); strings.HasPrefix(held.Reason, sessionhold.ReasonOpenElsewhere+": ") {
+			return held, true
 		}
-		return why
+		return why, false
 	}
 	if q.Judge != nil {
 		if why := q.Judge(); why.Reason != "" {
-			return why
+			return why, false
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return settleCutShort(err)
+		return settleCutShort(err), false
 	}
 	q.Open.Records, q.Open.Now = nil, time.Now()
-	return OpenHold(q.Open)
+	why = OpenHold(q.Open)
+	return why, why.Reason != ""
 }
 
 func settleCutShort(err error) KeepWhy {
