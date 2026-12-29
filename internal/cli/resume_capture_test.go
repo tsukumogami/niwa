@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -133,4 +134,38 @@ func TestResumeCaptureListsSparingly(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A capture that finds nothing in time, or two sessions, names dispatch only
+// in dispatch's own message.
+func TestCaptureErrorsNameTheirCommand(t *testing.T) {
+	dir := t.TempDir()
+	records := claudeLaunchSpec().Records
+
+	_, _, err := captureSessionID(records, t.TempDir(), dir, 0, nil, time.Millisecond)
+	want := fmt.Sprintf("dispatch: capture timed out after 0s waiting for a session with cwd %q", dir)
+	if err == nil || err.Error() != want {
+		t.Errorf("dispatch's timeout says %v, want %s", err, want)
+	}
+
+	t.Run("resume's timeout", func(t *testing.T) {
+		f := newOlderRecordFixture(t)
+		stderr := f.resume(t)
+		f.unconfirmed(t, stderr)
+		if !strings.Contains(stderr, ": capture timed out after ") || strings.Contains(stderr, "dispatch: capture") {
+			t.Errorf("resume's warning: %s", stderr)
+		}
+	})
+	t.Run("resume's two sessions", func(t *testing.T) {
+		f := newOlderRecordFixture(t)
+		f.at = func() {
+			f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "")
+			f.putRecord(t, olderSessionID[:8], olderSessionID, "")
+		}
+		stderr := f.resume(t)
+		f.unconfirmed(t, stderr)
+		if !strings.Contains(stderr, ": capture ambiguous: ") || strings.Contains(stderr, "dispatch: capture") {
+			t.Errorf("resume's warning: %s", stderr)
+		}
+	})
 }
