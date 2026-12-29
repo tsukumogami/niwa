@@ -1033,18 +1033,27 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// A wake niwa owes a session of the instance, or gave up on, is asked about
 	// before the gate, which isn't run once the sessions keep the instance.
 	// Neither --discard-unpushed nor --confirm waives it. What can't be told adds
-	// nothing to a cleanup that is refused already: what stopped the check may be
-	// what refused it, and running cleanup again asks afresh.
+	// no reason to a cleanup that is refused already: what stopped the check may be
+	// what refused it, and running cleanup again asks afresh. But the ways on from a
+	// wake that counts name what a person can repair of it, and the repair first:
+	// the removal could lose that wake too.
 	checkOwedWakes := func() {
 		refused := b.blocked()
-		items := slices.DeleteFunc(removalpass.OwedWakeItems(root, dir), func(it removalpass.PreflightItem) bool {
-			return refused && it.Answer == clidoc.AnswerCouldNotCheck
-		})
+		var items, repairs []removalpass.PreflightItem
+		hidden := ""
+		for _, it := range removalpass.OwedWakeItems(root, dir) {
+			if !refused || it.Answer != clidoc.AnswerCouldNotCheck {
+				items = append(items, it)
+			} else if it.Repair {
+				repairs = append(repairs, it)
+				hidden += "; " + it.Reason
+			}
+		}
 		for i, it := range items {
 			// The ways on are for all of them, so they come once, after the last.
 			way := ""
 			if i == len(items)-1 {
-				way = "; " + owedWakeWay(root, []string{dir}, items)
+				way = hidden + "; " + owedWakeWay(root, []string{dir}, append(slices.Clone(items), repairs...))
 			}
 			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed%s", c.InstanceName, it.Reason, way)
 		}

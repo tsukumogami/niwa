@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // laterTurnOf is a transcript of session ownerSID with the turn oweWake stopped and a
@@ -118,4 +120,70 @@ func TestOwedWake_TwoReasons(t *testing.T) {
 		t.Fatalf("destroy after the repair: %v\n%s", err, stderr)
 	}
 	assertDirGone(t, held)
+}
+
+// Cleanup refused for something else gives no line of its own to a wake it can't
+// tell. But while a person can repair what hides that wake, the advice for a wake
+// that counts names the record and its repair before the removal, and with nothing
+// to repair it is the advice for that wake alone.
+func TestCleanup_ARepairComesBeforeTheForceWhereItIsRefusedAlready(t *testing.T) {
+	const force = "niwa destroy --force st+alpha-1111aaaa from the workspace root, which deletes unpushed work in it too, so push or copy that out first"
+	for name, tc := range map[string]struct {
+		breakIt func(t *testing.T, inst string)
+		reason  string
+		way     func(reason string) string
+	}{
+		"a state file that can be repaired": {
+			breakIt: func(t *testing.T, inst string) {
+				oweWake(t, inst, laterSID)
+				writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), laterSID+".json"), "{")
+			},
+			reason: "the watcher's state file can't be read",
+			way: func(reason string) string {
+				return "; nothing was removed; " + reason +
+					"; repair or make readable what is named above, and then run the same command again; if that can't be done, a person can resume each session named above, or have the program that registered one launch it if it never ran, so that their work goes on, or remove the instance anyway with " + force
+			},
+		},
+		"a transcript nobody can repair": {
+			breakIt: func(t *testing.T, inst string) {
+				there := filepath.Join(filepath.Dir(inst), "elsewhere")
+				oweWake(t, there, laterSID)
+				writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), there, laterSID),
+					`{"type":"assistant","uuid":"call-1","cwd":"`+there+`"}`+"\n"+`{"type":"attachment"`+"\n")
+			},
+			reason: "a line of its transcript doesn't parse",
+			way: func(string) string {
+				return "; nothing was removed; a person can resume the session, or have the program that registered it launch it if it never ran, so that its work goes on, or remove the instance anyway with " + force
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			oweWake(t, f.inst, tgtAlpha.sessionID)
+			tc.breakIt(t, f.inst)
+			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
+			var hidden []string
+			for _, it := range removalpass.OwedWakeItems(f.root, f.inst) {
+				if it.Answer == clidoc.AnswerCouldNotCheck {
+					hidden = append(hidden, it.Reason)
+				}
+			}
+			if len(hidden) != 1 || !strings.Contains(hidden[0], laterSID) || !strings.Contains(hidden[0], tc.reason) {
+				t.Fatalf("what can't be told is %q; want one reason that names %s and says %q", hidden, laterSID, tc.reason)
+			}
+
+			_, stderr, err := f.run(t, tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatalf("cleanup removed the instance\n%s", stderr)
+			}
+			out := stderr + err.Error()
+			if want := tc.way(hidden[0]); !strings.HasSuffix(out, want) {
+				t.Errorf("the refusal doesn't end with %q:\n%s", want, out)
+			}
+			if _, err := os.Stat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+				t.Errorf("the instance directory was touched: %v", err)
+			}
+		})
+	}
 }
