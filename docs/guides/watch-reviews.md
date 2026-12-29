@@ -969,7 +969,8 @@ For each review, discard:
 9. does step 7 once more for the instance alone, now that the job directory is
    gone, and destroys the instance. This also happens when there was no session
    left to stop or remove. The two waits together take at most 10 seconds;
-10. deletes the session mapping, then the staged record.
+10. deletes the session mapping, then the staged record. If the instance was gone
+    from the start, it first asks once more who has the session open.
 
 Nothing is forced. A review is kept, with its record, and reported with the
 reason when another command or program holds its instance, the pre-removal command
@@ -1017,7 +1018,10 @@ What a refusal has already done depends on when it comes:
   instance, the session mapping and the record stay, and the reason says so.
 
 In each case the same command finishes the discard once the cause is gone. It
-doesn't repeat what is done.
+doesn't repeat what is done. After `claude rm`, quit the program the reason names
+before you run it again. A resumed session runs under a second id that only its job
+entry gives, and `claude rm` deletes that entry. If the program has the session open
+under that id and works outside the instance, the next run can't see it.
 
 While the review's own job still runs, the reason can instead be that Claude
 Code lists the session under another id; the review is kept either way.
@@ -1174,7 +1178,9 @@ through the `KERN_PROCARGS2` sysctl on macOS. Two more are waited for. One is th
 session's background worker, which niwa knows by the process id and start time it
 read before the stop. If either couldn't be read, the worker gets no such
 exception. The other is a terminal running `claude attach` for this session. A
-process's name, working directory or parent never counts. A helper registered with
+process's name, working directory or parent never counts. Each of these processes is
+waited for when it works there and also when it only has a file open there, since it
+may still be writing that file. A helper registered with
 `niwa helper` that works in the job directory is left out. A process that is
 already exiting counts as gone: Linux refuses even its own user's read of an
 exiting process's environment, and niwa tells that refusal apart by what
@@ -1182,8 +1188,11 @@ exiting process's environment, and niwa tells that refusal apart by what
 
 A process that still runs when the time is up keeps the review. One that works
 there and that niwa can't tie to the session (another session's, one with no
-session id, another user's, or one whose environment can't be read) keeps it
-without a wait, and discard names it: run discard again once it has ended.
+session id, or one whose environment can't be read) keeps it without a wait, and
+discard names it: run discard again once it has ended. When that process belongs to
+a program that has the review's session open, the reason is the `open-elsewhere`
+one. niwa sees only the processes the system shows it. On Linux it can't see where
+another user's process works.
 Discard never stops one of these processes, since a hook may be writing state
 when it's interrupted. The rule itself is unchanged, and it's asked after the
 wait:

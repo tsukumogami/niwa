@@ -2,7 +2,6 @@ package removalpass
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,62 +18,81 @@ import (
 // these:
 //
 //   - the instance isn't there, and the folder it was in is,
-//   - Claude Code's jobs folder was read, and no entry in it is the session's or
-//     can't be read,
+//   - Claude Code's jobs folder can be listed,
+//   - no entry in it is the session's, and niwa can use every entry,
 //   - the folder of process records isn't there,
 //   - nothing else OpenHold asks about holds the review or can't be told, a
 //     record niwa can't read included,
-//   - no other session's record names the instance.
+//   - no other session's record names the instance,
+//   - niwa owes the session no wake. wake is set when that is the reason.
 //
-// GoneReviewWake is the rest of the question. q.Sessions is the review's session alone. A caller asks once before it changes
-// anything and once more right before the record goes.
-func GoneReviewHold(q OpenQuestion) KeepWhy {
-	if len(q.Sessions) != 1 || !workspace.ValidSessionID(q.Sessions[0].ID) {
-		return openUntold("the review's record gives no session id to look for")
-	}
+// q.Sessions is the review's session alone, by its recorded id. A caller asks
+// once before it changes anything and once more right before the record goes.
+func GoneReviewHold(q OpenQuestion) (why KeepWhy, wake bool) {
 	own := q.Sessions[0].ID
 	q.Records, q.recordsGone = nil, true
 	if why := OpenHold(q); why.Reason != "" {
-		return why
+		return why, false
 	}
 	sessions, _ := openSessions(q)
 	for _, s := range sessions {
 		if s.ID != own {
-			return openUntold("a record of session " + s.ID + " names its instance too, so whether that one is in use can't be told; end that session and clear its record")
+			return openUntold("a record of session " + s.ID + " names its instance too, so whether that one is in use can't be told; end that session and clear its record"), false
 		}
 	}
-	if err := goneForGood(q.Instance); err != nil {
-		return openUntold("whether its instance is gone can't be told: " + removal.ScrubEvidence(err.Error(), 400))
+	if there, err := goneForGood(q.Instance); there {
+		return openUntold("something is at " + q.Instance + ", where its instance was; look what it is"), false
+	} else if err != nil {
+		return openUntold("whether its instance is gone can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false
 	}
-	if _, gone := removal.FindJobDir(q.JobsDir, own); !gone || !sessionhold.NoJobEntry(q.JobsDir, own) {
-		return openUntold("Claude Code's folder " + q.JobsDir + " can't be read, or has an entry that is session " + own + "'s or can't be read; remove that entry once nobody uses its session")
+	if why := jobEntryWhy(q.JobsDir, own); why != "" {
+		return openUntold(why), false
 	}
-	if err := goneForGood(sessionsDirOf(q.JobsDir)); err != nil {
-		return openUntold("whether Claude Code's folder of process records is missing can't be told: " + removal.ScrubEvidence(err.Error(), 400))
+	records := sessionsDirOf(q.JobsDir)
+	if there, err := goneForGood(records); there {
+		return openUntold("Claude Code's folder of process records " + records + " is there now, and niwa found none when it looked; check that it can be listed"), false
+	} else if err != nil {
+		return openUntold("whether Claude Code's folder of process records is missing can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false
 	}
-	return KeepWhy{}
-}
-
-// GoneReviewWake is why a wake niwa owes, or may owe, the session id keeps its
-// review's record, once the review's instance is gone. The session's mapping may
-// have gone with it, so the question is asked with one made up for it.
-func GoneReviewWake(root, id, instance string) KeepWhy {
-	mappings, _, err := workspace.ReadSessionStore(root)
+	// The session's mapping may have gone with the instance, so the question is
+	// asked with one made up for it.
+	mappings, _, err := workspace.ReadSessionStore(q.Root)
 	if err != nil {
-		return FailedWhy("the session store can't be read, so whether niwa owes its session a wake can't be told: " + removal.ScrubEvidence(err.Error(), 400))
+		return FailedWhy("the session store can't be read, so whether niwa owes its session a wake can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false
 	}
-	return itemsWhy(owedWakeItems(append(mappings, workspace.SessionMapping{SessionID: id, InstancePath: instance}), instance))
+	why = itemsWhy(owedWakeItems(append(mappings, workspace.SessionMapping{SessionID: own, InstancePath: q.Instance}), q.Instance))
+	return why, why.Reason != ""
 }
 
-// goneForGood is nil when nothing is at path, a link included, in a folder that
-// is there. A folder that is missing too, as on a disk that isn't mounted, says
-// nothing about what was in it.
-func goneForGood(path string) error {
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("%s is there", path)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+// jobEntryWhy is why Claude Code may still have a job entry of the session id,
+// or empty when it has none.
+func jobEntryWhy(jobsDir, id string) string {
+	// The entry can be the session's by its name or by what it says.
+	dir, gone := removal.FindJobDir(jobsDir, id)
+	own, unreadable, err := sessionhold.JobEntryOf(jobsDir, id)
+	if dir == "" && own != "" {
+		dir = filepath.Join(jobsDir, own)
 	}
-	_, err := os.ReadDir(filepath.Dir(path))
-	return err
+	switch {
+	case dir != "":
+		return "remove session " + id + " in claude agents once nobody uses it, or clear its job entry " + dir
+	case err != nil || !gone:
+		return "Claude Code's folder " + jobsDir + " can't be listed; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with"
+	case unreadable != "":
+		return jobEntryStep(jobsDir, unreadable)
+	}
+	return ""
+}
+
+// goneForGood reports whether something is at path, a link included. When
+// nothing is, an error means the folder path was in can't be listed: one that is
+// missing too, as on a disk that isn't mounted, says nothing about what was in it.
+func goneForGood(path string) (there bool, err error) {
+	if _, err := os.Lstat(path); err == nil {
+		return true, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	_, err = os.ReadDir(filepath.Dir(path))
+	return false, err
 }

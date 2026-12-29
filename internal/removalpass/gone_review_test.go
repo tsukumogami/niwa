@@ -3,6 +3,7 @@ package removalpass
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,12 +32,14 @@ func (f *heldFixture) stage(t *testing.T, handle, session string) {
 }
 
 func (f *heldFixture) askGone() KeepWhy {
+	why, _ := f.askGoneWake()
+	return why
+}
+
+func (f *heldFixture) askGoneWake() (why KeepWhy, wake bool) {
 	q := f.ask(f.instance)
 	q.Sessions = []OpenSession{{ID: heldSession}}
-	if why := GoneReviewHold(q); why.Reason != "" {
-		return why
-	}
-	return GoneReviewWake(f.root, heldSession, f.instance)
+	return GoneReviewHold(q)
 }
 
 // The record of a review whose instance is gone may go although niwa can't tell
@@ -48,6 +51,8 @@ func TestGoneReviewHold(t *testing.T) {
 	wantFree(t, f.askGone())
 
 	const unknown = sessionhold.ReasonOpenElsewhereUnknown
+	// JOBS stands for the jobs folder.
+	ownEntry := "clear its job entry JOBS/" + heldSession[:8]
 	link := func(t *testing.T, at string) {
 		must(t, os.RemoveAll(at))
 		must(t, os.Symlink(filepath.Join(t.TempDir(), "nothing"), at))
@@ -61,37 +66,37 @@ func TestGoneReviewHold(t *testing.T) {
 		held   bool
 		word   string
 	}{
-		"the instance is there":                               {func(t *testing.T, f *heldFixture) { must(t, os.Mkdir(f.instance, 0o700)) }, false, unknown},
-		"a link that leads nowhere is where the instance was": {func(t *testing.T, f *heldFixture) { link(t, f.instance) }, false, unknown},
+		"the instance is there":                               {func(t *testing.T, f *heldFixture) { must(t, os.Mkdir(f.instance, 0o700)) }, false, "something is at "},
+		"a link that leads nowhere is where the instance was": {func(t *testing.T, f *heldFixture) { link(t, f.instance) }, false, "something is at "},
 		"the folder the instance was in is missing": {func(t *testing.T, f *heldFixture) {
 			f.instance = filepath.Join(t.TempDir(), "unmounted", filepath.Base(f.instance))
 			f.stage(t, "review_a-0a1b2c3d", heldSession)
-		}, false, unknown},
+		}, false, "whether its instance is gone"},
 		"a file is where the instance's folder was": {func(t *testing.T, f *heldFixture) {
 			at := filepath.Join(t.TempDir(), "disk")
 			file(t, at)
 			f.instance = filepath.Join(at, filepath.Base(f.instance))
 			f.stage(t, "review_a-0a1b2c3d", heldSession)
 		}, false, ""},
-		"the job entry is there": {func(t *testing.T, f *heldFixture) { f.jobEntry(t, heldSession, f.instance, "") }, false, heldSession},
+		"the job entry is there": {func(t *testing.T, f *heldFixture) { f.jobEntry(t, heldSession, f.instance, "") }, false, ownEntry},
 		"a job entry of the name leads nowhere": {func(t *testing.T, f *heldFixture) {
 			link(t, filepath.Join(f.jobsDir(), heldSession[:8]))
-		}, false, heldSession},
+		}, false, ownEntry},
 		"a job entry of its name gives another session": {func(t *testing.T, f *heldFixture) {
 			dir := filepath.Join(f.jobsDir(), heldSession[:8])
 			must(t, os.Mkdir(dir, 0o700))
 			must(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"sessionId":"`+thirdSession+`"}`), 0o600))
-		}, false, heldSession},
+		}, false, ownEntry},
 		"another job entry says the session runs under it": {func(t *testing.T, f *heldFixture) {
 			f.jobEntry(t, thirdSession, f.root, heldSession)
-		}, false, heldSession},
+		}, false, "clear its job entry JOBS/" + thirdSession[:8]},
 		"another job entry can't be read": {func(t *testing.T, f *heldFixture) {
 			dir := filepath.Join(f.jobsDir(), "zz")
 			must(t, os.Mkdir(dir, 0o700))
 			must(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600))
-		}, false, unknown},
-		"the jobs folder is missing":      {func(t *testing.T, f *heldFixture) { must(t, os.RemoveAll(f.jobsDir())) }, false, unknown},
-		"the jobs folder can't be listed": {func(t *testing.T, f *heldFixture) { file(t, f.jobsDir()) }, false, unknown},
+		}, false, "clear the job entry JOBS/zz once"},
+		"the jobs folder is missing":      {func(t *testing.T, f *heldFixture) { must(t, os.RemoveAll(f.jobsDir())) }, false, "folder JOBS can't be listed"},
+		"the jobs folder can't be listed": {func(t *testing.T, f *heldFixture) { file(t, f.jobsDir()) }, false, "JOBS readable"},
 		"the sessions folder is there and holds a program": {func(t *testing.T, f *heldFixture) {
 			must(t, os.MkdirAll(f.sessionsDir(), 0o700))
 			f.open(t, "held", heldSession)
@@ -100,9 +105,9 @@ func TestGoneReviewHold(t *testing.T) {
 			must(t, os.MkdirAll(f.sessionsDir(), 0o700))
 			f.open(t, "can't tell", heldSession)
 		}, false, unknown},
-		"the sessions folder is there":             {func(t *testing.T, f *heldFixture) { must(t, os.MkdirAll(f.sessionsDir(), 0o700)) }, false, unknown},
+		"the sessions folder is there":             {func(t *testing.T, f *heldFixture) { must(t, os.MkdirAll(f.sessionsDir(), 0o700)) }, false, "is there now"},
 		"the sessions folder can't be listed":      {func(t *testing.T, f *heldFixture) { file(t, f.sessionsDir()) }, false, unknown},
-		"the sessions folder is a link to nowhere": {func(t *testing.T, f *heldFixture) { link(t, f.sessionsDir()) }, false, unknown},
+		"the sessions folder is a link to nowhere": {func(t *testing.T, f *heldFixture) { link(t, f.sessionsDir()) }, false, "is there now"},
 		"a registered hold":                        {func(t *testing.T, f *heldFixture) { f.write(t, f.hold()) }, true, heldSession},
 		"a registered hold that can't be read":     {func(t *testing.T, f *heldFixture) { f.writeText(t, heldSession, "{") }, false, heldSession},
 		"a mapping of another session names the folder": {func(t *testing.T, f *heldFixture) {
@@ -130,10 +135,15 @@ func TestGoneReviewHold(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := goneReview(t)
 			tc.change(t, f)
+			why, wake := f.askGoneWake()
+			word := strings.ReplaceAll(tc.word, "JOBS", f.jobsDir())
 			if tc.held {
-				wantHeld(t, f.askGone(), tc.word)
+				wantHeld(t, why, word)
 			} else {
-				wantUntold(t, f.askGone(), tc.word)
+				wantUntold(t, why, word)
+			}
+			if want := name == "a wake owed to the session"; wake != want {
+				t.Errorf("wake %v, want %v", wake, want)
 			}
 		})
 	}

@@ -100,16 +100,14 @@ func (r *OpenRecords) read() *sessionhold.Snapshot {
 	return r.snap
 }
 
-// KnownAs is s under every id it is known by, s first: a session Claude Code
+// KnownAs is s under every id it is known by, its own included: a session Claude Code
 // resumed runs under a second one, which its job entry gives. claude rm deletes
 // that entry, so a caller that asks again afterwards has to look before.
 func (r *OpenRecords) KnownAs(s OpenSession) []OpenSession {
-	all := []OpenSession{s}
+	var all []OpenSession
 	ids, _ := r.read().IDs([]string{s.ID})
 	for _, id := range ids {
-		if id != s.ID {
-			all = append(all, OpenSession{ID: id, ShortID: s.ShortID})
-		}
+		all = append(all, OpenSession{ID: id, ShortID: s.ShortID})
 	}
 	return all
 }

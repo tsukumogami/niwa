@@ -617,8 +617,8 @@ type discarder struct {
 	// waitLeft is what is left of sessionHookWait for that review.
 	waitLeft time.Duration
 
-	// untold is set when that review's instance is gone and discard went on
-	// without knowing whether its session is open (goneReviewHold).
+	// untold is set when that review's instance is gone and niwa couldn't tell
+	// whether its session is open, as openNow last found it.
 	untold bool
 
 	// edited is the edited settings files of the review discardWhy is on, as
@@ -672,8 +672,8 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //     the same wait, the whole rule and who has the session open
 //     (settleBeforeDestroy), then the destroy.
 //  7. mapping: the review's watch mapping.
-//     For a review whose instance was gone and whose session couldn't be told
-//     to be open or not, the question of goneReviewHold comes first.
+//     For a review whose instance was gone, who has the session open is asked
+//     once more first (openNow).
 //  8. record: the staged record, last, so the review keeps its handle until
 //     nothing else is left.
 //
@@ -740,7 +740,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	}
 	// Asked for a missing folder too: its session may still be open, or held
 	// under another id.
-	if why := d.openBeforeStop(rec); why.Reason != "" {
+	if why := d.openNow(rec, present); why.Reason != "" {
 		return why
 	}
 	// Read before the pre-removal command runs, which may move the draft.
@@ -768,7 +768,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		// instance only.
 		if !unrecorded {
 			if rows, err := removalpass.ListClaudeSessionsFunc(d.ctx); err == nil && sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
-				return discardOpenElsewhere("")
+				return discardOpenElsewhere(rows, rec, "")
 			}
 		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
@@ -853,11 +853,13 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 			return why
 		}
 	}
-	if d.untold {
-		if why := d.goneReviewHold(rec); why.Reason != "" {
+	if !present {
+		if why := d.openNow(rec, present); why.Reason != "" {
 			why.Reason += " (its instance is gone; its record stays)"
 			return why
 		}
+	}
+	if d.untold {
 		fmt.Fprintf(d.out, "niwa watch: found no sessions folder of Claude Code, and went on with %s (handle %s) because its instance is gone\n", stagedLabel(rec), row.handle)
 	}
 	record := ""
@@ -1096,7 +1098,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 		return removalpass.FailedWhy("Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
-		return discardOpenElsewhere("")
+		return discardOpenElsewhere(rows, rec, "")
 	}
 	row, listed := findSessionRow(rows, rec.SessionID)
 	if !listed {
@@ -1122,7 +1124,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 		}
 		if sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
 			d.noteLeftStopped(rec)
-			return discardOpenElsewhere("; niwa had already stopped the session's background job, and the session is still open in the other program")
+			return discardOpenElsewhere(rows, rec, "; niwa had already stopped the session's background job, and the session is still open in the other program")
 		}
 		if stopped == waitGone {
 			d.sessionEnded = true
@@ -1170,9 +1172,16 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 }
 
 // discardOpenElsewhere is why discard keeps a review whose session another
-// program has open. after says what discard had already done to it.
-func discardOpenElsewhere(after string) removalpass.KeepWhy {
-	return removalpass.HeldWhy(retaskOpenElsewhere + ": another program has its session open" + after + "; close it in that program, then run discard again")
+// program has open by the listing rows. after says what discard had already done
+// to it.
+func discardOpenElsewhere(rows []removalpass.ClaudeSessionRow, rec watch.StagedRecord, after string) removalpass.KeepWhy {
+	who := "another program"
+	for _, r := range rows {
+		if r.SessionID == rec.SessionID && r.PID > 0 {
+			who = fmt.Sprintf("another program (process %d)", r.PID)
+		}
+	}
+	return removalpass.HeldWhy(retaskOpenElsewhere + ": " + who + " has its session open" + after + "; close it in that program, then run discard again")
 }
 
 // noteLeftStopped records a session discard leaves stopped, for report.

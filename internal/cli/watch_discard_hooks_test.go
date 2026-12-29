@@ -34,7 +34,7 @@ func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *te
 	if err == nil {
 		t.Errorf("discard exited 0 with a kept review:\n%s", out)
 	}
-	want := fmt.Sprintf("process %d, a process of its own session, still works in the instance", pid)
+	want := fmt.Sprintf("process %d, a process of its own session, still uses the instance", pid)
 	if !strings.Contains(out, want) {
 		t.Fatalf("no line naming the hook it waited for (%q):\n%s", want, out)
 	}

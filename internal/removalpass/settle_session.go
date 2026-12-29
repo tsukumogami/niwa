@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -58,12 +59,25 @@ type SettleQuestion struct {
 // rule, and one of the session's own by its open files too. In the job directory
 // each counts by both, and the registered helpers of the instance are left out,
 // as in the check before claude rm. A terminal attached to the session is waited
-// for like a process of its own.
+// for like a process of its own. When a process keeps the folders and a program
+// has the session open too, the reason is that program's.
+//
+// The session's own open files count because deleting a file under a process that
+// is still writing it loses what it writes. Another process's don't, as in the
+// rule.
 //
 // It stops nothing. An ended ctx, or processes that can't be listed, answer
-// that niwa couldn't check.
+// that niwa couldn't check. Three things it doesn't say, so a caller that needs
+// them asks for itself, in Judge for example: whether a background worker of the
+// session runs outside the two folders, whether a process in the instance is a
+// registered helper, and what the system doesn't let niwa see, such as where
+// another user's process works on Linux.
 func SettleSession(ctx context.Context, q SettleQuestion) KeepWhy {
+	q.Open.Records, q.Open.Now = nil, time.Now()
 	if why := waitForSession(ctx, q); why.Reason != "" {
+		if open := OpenHold(q.Open); strings.HasPrefix(open.Reason, sessionhold.ReasonOpenElsewhere+": ") {
+			return open
+		}
 		return why
 	}
 	if q.Judge != nil {
@@ -156,7 +170,7 @@ func (s settling) outlasted(waited time.Duration) string {
 	if waited >= time.Second {
 		after = fmt.Sprintf(" after %d seconds", int(waited.Seconds()))
 	}
-	return fmt.Sprintf("process %d, %s, still works in %s%s: %s", s.pid, who, s.where, after, step)
+	return fmt.Sprintf("process %d, %s, still uses %s%s: %s", s.pid, who, s.where, after, step)
 }
 
 // using sorts the processes of l that use q's folders: own are the ones to wait
@@ -170,13 +184,9 @@ func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (
 			return
 		}
 		s := settling{pid: p.PID, where: placeIn(dir, name, p.Cwd)}
-		if q.recordedOwn(p) {
-			seen[p.PID], own = true, append(own, s)
-			return
-		}
 		o, why := SessionOwnsProcessFunc(p, q.sessionIDs())
 		switch {
-		case o == removal.OwnedBySession:
+		case o == removal.OwnedBySession || q.recordedOwn(p):
 		case o == removal.ProcessGone:
 			gone = true
 			return

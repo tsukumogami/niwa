@@ -148,6 +148,13 @@ func TestSettleSession_AnotherProcessKeepsAtOnce(t *testing.T) {
 	q := s.question()
 	q.JobDir = ""
 	wantFree(t, SettleSession(t.Context(), q))
+	// The program that has the session open is named rather than its process.
+	s.looks, s.procs = 0, always(s.in(s.kept))
+	s.open(t, "held", heldSession)
+	wantHeld(t, SettleSession(t.Context(), s.question()), sessionhold.ReasonOpenElsewhere+": quit pid ")
+	if s.looks != 1 {
+		t.Errorf("%d looks, want one", s.looks)
+	}
 }
 
 func TestSettleSession_AProcessThatExitedKeepsNothing(t *testing.T) {

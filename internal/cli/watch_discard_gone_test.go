@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionhold"
+	"github.com/tsukumogami/niwa/internal/testutil/holderstub"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -73,6 +74,46 @@ func TestOpenElsewhere_DiscardWithoutProcessRecords(t *testing.T) {
 	}
 }
 
+// beforeTheRecordGoes runs do once, right after the session step's listing. That
+// comes after the last change to koto, and only the record is left then.
+func (s *settleReview) beforeTheRecordGoes(t *testing.T, do func()) {
+	t.Helper()
+	list, done := removalpass.ListClaudeSessionsFunc, false
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = list })
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := list(ctx)
+		if !done && s.koto.count("wait clear") > 0 {
+			done = true
+			do()
+		}
+		return rows, err
+	}
+}
+
+// With the sessions folder there, niwa can tell that nobody has the session of a
+// review open whose instance is gone. It asks once more before the record goes.
+func TestOpenElsewhere_DiscardAsksAgainForAGoneInstance(t *testing.T) {
+	for state, word := range openStates {
+		t.Run(state, func(t *testing.T) {
+			s := withoutProcessRecords(t)
+			if err := os.MkdirAll(s.sessionsDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var holder *holderstub.Process
+			s.beforeTheRecordGoes(t, func() { holder = openedBy(t, state, s.jobsDir, s.rec.SessionID) })
+			res := s.assertRecordKept(t, clidoc.DiscardStepInstance, word+": ")
+			if !strings.HasSuffix(res.Reason, "; then run discard again (its instance is gone; its record stays)") {
+				t.Errorf("reason: %s", res.Reason)
+			}
+			holder.End()
+			res, errOut, code := s.discardJSON(t, s.rec.Handle)
+			if code != 0 || res.Outcome != clidoc.WatchDiscarded || recordThere(s.root, s.rec.Handle) || strings.Contains(errOut, wentOn) {
+				t.Errorf("exit %d, %+v; want it discarded with no line that it went on\n%s", code, res, errOut)
+			}
+		})
+	}
+}
+
 // Each condition is asked before anything changes, and again right before the
 // record goes.
 func TestOpenElsewhere_DiscardAsksAgainBeforeTheRecordGoes(t *testing.T) {
@@ -119,18 +160,7 @@ func TestOpenElsewhere_DiscardAsksAgainBeforeTheRecordGoes(t *testing.T) {
 		})
 		t.Run(name+"/before the record goes", func(t *testing.T) {
 			s := withoutProcessRecords(t)
-			// Right after the session step's listing, which comes after the last
-			// change to koto.
-			list, done := removalpass.ListClaudeSessionsFunc, false
-			t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = list })
-			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
-				rows, err := list(ctx)
-				if !done && s.koto.count("wait clear") > 0 {
-					done = true
-					tc.change(t, s)
-				}
-				return rows, err
-			}
+			s.beforeTheRecordGoes(t, func() { tc.change(t, s) })
 			s.assertRecordKept(t, clidoc.DiscardStepInstance, tc.word)
 			if _, err := workspace.ReadSessionMapping(s.root, s.rec.SessionID); err != nil {
 				t.Errorf("its mapping is gone: %v", err)

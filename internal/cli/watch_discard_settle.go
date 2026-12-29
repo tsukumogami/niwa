@@ -1,15 +1,15 @@
 package cli
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -54,17 +54,23 @@ func (d *discarder) learnSessions(rec watch.StagedRecord, records *removalpass.O
 	}
 }
 
-// openBeforeStop is why the review is kept for a program that has its session
-// open, or for not being able to tell, before anything of it is changed.
-func (d *discarder) openBeforeStop(rec watch.StagedRecord) removalpass.KeepWhy {
+// openNow is why the review is kept for a program that has its session open, or
+// for not being able to tell. It is asked before anything of the review is
+// changed, and again right before its records go when its instance was gone at
+// the start (present is false), since nothing else asks then.
+//
+// A review whose instance is gone can pass although niwa can't tell, on the terms
+// of goneReviewHold, and d.untold is then set. One with no session id can't:
+// OpenHold already excuses the missing id, so what it can't tell is something
+// else, which its reason names.
+func (d *discarder) openNow(rec watch.StagedRecord, present bool) removalpass.KeepWhy {
 	records := removalpass.NewOpenRecords(d.root, defaultJobsDir())
 	d.learnSessions(rec, records)
+	d.untold = false
 	why := removalpass.OpenHold(d.openQuestion(rec, records))
-	if why.Answer == clidoc.AnswerCouldNotCheck {
-		if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) {
-			d.untold = true
-			return d.goneReviewHold(rec)
-		}
+	if why.Answer == clidoc.AnswerCouldNotCheck && !present && !withoutSessionID(rec) {
+		d.untold = true
+		return d.goneReviewHold(rec)
 	}
 	if why.Reason != "" {
 		why.Reason = programHoldText(why) + rerunDiscard
@@ -75,20 +81,19 @@ func (d *discarder) openBeforeStop(rec watch.StagedRecord) removalpass.KeepWhy {
 // goneReviewHold is why the record of a review whose instance is gone stays,
 // where niwa couldn't tell whether its session is open. Without Claude Code's
 // process records nobody could ever clear such a record, so a person who asks
-// for it may (removalpass.GoneReviewHold has the conditions). It is asked before
-// anything changes and again right before the records go.
+// for it may (removalpass.GoneReviewHold has the conditions).
 func (d *discarder) goneReviewHold(rec watch.StagedRecord) removalpass.KeepWhy {
 	q := d.openQuestion(rec, nil)
 	q.Sessions = []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}}
-	why := removalpass.GoneReviewHold(q)
-	if why.Reason != "" {
-		why.Reason = programHoldText(why)
-	} else if why = removalpass.GoneReviewWake(d.root, rec.SessionID, rec.InstancePath); why.Reason != "" {
+	why, wake := removalpass.GoneReviewHold(q)
+	if why.Reason == "" {
+		return why
+	}
+	why.Reason = programHoldText(why)
+	if wake {
 		why.Reason += "; a person can resume the session so that its work goes on"
 	}
-	if why.Reason != "" {
-		why.Reason += rerunDiscard
-	}
+	why.Reason += rerunDiscard
 	return why
 }
 
@@ -104,14 +109,14 @@ func (d *discarder) noteWorker(pid int) {
 // settle is the last question before a delete: of the job directory jobDir with
 // the session, or of the instance when jobDir is empty. judge asks the removal
 // rule once the wait is over. done ends the reason of a review kept for a process
-// or an open session with what discard did to it before. judged is false when the
-// wait itself kept the review, before the rule was asked.
+// or an open session with what discard did to it before. open is true when the
+// review is kept because a program has the session open, or may have.
 //
 // Only the time spent waiting comes off the limit, so a slow claude rm doesn't
 // use up the second wait.
-func (d *discarder) settle(rec watch.StagedRecord, jobDir, done string, judge func() removalpass.KeepWhy) (why removalpass.KeepWhy, judged bool) {
+func (d *discarder) settle(rec watch.StagedRecord, jobDir, done string, judge func() removalpass.KeepWhy) (why removalpass.KeepWhy, open bool) {
 	until := time.Now().Add(d.waitLeft)
-	ruled := false
+	judged, ruled := false, false
 	why = removalpass.SettleSession(d.ctx, removalpass.SettleQuestion{
 		Open: d.openQuestion(rec, nil), JobDir: jobDir, Own: d.worker, Until: until,
 		Judge: func() removalpass.KeepWhy {
@@ -122,24 +127,25 @@ func (d *discarder) settle(rec watch.StagedRecord, jobDir, done string, judge fu
 		},
 	})
 	if why.Reason == "" || ruled {
-		return why, judged
+		return why, false
 	}
-	if judged {
+	// After the rule only the open question is left. Before it, a process keeps
+	// the review, or the program that has the session open does.
+	open = judged || strings.HasPrefix(why.Reason, sessionhold.ReasonOpenElsewhere+": ")
+	if open {
 		why.Reason = programHoldText(why)
 	}
 	why.Reason += rerunDiscard + done
-	return why, judged
+	return why, open
 }
 
 // settleBeforeRm is settle before claude rm, over the instance and the session's
 // job directory. stopped is whether discard itself stopped the session.
 func (d *discarder) settleBeforeRm(rec watch.StagedRecord, stopped bool) removalpass.KeepWhy {
 	d.learnSessions(rec, removalpass.NewOpenRecords(d.root, defaultJobsDir()))
-	jobDir := ""
-	// A jobs root that can't be found keeps the review in keptBeforeRemoval.
-	if jobsRoot, err := passJobsRoot(); err == nil {
-		jobDir, _ = removal.FindJobDir(jobsRoot, rec.SessionID)
-	}
+	// A jobs root that can't be found gives no directory here, and keeps the
+	// review in keptBeforeRemoval.
+	jobDir, _ := removal.FindJobDir(defaultJobsDir(), rec.SessionID)
 	done := ""
 	if stopped {
 		done = " (discard has already stopped its session)"
@@ -154,15 +160,14 @@ func (d *discarder) settleBeforeRm(rec watch.StagedRecord, stopped bool) removal
 // program that has the session open keeps them, since that program works there.
 func (d *discarder) settleBeforeDestroy(rec watch.StagedRecord) removalpass.KeepWhy {
 	const gone = "its session is gone"
-	ruled := false
-	why, judged := d.settle(rec, "", " ("+gone+"; its instance and record stay)", func() removalpass.KeepWhy {
+	why, open := d.settle(rec, "", " ("+gone+"; its instance and record stay)", func() removalpass.KeepWhy {
 		kept := d.keptAfterSession(rec)
-		if ruled = kept.Reason != ""; ruled {
+		if kept.Reason != "" {
 			kept.Reason = gone + ", but the removal rule kept its instance, so its record stays: " + kept.Reason
 		}
 		return kept
 	})
-	if why.Reason != "" && (ruled || !judged) {
+	if why.Reason != "" && !open {
 		withdrawKeptReviewTrust(rec.InstancePath)
 	}
 	return why

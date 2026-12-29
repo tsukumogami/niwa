@@ -429,11 +429,11 @@ Some staged records don't give an id:
   them is held or undecided, the review is kept, with that session's id and its reason word.
 - Where Claude Code keeps no `sessions` folder, every answer is can't tell, and a review's
   record could never be cleared. So a person's `niwa watch discard` goes on for a record
-  whose instance is gone, when the job folder could be read and has no entry of the
-  session's or one it can't use, the `sessions` folder is absent, and no hold, no record of
-  another session and no wake owed keeps it. It asks before the first change and again
-  before the record goes, and says that it went on. While the instance is there it refuses,
-  and a pass never does this. The way out is `niwa stop`, `niwa destroy`, then discard.
+  whose instance is gone, when the job folder could be read, no entry in it is the
+  session's, every entry in it can be used, the `sessions` folder is absent, and no hold,
+  no record of another session and no wake owed keeps it. It asks before the first change
+  and again before the record goes, and says that it went on. While the instance is there
+  it refuses, and a pass never does this. The way out is `niwa stop`, `niwa destroy`, then discard.
 - A record that can't be read or decoded, or whose instance path is missing, relative or
   can't be resolved, may name any folder. So may one in a record folder that can't be
   listed. Each folder is then can't tell when no mapping and no good record names it, and

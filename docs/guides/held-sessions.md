@@ -116,13 +116,13 @@ niwa destroy <instance name>
 niwa watch discard <handle>
 ```
 
-If discard says the session still has a job entry, remove that session in `claude
-agents` once nobody uses it, and run discard again. Discard goes on only when all of
-these hold, and prints that it did:
+If discard says to remove the session in `claude agents`, it still has a job entry,
+and the line names it. Remove the session once nobody uses it, and run discard again.
+Discard goes on only when all of these hold, and prints that it did:
 
 - The instance is gone, and the folder it was in is there.
-- The `jobs` folder can be read, and no entry in it is the session's or can't be
-  used.
+- The `jobs` folder is there and can be read, and no entry in it is the session's.
+- niwa can use every entry in the `jobs` folder, other sessions' included.
 - There is no `sessions` folder. One that is there but can't be read, or holds a
   record niwa can't use, still keeps the review's record.
 - No program holds the instance, no record of another session names it, and niwa
@@ -132,7 +132,8 @@ It asks all of this before its first change and again right before it deletes th
 record. A `niwa watch` pass doesn't do this, and keeps the record.
 
 A missing `jobs` folder keeps an instance too, since niwa then can't tell whether
-its session was deleted.
+its session was deleted. The usual cause is a `CLAUDE_CONFIG_DIR` that isn't the one
+Claude Code runs with. Set the right one and run the command again.
 
 A record of niwa's own can be the cause as well. The line names a damaged
 one and says to repair it.

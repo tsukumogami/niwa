@@ -53,7 +53,7 @@ func (r *discardRun) findUnrecordedSessions(root string, rows []discardRow) {
 			ctx = removalpass.WithClaudeCalls(r.cmd.Context(), cc)
 		}
 		row.refused = keptForListedSessions(ctx, root, row.rec)
-		if row.refused.Reason == "" && r.cmd != nil {
+		if row.refused.Reason == "" {
 			fmt.Fprintf(r.cmd.ErrOrStderr(), "niwa watch: warning: %s (handle %s): %s, so discard can't ask whether another program has that session open\n",
 				stagedLabel(row.rec), safeText(row.handle), noSessionID)
 		}

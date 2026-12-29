@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -246,6 +247,33 @@ func TestOpenElsewhere_DiscardKeepsAReviewOpenedLate(t *testing.T) {
 	}
 }
 
+// A program that opens the session after claude rm from inside the instance is
+// named as that program, and the instance keeps its trust.
+func TestOpenElsewhere_DiscardNamesAProgramThatWorksInTheInstance(t *testing.T) {
+	s := newSettleReview(t)
+	key := resolvedKey(t, s.rec.InstancePath)
+	removalpass.SessionOwnsProcessFunc = func(removal.Process, []string) (removal.Ownership, string) { // newSettleReview restores it
+		return removal.NotOwned, "its environment holds no Claude Code session id"
+	}
+	var holder *holderstub.Process
+	afterRm(func() {
+		if holder == nil {
+			holder = openedBy(t, "held", s.jobsDir, s.rec.SessionID)
+			s.looks = func(int) []removal.Process { return worksIn(s.rec.InstancePath) }
+		}
+	})
+	reason := s.assertKept(t, clidoc.DiscardStepInstance)
+	if want := fmt.Sprintf("%s: quit pid %d ", openStates["held"], holder.PID); !strings.HasPrefix(reason, want) || !strings.HasSuffix(reason, "(its session is gone; its instance and record stay)") {
+		t.Errorf("reason: %s", reason)
+	}
+	if !trustHolds(t, claudeUserConfig(t), key) {
+		t.Error("the trust of an instance in use was withdrawn")
+	}
+	holder.End()
+	s.looks = nil
+	s.assertDiscarded(t, s.rec)
+}
+
 // A process of the session in the instance or its job directory is waited for.
 // One that outlasts the wait keeps the review before claude rm runs, and a second
 // discard finishes once it has ended.
@@ -413,17 +441,25 @@ func TestOpenElsewhere_DiscardOfARecordWithNoSessionID(t *testing.T) {
 	for name, tc := range map[string]struct {
 		arrange func(*testing.T, *discardEnv, watch.StagedRecord)
 		word    string
+		// gone is whether arrange takes the instance away.
+		gone bool
 	}{
 		"nothing open": {},
 		"another session of the folder open": {func(t *testing.T, d *discardEnv, _ watch.StagedRecord) {
 			openedBy(t, "held", d.jobsDir, unrecordedID)
-		}, openStates["held"]},
+		}, openStates["held"], false},
 		"a staged record that can't be read, and none that names a session": {func(t *testing.T, d *discardEnv, _ watch.StagedRecord) {
 			if err := workspace.DeleteSessionMapping(d.root, unrecordedID); err != nil {
 				t.Fatal(err)
 			}
 			writeTestFile(t, filepath.Join(d.root, ".niwa", "watch", "review_b-0a1b2c3d.json"), "{")
-		}, openStates["can't tell"]},
+		}, openStates["can't tell"], false},
+		"a staged record that can't be read, and the instance gone": {func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {
+			if err := errors.Join(workspace.DeleteSessionMapping(d.root, unrecordedID), os.RemoveAll(rec.InstancePath)); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(d.root, ".niwa", "watch", "review_b-0a1b2c3d.json"), "{")
+		}, openStates["can't tell"], true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, rec, _ := unrecordedReview(t)
@@ -441,10 +477,13 @@ func TestOpenElsewhere_DiscardOfARecordWithNoSessionID(t *testing.T) {
 				}
 				return
 			}
-			if code != 1 || res.Outcome != clidoc.WatchKept || !exists(rec.InstancePath) {
+			if code != 1 || res.Outcome != clidoc.WatchKept || !recordThere(d.root, rec.Handle) || exists(rec.InstancePath) == tc.gone {
 				t.Fatalf("exit %d, %+v; want it kept\n%s", code, res, errOut)
 			}
 			assertKeptOpen(t, errOut, tc.word)
+			if tc.word == openStates["can't tell"] && !strings.Contains(res.Reason, "review_b-0a1b2c3d") {
+				t.Errorf("the reason doesn't name the record to repair: %s", res.Reason)
+			}
 		})
 	}
 }
