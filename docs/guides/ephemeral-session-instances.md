@@ -1402,7 +1402,7 @@ folder may borrow its history from the workspace's mirrors, which
 `niwa destroy --workspace` removes too, and a clone you made elsewhere may borrow from
 one in the folder. Look for both and
 [make them independent](reference-clones.md#making-one-clone-independent-by-hand) before
-you move it.
+you move it, those elsewhere first.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.

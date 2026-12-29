@@ -91,12 +91,13 @@ because it could be about any of them. The kept line names it:
 |---|---|
 | `move <file> out of its folder or delete it: it is no record of a process` | A `.json` file in the `sessions` folder isn't named for a process. If it names a session, it keeps that one. If it names none, it keeps them all. |
 | `check what pid <pid> is, and quit it if it runs Claude Code: its record in <folder> can't be used` | The process is running, but its record is damaged or has a form niwa doesn't know. If the record names no session, it keeps every session of the instance the process works in, or all sessions when niwa can't place the process in one. |
-| `clear the job entry <folder> once no session uses it: it can't be used, or disagrees with another` | An entry in the `jobs` folder. One that gives no session id keeps every session. One that names another session than its folder's name does, or whose second id contradicts another entry, keeps the session concerned. |
+| `clear the job entry <folder> only once nobody uses its session, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md): it can't be used, or disagrees with another` | An entry in the `jobs` folder. One that gives no session id keeps every session. One that names another session than its folder's name does, or whose second id contradicts another entry, keeps the session concerned. [Look at these first](#before-you-clear-a-job-entry). |
+| `a job entry in <folder> can't be used and has a name that can't be shown; clear it only once nobody uses its session, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md)` | The same, for an entry whose name has no character that can be shown. [How to find it](#before-you-clear-a-job-entry). |
 | `Claude Code's folder <folder> is missing; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with` | niwa found no `sessions` folder, and the `jobs` folder beside it has entries or is missing too. |
 
-Look at a file before you move it: its content may say which program wrote it. If
-that program is still running, quit it first. Move the file out of the folder
-rather than deleting it when you aren't sure what it is.
+Look at a file in the `sessions` folder before you move it: its content may say which
+program wrote it. If that program is still running, quit it first. Move the file out of
+the folder rather than deleting it when you aren't sure what it is.
 
 If the `sessions` folder is missing and the line names the right place, start a
 Claude Code session on that account and look whether the folder is there now. If
@@ -148,6 +149,49 @@ on. Discard refuses a document's session
 without an id, so there run `niwa destroy --force <instance name>` from the
 workspace root. Forced destroy deletes work nobody pushed too, so look in the
 instance first. The next pass then removes the record.
+
+### Before you clear a job entry
+
+A stopped session may still need its entry. niwa can have stopped it in the middle of
+its work and still owe it a wake, and the entry can be what tells niwa whose wake that
+is. Open the entry's `state.json`: `sessionId` and `resumeSessionId` are the ids of its
+session. The folder is named for the start of its session's id. If neither id starts
+with the folder's name, the entry is about two sessions, the one in the file and the one
+the folder is named for. Clear the entry only when all of these hold, for both sessions
+if there are two:
+
+- You can tell which session it is, and you know that session.
+- Nobody has it open, and its work is over. That it has stopped doesn't show that. A
+  session that waits for something, or for a person, isn't over.
+- niwa owes it no wake. The folder `~/.niwa/observer/unstick/` holds a file for each
+  session the watcher decided for, named `<session id>.json`. No file named for one of
+  its ids holds a `pending_wake`, a `dropped_wake` or an `in_flight`. For a session you
+  know only by the folder's name, look at every file whose name starts with it. A session
+  can go on under a new id, so a file that holds one of the three and is named for an id
+  you can't place may be this session's too.
+
+Once an entry is cleared, niwa may take its session for deleted, and a later pass may
+then remove the folders it kept for it. Putting the entry back doesn't bring those back.
+To clear it, move the folder that its `state.json` is in out of the `jobs` folder rather
+than deleting it. If that folder is a symbolic link, move the link itself and leave what
+it leads to.
+
+When the line says that the entry's name can't be shown, or gives it in quotes, this
+lists the ids each entry gives, with such characters in its name written as codes like
+`^A` or `M-b`:
+
+```sh
+grep -HoE '"(sessionId|resumeSessionId)" *: *"[^"]*"' ~/.claude/jobs/*/state.json | LC_ALL=C cat -v
+```
+
+Use the folder that the line names where it's another one. The entry is the one whose
+name is only such codes, spaces, tabs or line breaks (a line break splits its line in
+two). If the list has none like it, the entry gives no id, and if it has several, you
+can't tell which one is meant: leave the entry then.
+
+Where you can't tell one of these, leave the entry. The passes niwa runs by itself then
+go on keeping the folders the entry is about. An entry that gives no id keeps every
+session's folders until it can be read or is cleared.
 
 ## Retiring a held session
 

@@ -548,10 +548,15 @@ func untoldStep(jobsDir string, a sessionhold.Answer) string {
 	return "Claude Code's records couldn't be read"
 }
 
-// jobEntryStep says what to do about the job entry at fault.
+// jobEntryMayGo is when a job entry may go. The entry can be what tells niwa that a
+// session it stopped is still owed a wake.
+const jobEntryMayGo = "only once nobody uses its session, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md)"
+
+// jobEntryStep says what to do about the job entry at fault. Some callers add what
+// niwa can't tell because of it.
 func jobEntryStep(jobsDir, entry string) string {
 	if entry == "" {
-		return "a job entry in " + jobsDir + " can't be used and has a name that can't be shown; clear it"
+		return "a job entry in " + jobsDir + " can't be used and has a name that can't be shown; clear it " + jobEntryMayGo
 	}
-	return "clear the job entry " + filepath.Join(jobsDir, entry) + " once no session uses it: it can't be used, or disagrees with another"
+	return "clear the job entry " + filepath.Join(jobsDir, entry) + " " + jobEntryMayGo + ": it can't be used, or disagrees with another"
 }

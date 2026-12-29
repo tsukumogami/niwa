@@ -36,7 +36,7 @@ const (
 	sameAgain       = "run the same command again"
 	// unshareFirst is what each advice to move a directory out says of its clones,
 	// whose history can go with the workspace, and of those that read theirs from it.
-	unshareFirst = "a git clone there may borrow its history from this workspace, or one elsewhere from it, and niwa's guide reference-clones.md says how to find such clones and make them independent first"
+	unshareFirst = "a git clone elsewhere may borrow its history from one there, and one there from this workspace: niwa's guide reference-clones.md says how to find such clones and make them independent first, those elsewhere before the ones there"
 )
 
 // destroyInside runs niwa destroy with no name inside dir.

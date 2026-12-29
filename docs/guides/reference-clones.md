@@ -237,6 +237,12 @@ A dissociated clone holds every object it reaches, a removed secret included,
 because it copies what the mirror held. Purging a commit from a dissociated
 clone means making a fresh clone.
 
+Before you run it, look for clones elsewhere that borrow from one in the instance, and
+make those independent first ([how](#making-one-clone-independent-by-hand)). It can drop
+commits that no branch, tag or reflog of the instance's clone holds, such as those of a
+deleted branch, and a clone elsewhere that needs one of them can't read its history after
+that.
+
 What it refuses, with nothing changed:
 
 - another command or program holds the instance's lock;
@@ -274,10 +280,18 @@ your home directory whose file names the directory; look in other places you kee
 clones as well:
 
 ```sh
-find ~ -path '*/objects/info/alternates' -exec grep -lF '<directory name>' {} +
+find ~/ -path '*/objects/info/alternates' -exec grep -lF '<directory name>' {} +
 ```
 
-Make each of them independent the same way before the move.
+Keep the slash after `~`: without it, `find` lists nothing where your home directory
+is a symbolic link.
+
+Make each of them independent first, before you run the commands below in the clone it
+borrows from. Another clone may borrow from one you found: search for that one's
+directory name in the same way, and begin with the clone no other borrows from. The
+commands can drop commits that no branch, tag or reflog of that clone
+holds, such as those of a deleted branch. A clone elsewhere that needs one of them can't
+read its history after that, and can't be made independent any more.
 
 A clone borrows when it has the file `.git/objects/info/alternates`. Run this at
 the top of the clone while nothing else uses it:

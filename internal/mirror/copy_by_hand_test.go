@@ -274,3 +274,151 @@ func TestByHand_TheSearchFindsAClonesBorrower(t *testing.T) {
 	}
 	requireReadsAll(t, borrower)
 }
+
+// The guide's search finds a borrowing clone where the home directory is a symbolic
+// link. find doesn't follow one it is given to start at, and then lists nothing.
+func TestByHand_TheSearchFindsABorrowerBelowALinkedHome(t *testing.T) {
+	search := byHandBlock(t, "find ")
+	f := newDissociateFixture(t)
+	inner := f.clones[0]
+	base := t.TempDir()
+	mkdir(t, filepath.Join(base, "disk"))
+	testGit(t, base, "clone", "--quiet", "--shared", inner, filepath.Join(base, "disk", "borrower"))
+	home := filepath.Join(base, "home")
+	if err := os.Symlink(filepath.Join(base, "disk"), home); err != nil {
+		t.Fatal(err)
+	}
+	lists := func(search string) string {
+		t.Helper()
+		out, err := runByHand(t, base, "HOME='"+home+"'\n", strings.ReplaceAll(search, "<directory name>", filepath.Base(inner)))
+		if err != nil {
+			t.Fatalf("the search: %v\n%s", err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	want := filepath.Join(home, "borrower", ".git", "objects", "info", "alternates")
+	if got := lists(search); got != want {
+		t.Errorf("where the home directory is a symbolic link, the guide's search lists %q, want %q", got, want)
+	}
+	if got := lists(strings.Replace(search, "find ~/ ", "find ~ ", 1)); got != "" {
+		t.Errorf("without the slash the search lists %q, so the guide's reason for it is wrong", got)
+	}
+}
+
+// deletedBranchBorrower makes a clone elsewhere that borrows from clone and whose
+// branch needs a commit clone's own branches, tags and reflogs no longer hold.
+func deletedBranchBorrower(t *testing.T, clone string) (borrower string) {
+	t.Helper()
+	first := testGit(t, clone, "rev-parse", "--abbrev-ref", "HEAD")
+	testGit(t, clone, "switch", "--quiet", "-c", "side")
+	writeFile(t, filepath.Join(clone, "side.txt"), "side\n")
+	testGit(t, clone, "add", "side.txt")
+	testGit(t, clone, "commit", "--quiet", "-m", "side")
+	borrower = filepath.Join(t.TempDir(), "borrower")
+	testGit(t, clone, "clone", "--quiet", "--shared", clone, borrower)
+	testGit(t, clone, "switch", "--quiet", first)
+	testGit(t, clone, "repack", "--quiet", "-a", "-d", "-l")
+	testGit(t, clone, "branch", "--quiet", "-D", "side")
+	testGit(t, clone, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+	requireReadsAll(t, borrower)
+	return borrower
+}
+
+// A clone elsewhere that needs a commit of a deleted branch of the clone it borrows
+// from keeps its whole history in the guide's order, and loses it in the other one
+// and when niwa dissociate runs first.
+func TestByHand_ClonesElsewhereComeFirst(t *testing.T) {
+	steps := byHandSteps(t)
+	run := func(t *testing.T, clone string) {
+		t.Helper()
+		if out, err := runByHand(t, clone, "", steps); err != nil {
+			t.Fatalf("the guide's commands in %s: %v\n%s", clone, err, out)
+		}
+	}
+	requireLost := func(t *testing.T, borrower string) {
+		t.Helper()
+		if out, err := runByHand(t, borrower, "", "git log --oneline"); err == nil {
+			t.Errorf("the clone elsewhere still reads its history, so the guide's reason for the order is wrong:\n%s", out)
+		}
+		if out, err := runByHand(t, borrower, "", steps); err == nil {
+			t.Errorf("the clone elsewhere can still be made independent:\n%s", out)
+		}
+	}
+
+	t.Run("the guide's order", func(t *testing.T) {
+		f := newDissociateFixture(t)
+		borrower := deletedBranchBorrower(t, f.clones[0])
+		run(t, borrower)
+		run(t, f.clones[0])
+		requireNoAlternatesFiles(t, borrower)
+		requireReadsAll(t, borrower)
+		if got := testGit(t, borrower, "log", "--format=%s"); got != "side\nb.txt\na.txt" {
+			t.Errorf("the history of the clone elsewhere is %q", got)
+		}
+	})
+	t.Run("the other order", func(t *testing.T) {
+		f := newDissociateFixture(t)
+		borrower := deletedBranchBorrower(t, f.clones[0])
+		run(t, f.clones[0])
+		requireLost(t, borrower)
+	})
+	// One borrows from the clone in the directory, and a second one from that one. The
+	// guide's search for the directory's name finds only the one.
+	chain := func(t *testing.T) (inside, one, second string) {
+		t.Helper()
+		inside = newDissociateFixture(t).clones[0]
+		one = filepath.Join(t.TempDir(), "one")
+		testGit(t, inside, "clone", "--quiet", "--shared", inside, one)
+		second = deletedBranchBorrower(t, one)
+		names, err := os.ReadFile(filepath.Join(second, ".git", "objects", "info", "alternates"))
+		if err != nil || strings.Contains(string(names), inside) || !strings.Contains(string(names), one) {
+			t.Fatalf("the second clone's file names %q (%v), want only %s", names, err, one)
+		}
+		return inside, one, second
+	}
+	t.Run("the guide's order in a chain", func(t *testing.T) {
+		inside, one, second := chain(t)
+		run(t, second)
+		run(t, one)
+		run(t, inside)
+		requireReadsAll(t, one)
+		requireReadsAll(t, second)
+	})
+	t.Run("a chain without its last clone first", func(t *testing.T) {
+		_, one, second := chain(t)
+		run(t, one)
+		requireLost(t, second)
+	})
+	t.Run("niwa dissociate first", func(t *testing.T) {
+		f := newDissociateFixture(t)
+		borrower := deletedBranchBorrower(t, f.clones[0])
+		if _, err := f.run(t); err != nil {
+			t.Fatal(err)
+		}
+		requireLost(t, borrower)
+	})
+}
+
+// Each guide that sends a person to these commands says which clones come first.
+func TestByHand_TheGuidesSayTheOrder(t *testing.T) {
+	for file, all := range map[string][]string{
+		"reference-clones.md": {
+			"Before you run it, look for clones elsewhere that borrow from one in the instance, and make those independent first",
+			"Make each of them independent first, before you run the commands below in the clone it borrows from.",
+			"search for that one's directory name in the same way, and begin with the clone no other borrows from.",
+		},
+		"half-made-and-half-removed.md":  {"Before you move it, make the git clones elsewhere that borrow from one in it independent, and only then its own"},
+		"ephemeral-session-instances.md": {"before you move it, those elsewhere first."},
+	} {
+		guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(guide)), " ")
+		for _, says := range all {
+			if !strings.Contains(text, says) {
+				t.Errorf("%s doesn't say %q", file, says)
+			}
+		}
+	}
+}

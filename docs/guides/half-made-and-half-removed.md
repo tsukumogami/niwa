@@ -139,6 +139,6 @@ niwa keeps an instance, and says why, when it can't use the marker or `.niwa/`:
 niwa won't remove such a directory, because it can't tell what it holds. Repair what
 the message names and run the same command again. Where that can't be done, move the
 directory out of the workspace root. That deletes nothing, but gives up waking or
-resuming a session there. Before you move it, make its git clones independent, and any
-elsewhere that borrow from one in it
+resuming a session there. Before you move it, make the git clones
+elsewhere that borrow from one in it independent, and only then its own
 ([how](reference-clones.md#making-one-clone-independent-by-hand)).
