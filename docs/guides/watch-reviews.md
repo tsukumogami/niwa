@@ -1121,6 +1121,17 @@ counts this way, and only in discard: a link or a directory there keeps the
 instance, and a pass that retires a review, or a reap, still keeps an
 instance on its draft.
 
+The session's [Go build cache](#what-a-session-can-read), `go-build-cache` at
+the instance root, goes with the instance too, with everything in it, whoever
+wrote it. It goes the same way when a pass or `niwa watch open` clears away a
+session that has ended, and with a document session. Only a real folder at
+that exact path counts: a link or a file there keeps the instance. So does a
+repository in the folder with work that's nowhere else, a process still
+running in it, or a workspace pattern that matches the folder and [counts it
+as unique work](ephemeral-session-instances.md#counting-paths-as-unique-work).
+`niwa destroy`, `niwa reset` and a reap count the folder like any other file.
+When it's all that keeps an instance, `niwa destroy --force <name>` removes it.
+
 A hook the review's session started can still be running for a moment
 after the session stops, with its working directory in the instance, and
 the removal rule keeps an instance any live process sits in. So before it
@@ -1419,8 +1430,20 @@ Claude Code gives a session's commands a temporary folder outside the
 instance. A command may not be able to read back what it wrote there, so a
 program that needs a temporary folder, `go test` for one, can fail. Then the
 command itself has to set `TMPDIR` to a folder that's there in the instance, as
-in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A `TMPDIR` set in your
-shell may not reach it.
+in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A review's prompt gives
+the session that command. A `TMPDIR` set in your shell may not reach it.
+
+That's all `go test` has to set. `go test` also writes to Go's build cache, so
+each session has its own: `go-build-cache` at the instance root, which niwa
+makes when it stages the session and names as `GOCACHE` in the session's
+settings. A session can't write to your own build cache or module cache, and it
+has no network, so a build that needs a module you haven't downloaded fails. A
+session staged by a niwa that didn't do this yet has no `go-build-cache` folder,
+and `go test` still fails there.
+
+niwa sets up a cache for Go only. `cargo` and `npm` get none. They haven't been
+tried in a session, so it isn't known whether a build or test that runs them
+works.
 
 The settings file a session is launched with also denies Claude Code's own
 reads where keys and logins are kept: `~/.ssh`, `~/.aws`, `~/.gnupg`,
@@ -2120,7 +2143,8 @@ instance is:
   [can't tell is saved](ephemeral-session-instances.md#leftover-commits)
   counts too;
 - a file the session added outside the clone, such as a note at the instance
-  root: move it out or delete it.
+  root: move it out or delete it. The session's `go-build-cache` folder
+  doesn't count.
 
 A session that has written nothing yet has no unsaved work, so the command
 stops and discards it even while it's running. The koto store goes too. The
@@ -2423,9 +2447,10 @@ a review and names that command. The PR's own commits in `pr-clone/` don't
 keep the review, since niwa recorded the head it fetched. What the reviewer
 added there does: a commit after that head, a stash or an untracked file. So
 does a missing record of the head. `niwa destroy <instance>` refuses a
-review's instance for the same four reasons. Every other repository in the
-instance is checked as usual, and a `pr-clone/` in an instance that isn't a
-review is checked like any other.
+review's instance for the same four reasons, and for the files a build left in
+its `go-build-cache`. Every other repository in the instance is checked as
+usual, and a `pr-clone/` in an instance that isn't a review is checked like
+any other.
 
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that

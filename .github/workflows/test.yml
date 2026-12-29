@@ -528,37 +528,41 @@ jobs:
         run: echo "The unit suite, the functional suite and the short checks passed"
 
   # The unit suite on macOS, in five shards. internal/cli's tests take longer
-  # than one go test run's limit, so they are split in four. A part's tests run
-  # one after another and leave processors idle, so the longest other packages
+  # than one go test run's limit, so they are split in four. Most of them run
+  # one after another and leave processors idle, so a part runs as two halves
+  # side by side, each in a process of its own, and the longest other packages
   # run beside a part, in a go test run and with a limit of their own; every
   # package left runs in the fifth shard. Membership is worked out at run time
   # by scripts/ci/cli-shard.sh: `go test -list` gives internal/cli's tests,
   # sorted. The few heavy tests listed in scripts/ci/cli-pinned-tests.txt go
-  # to the part named there; every other test goes to the shard its name gives,
-  # whatever else is in the list, so adding, renaming or removing a test moves
-  # no other. A test added later lands in exactly one shard
-  # without touching this file. scripts/ci/unit-suite.sh checks on Linux that
-  # the four parts hold every test exactly once and that every pinned name still
-  # exists; here a name that's gone only warns.
+  # to the part named there; every other test goes to the shard and the half its
+  # name gives, whatever else is in the list, so adding, renaming or removing a
+  # test moves no other. A test added later lands in exactly one half of one
+  # shard without touching this file. scripts/ci/unit-suite.sh checks on Linux
+  # that the four parts hold every test exactly once and that every pinned name
+  # still exists; here a name that's gone only warns. Each shard checks before
+  # its tests run that its two halves hold its part's tests exactly once.
   # scripts/ci/macos-beside-packages.txt names the packages that run beside a
   # part, and scripts/ci/macos-packages.sh reads it for all five shards: the
   # fifth runs `go list ./...` minus internal/cli and minus those, so a package
   # added later lands there. unit-suite.sh checks that
   # split on Linux too. Each shard prints what it ran out of the total. The
   # release requires these jobs by name: rename or add one in
-  # prepare-release.yml too. The number of parts is in this matrix, in the call
-  # of cli-shard.sh below and in unit-suite.sh, and internal/verificationmap
-  # fails when they differ. A fifth part also needs cli-shard.sh,
-  # macos-packages.sh and macos-removal.sh changed: they refuse an index above 3.
+  # prepare-release.yml too. The number of parts is in this matrix, in both calls
+  # of cli-shard.sh below (the part's and the halves') and in unit-suite.sh, and
+  # internal/verificationmap fails when they differ. A fifth part also needs
+  # cli-shard.sh, macos-packages.sh and macos-removal.sh changed: they refuse an
+  # index above 3.
   #
-  # In a shard with two go test runs, both finish and print whatever the other
-  # did, one line for each says how it ended, and either one fails the step.
+  # In a shard with more than one go test run, all of them finish and print
+  # whatever the others did, one line for each says how it ended, and any one of
+  # them fails the step.
   #
-  # The four internal/cli shards run internal/cli's go test with -json into
+  # The four internal/cli shards run each half's go test with -json into
   # $RUNNER_TEMP and then print it through scripts/ci/go-test-report.sh: the
   # output of failed and unfinished tests, the package and build lines, and the
-  # 25 slowest top-level tests, so each shard's cost can be read from its log.
-  # The report never changes the step's result. It prints once go test exits, as
+  # half's 25 slowest top-level tests, so its cost can be read from the log.
+  # The report never changes the step's result. It prints once both halves end, as
   # plain go test prints a package's output once the package ends; a job
   # cancelled before then shows neither.
   #
@@ -634,7 +638,7 @@ jobs:
             # others this does nothing. It leaves its result in files too.
             scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &
             # The part runs in a subshell, so whatever ends it, picking its
-            # tests included, the step still waits for the other run. set +e
+            # tests included, the step still waits for the other runs. set +e
             # around it, not "|| status=$?" after it: that would turn -e off
             # inside.
             start=$SECONDS
@@ -658,6 +662,11 @@ jobs:
                 echo "::error::this shard picked no internal/cli tests"
                 exit 1
               fi
+              # Before any test runs: each of the part's tests is in one half.
+              for half in a b; do
+                scripts/ci/cli-shard.sh "$CLI_INDEX$half" 4 "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine-$half.txt"
+              done
+              scripts/ci/check-split.sh "$cli_pkg, this shard's halves" "$RUNNER_TEMP/cli-mine.txt" "$RUNNER_TEMP/cli-mine-a.txt" "$RUNNER_TEMP/cli-mine-b.txt"
               # The report's own harness; a failure here warns and never
               # changes the step's result.
               if ! scripts/ci/go-test-report_test.sh > "$RUNNER_TEMP/report-test.txt" 2>&1; then
@@ -665,20 +674,58 @@ jobs:
                 echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
               fi
               # 30m, not the 20m every other package gets, is headroom: the
-              # time varies a lot between runs. In three runs of main in a row,
-              # when these tests ran in three parts, one part took 945, 1391 and
-              # 1340 s. A part should take less than 1500 s;
-              # scripts/ci/cli-pinned-tests.txt says what to do when it doesn't.
-              status=0
-              go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
-              report=0
-              scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || report=$?
-              case "$report" in
-                0) ;;
-                1) echo "::warning::the go test report fell back to printing the raw -json stream" ;;
-                *) echo "::warning::the go test report could not run (exit $report)" ;;
-              esac
-              exit "$status"
+              # time varies a lot between runs. scripts/ci/cli-pinned-tests.txt
+              # has times of halves, says how long one should take and what to do
+              # when they often take longer.
+              #
+              # Each half has a folder for temporary files of its own, below the
+              # runner's, and leaves its exit status and its seconds in a file, as
+              # the packages beside the part do. -count=1 is there for the same
+              # reason too.
+              tmp=${TMPDIR:-/tmp}
+              for half in a b; do
+                mkdir -p "${tmp%/}/cli-$half"
+                (
+                  start=$SECONDS
+                  status=0
+                  TMPDIR="${tmp%/}/cli-$half" go test -race -count=1 -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine-$half.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test-$half.json" || status=$?
+                  echo "$status $((SECONDS - start))" > "$RUNNER_TEMP/cli-test-$half.status"
+                ) &
+              done
+              wait
+              failed=0
+              for half in a b; do
+                echo
+                echo "== $cli_pkg, half $half of this shard's part"
+                report=0
+                scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test-$half.json" 25 || report=$?
+                case "$report" in
+                  0) ;;
+                  1) echo "::warning::the go test report fell back to printing the raw -json stream" ;;
+                  *) echo "::warning::the go test report could not run (exit $report)" ;;
+                esac
+                status=""
+                took=""
+                read -r status took < "$RUNNER_TEMP/cli-test-$half.status" || true
+                # go test passes too when it ran fewer tests than it was asked
+                # for, so a half that passed has to have finished its whole
+                # list, as scripts/ci/unit-suite.sh checks on Linux.
+                fault=""
+                if [ "$status" != 0 ]; then
+                  fault="exit ${status:-unknown: the run left no status}"
+                elif ! jq -n -R -r 'inputs | try fromjson catch empty | select(type == "object" and (.Test | type) == "string") | select(.Action == "pass" or .Action == "fail" or .Action == "skip") | .Test | select(contains("/") | not)' "$RUNNER_TEMP/cli-test-$half.json" > "$RUNNER_TEMP/cli-finished-$half.txt"; then
+                  fault="the tests that finished couldn't be read"
+                elif ! scripts/ci/check-split.sh "$cli_pkg, half $half, asked for and finished" "$RUNNER_TEMP/cli-mine-$half.txt" "$RUNNER_TEMP/cli-finished-$half.txt"; then
+                  fault="it didn't run the tests it was given"
+                fi
+                if [ -z "$fault" ]; then
+                  echo "$cli_pkg, half $half: passed in $took s, building included"
+                else
+                  echo "::error::$cli_pkg, half $half: FAILED ($fault)"
+                  failed=1
+                fi
+              done
+              exit "$failed"
             )
             status=$?
             set -e

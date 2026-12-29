@@ -473,6 +473,9 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err := watch.ApplyDocumentSettings(instancePath, store, places, s.layout.Plugin()); err != nil {
 		return err
 	}
+	if err := watch.MakeBuildCacheDir(instancePath); err != nil {
+		return err
+	}
 	if err := checkInstanceForSession(ctx, instancePath); err != nil {
 		return err
 	}

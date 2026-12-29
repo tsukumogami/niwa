@@ -180,6 +180,45 @@ func launchRecordKept(t *testing.T, root string, rec workspace.LaunchRecord) boo
 	return err == nil
 }
 
+// The launch record sweep takes the old running modes of sessions no launch
+// record names, with or without any launch record there.
+func TestReapSweepsRunningModes(t *testing.T) {
+	now := time.Now().UTC()
+	root, home, rec := launchRecordFixture(t, now)
+	const other = "77777777-7777-4777-8777-777777777777"
+	record := func() {
+		for _, id := range []string{rec.SessionID, other} {
+			if err := workspace.RecordRunningMode(root, id, "plan", now); err != nil {
+				t.Fatal(err)
+			}
+			old := now.Add(-2 * workspace.RunningModeKeep)
+			if err := os.Chtimes(filepath.Join(workspace.RunningModeDir(root), id+".json"), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	record()
+	var w bytes.Buffer
+	removalpass.SweepLaunchRecords(root, home, &w, now)
+	if _, err := workspace.ReadRunningMode(root, rec.SessionID); err != nil {
+		t.Errorf("the sweep took a named session's mode: %v", err)
+	}
+	if _, err := workspace.ReadRunningMode(root, other); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the sweep left an unnamed session's old mode: %v", err)
+	}
+	record()
+	if err := workspace.RemoveLaunchRecord(root, rec.DispatchID); err != nil {
+		t.Fatal(err)
+	}
+	removalpass.SweepLaunchRecords(root, home, &w, now)
+	if _, err := workspace.ReadRunningMode(root, rec.SessionID); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("with no launch record left, the sweep left the mode: %v", err)
+	}
+	if w.Len() != 0 {
+		t.Errorf("the sweep warned: %s", w.String())
+	}
+}
+
 func TestReapLaunchRecords(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Add(-2 * removalpass.LaunchRecordGrace)

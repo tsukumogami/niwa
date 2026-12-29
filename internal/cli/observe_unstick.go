@@ -128,7 +128,7 @@ var retaskWakeSent = map[string]bool{
 // the observer's.
 func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult {
 	if req.Finish && instanceGone(m.Instance) {
-		return observe.UnstickResult{State: string(observe.WhyWakeStale), Reason: string(observe.WhyWakeStale)}
+		return observe.UnstickResult{State: string(observe.WhyWakeStale), Reason: string(observe.WhyWakeStale), Stale: observe.DropEntryGone}
 	}
 	// The authority check comes before retask's path reads or runs anything
 	// (only a finishing wake whose instance is gone, which acts on nothing,
@@ -245,6 +245,10 @@ func unstickResult(res retaskResult, err error) observe.UnstickResult {
 		Stopped:   res.Stopped,
 		StoppedAt: res.StoppedAt,
 		TurnID:    res.TurnID,
+		Drifted:   res.State == retaskWokeWithDrift,
+	}
+	if out.Drifted {
+		out.SecondStop = res.SecondStop
 	}
 	var hr *retaskHookRefusal
 	switch {
@@ -252,7 +256,7 @@ func unstickResult(res retaskResult, err error) observe.UnstickResult {
 		out.State = observe.OutcomeDelivered
 		out.Sent = true
 	case errors.As(err, &hr):
-		out.State, out.Reason = hr.Reason, hr.Reason
+		out.State, out.Reason, out.Stale = hr.Reason, hr.Reason, hr.Stale
 		if hr.Answer {
 			out.Question, out.Command, out.Detail = hr.Question, hr.Command, hr.Detail
 		}
@@ -326,15 +330,24 @@ func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.T
 
 // pendingWakeStale refuses to finish a pending wake on a session that isn't
 // stopped with its job entry, or whose transcript no longer ends on the turn
-// the stop recorded: it moved on, and the wake isn't owed any more.
+// the stop recorded: it moved on, and the wake isn't owed any more. The
+// refusal's Stale word says which, for the mark the watcher keeps.
 func pendingWakeStale(s workerSnapshot, req observe.UnstickRequest) error {
 	stale := &retaskHookRefusal{Reason: string(observe.WhyWakeStale)}
-	if s.State != stoppedWithEntry || req.TurnID == "" {
-		stale.Detail = "the session is no longer stopped"
+	switch {
+	case req.TurnID == "":
+		stale.Stale, stale.Detail = observe.DropTurnUnknown, "the turn the stop left the session on isn't known"
+		return stale
+	case s.State != stoppedWithEntry:
+		stale.Stale, stale.Detail = observe.DropNotStopped, "the session is no longer stopped"
 		return stale
 	}
 	id, err := sources.ReadLastTurnID(sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID))
 	if err != nil || id != req.TurnID {
+		stale.Stale = observe.DropTurnUnproven
+		if err != nil {
+			stale.Stale = observe.DropTranscriptUnreadable
+		}
 		stale.Detail = "the session's transcript no longer ends on the turn the stop recorded"
 		return stale
 	}
