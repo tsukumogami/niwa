@@ -25,16 +25,36 @@ func byHandSection(t *testing.T) string {
 	return section
 }
 
-// byHandSteps is the commands the section gives, so what the guide says is what
-// these tests run.
+// byHandBlock is the one block of commands in the section that contains word, so
+// what the guide says is what these tests run.
+func byHandBlock(t *testing.T, word string) string {
+	t.Helper()
+	var found []string
+	rest := byHandSection(t)
+	for {
+		_, after, ok := strings.Cut(rest, "\n```sh\n")
+		if !ok {
+			break
+		}
+		block, tail, ok := strings.Cut(after, "\n```\n")
+		if !ok {
+			t.Fatal("a block of commands in the section doesn't end")
+		}
+		if strings.Contains(block, word) {
+			found = append(found, block)
+		}
+		rest = "\n" + tail
+	}
+	if len(found) != 1 {
+		t.Fatalf("the section has %d blocks of commands with %q, want 1", len(found), word)
+	}
+	return found[0]
+}
+
+// byHandSteps is the commands that make a clone independent.
 func byHandSteps(t *testing.T) string {
 	t.Helper()
-	_, rest, _ := strings.Cut(byHandSection(t), "\n```sh\n")
-	steps, _, ok := strings.Cut(rest, "\n```\n")
-	if !ok || !strings.Contains(steps, "repack") {
-		t.Fatal("the section holds no commands")
-	}
-	return steps
+	return byHandBlock(t, "repack")
 }
 
 // runByHand runs steps in clone as a person would in a shell, with before put in
@@ -215,4 +235,42 @@ func TestByHand_ACopiedCloneKeepsItsWorktreesCommits(t *testing.T) {
 		testGit(t, away, "cat-file", "-e", c+"^{commit}")
 	}
 	requireReadsAll(t, away)
+}
+
+// The guide's search lists a clone elsewhere that borrows from one in the directory,
+// and no other. Made independent the same way, that clone outlives the move.
+func TestByHand_TheSearchFindsAClonesBorrower(t *testing.T) {
+	const placeholder = "<directory name>"
+	search := byHandBlock(t, "find ")
+	if !strings.Contains(search, placeholder) {
+		t.Fatalf("the guide's search has no %q to fill in:\n%s", placeholder, search)
+	}
+	f := newDissociateFixture(t)
+	home := t.TempDir()
+	dir := filepath.Join(home, "ws", "to-move")
+	inner := filepath.Join(dir, "app")
+	if err := os.CopyFS(inner, os.DirFS(f.clones[0])); err != nil {
+		t.Fatal(err)
+	}
+	requireStillBorrows(t, inner)
+	borrower := filepath.Join(home, "else where", "borrower")
+	if err := os.MkdirAll(filepath.Dir(borrower), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, home, "clone", "--quiet", "--shared", inner, borrower)
+
+	out, err := runByHand(t, home, "HOME='"+home+"'\n", strings.ReplaceAll(search, placeholder, filepath.Base(dir)))
+	if err != nil {
+		t.Fatalf("the guide's search: %v\n%s", err, out)
+	}
+	if want := filepath.Join(borrower, ".git", "objects", "info", "alternates"); strings.TrimSpace(out) != want {
+		t.Errorf("the search lists\n%s\nwant only %s", out, want)
+	}
+	if out, err := runByHand(t, borrower, "", byHandSteps(t)); err != nil {
+		t.Fatalf("the guide's commands: %v\n%s", err, out)
+	}
+	if err := os.Rename(dir, filepath.Join(t.TempDir(), "moved")); err != nil {
+		t.Fatal(err)
+	}
+	requireReadsAll(t, borrower)
 }
