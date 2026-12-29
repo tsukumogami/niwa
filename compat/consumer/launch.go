@@ -69,9 +69,12 @@ func start(ctx context.Context, reg *niwa.Registration, ready string) (*started,
 	said := make(chan string, 1)
 	go func() {
 		var all strings.Builder
-		for lines := bufio.NewScanner(out); lines.Scan(); {
-			fmt.Fprintln(&all, lines.Text())
-			if ready != "" && lines.Text() == ready {
+		// A line of the session's output can be longer than a bufio.Scanner takes.
+		for lines, err := bufio.NewReader(out), error(nil); err == nil; {
+			var line string
+			line, err = lines.ReadString('\n')
+			all.WriteString(line)
+			if ready != "" && strings.TrimSuffix(line, "\n") == ready {
 				stop()
 			}
 		}

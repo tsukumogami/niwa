@@ -812,8 +812,11 @@ and send `FirstMessage`, unless it is empty.
 
 Talk to Claude Code in a way that keeps the session open until its first message
 comes, such as streamed JSON input. With plain text input the session can end before
-that. Read what the session prints all the while, or it can come to a stop with its
-output full.
+that. The line the example sends has the form that the documentation of Claude Code's
+Agent SDK shows. It hasn't been run against Claude Code's command line yet.
+
+Read what the session prints all the while, or it can come to a stop with its output
+full.
 
 Put no secret in a launch's arguments.
 

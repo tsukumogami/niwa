@@ -107,10 +107,20 @@ func claude(args []string, beside, dir string) error {
 				Content string `json:"content"`
 			} `json:"message"`
 		}
-		if err := json.NewDecoder(os.Stdin).Decode(&line); err != nil && err != io.EOF {
+		input, err := io.ReadAll(os.Stdin) // the caller has to close it
+		if err != nil {
 			return err
 		}
-		if line.Type == "user" && line.Message.Role == "user" {
+		if len(input) > 0 {
+			if strings.Index(string(input), "\n") != len(input)-1 {
+				return fmt.Errorf("the input is not one line: %q", input)
+			}
+			if err := json.Unmarshal(input, &line); err != nil {
+				return err
+			}
+			if line.Type != "user" || line.Message.Role != "user" {
+				return fmt.Errorf("the input is no user message: %q", input)
+			}
 			if err := os.WriteFile(filepath.Join(beside, "first-message"), []byte(line.Message.Content), 0o600); err != nil {
 				return err
 			}

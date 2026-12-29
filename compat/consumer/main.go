@@ -7,7 +7,7 @@
 // -launches a workspace's launch records, with -gate-record a session's guarded
 // steps as niwa gate record --json does, and with -standing who is running it.
 // With -prepare it creates an instance for a session, with -program and -copy it
-// registers -session there too, with -start it also composes the session's launch
+// registers -session there too, with -start it also composes the session's launch,
 // starts it and confirms that niwa's hooks ran in it, and with -end it ends that hold.
 //
 // niwa's compatibility check builds the copy of it the last release holds
