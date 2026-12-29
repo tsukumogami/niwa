@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -105,6 +106,7 @@ func (w *submoduleWorktree) reap(t *testing.T) string {
 		t.Fatal(err)
 	}
 	installListingFake(t, &listingFake{})
+	makeSessionsDir(t, defaultJobsDir())
 	t.Chdir(w.ws)
 	var out, errOut bytes.Buffer
 	cmd := &cobra.Command{}
@@ -113,6 +115,10 @@ func (w *submoduleWorktree) reap(t *testing.T) string {
 	cmd.SetErr(&errOut)
 	if err := runReap(cmd, nil); err != nil {
 		t.Fatalf("niwa reap: %v\n%s", err, errOut.String())
+	}
+	// A worktree kept because its session may be open says nothing about submodules.
+	if strings.Contains(errOut.String(), sessionhold.ReasonOpenElsewhere) {
+		t.Fatalf("niwa reap never judged the worktree:\n%s", errOut.String())
 	}
 	return errOut.String()
 }
