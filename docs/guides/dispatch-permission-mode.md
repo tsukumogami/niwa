@@ -269,8 +269,11 @@ any source niwa passes none. Two cases still have one:
   even if the session itself runs in `plan`. The gate hook doesn't keep that mode
   either: it keeps one only for a session whose instance has an authority record
   or that has `NIWA_DISPATCH_MODE` set, as a dispatch leaves both.
-- **`niwa resume`, `niwa retask` and `niwa watch`.** The limit is applied by
-  `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
+- **`niwa resume`, `niwa retask` and `niwa watch`.** None of them applies the
+  limit. `niwa dispatch` does, and so does `PrepareInstance` of niwa's Go library,
+  for a program [inside a dispatch's
+  instance](library.md#a-program-inside-a-dispatchs-instance). Whoever wakes a
+  session, `niwa resume` relaunches it in
   its recorded mode, or in the one current settings give when that's stricter,
   and `niwa retask` keeps the recorded mode, or refuses when current settings
   are stricter. Neither can compare `auto` or `dontAsk` with current settings,
@@ -403,7 +406,8 @@ policy allows and whether the dispatched model supports the mode.
 
 ## What it doesn't cover
 
-The setting is read by `niwa dispatch` only. `niwa watch` sets the permission
+The setting is read by `niwa dispatch`, and by `PrepareInstance` of niwa's [Go
+library](library.md#preparing-an-instance). `niwa watch` sets the permission
 mode of its own review and document sessions (see
 [watch-reviews.md](watch-reviews.md)), and ephemeral sessions provisioned by the
 SessionStart hook aren't launched by dispatch, so neither is affected.

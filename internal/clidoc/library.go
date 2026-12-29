@@ -18,10 +18,12 @@ const (
 	// as the program's own.
 	ReasonEnvironmentMismatch = "environment-mismatch"
 	// ReasonPermissionModeUnsupported: a program can't use the permission mode
-	// it asked for, or the one the machine sets.
+	// it asked for, the one the machine sets, or the one that the dispatch it
+	// runs under leaves.
 	ReasonPermissionModeUnsupported = "permission-mode-unsupported"
 	// ReasonPermissionModeTooLoose: the permission mode asked for is looser
-	// than the one the machine and the workspace give.
+	// than the machine, the workspace or the dispatch the program runs under
+	// allows.
 	ReasonPermissionModeTooLoose = "permission-mode-too-loose"
 	// ReasonAuthorityUnsupported: the request asks for an authority, which a
 	// program's session can't have.

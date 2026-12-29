@@ -14,7 +14,8 @@ import (
 
 // programLimit is the dispatch whose instance this program's working folder is
 // in, with the permission mode it runs in, read as niwa dispatch reads it. A
-// program anywhere else has none.
+// program anywhere else has none. As for niwa dispatch, an instance counts by the
+// record of its session, so one whose session a program registered is held too.
 //
 // niwa dispatch refuses where it can't tell which folder it runs in. A program
 // can be kept running after its folder is gone, so here the call goes on with
@@ -94,7 +95,7 @@ func warnUnsure(limit launchplan.ProgramLimit, warn func(string, ...any)) {
 	}
 	for _, d := range limit.Held.Dispatchers {
 		if d.Running.Unsure != "" {
-			warn("the session's permission mode was held only to what niwa has on record of the dispatch that made the instance %s: %s", limit.Instance, d.Describe())
+			warn("the session's permission mode was held only to what niwa has on record of the session the instance %s was made for: %s", limit.Instance, d.Describe())
 		}
 	}
 }

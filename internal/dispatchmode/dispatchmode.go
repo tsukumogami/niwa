@@ -6,13 +6,14 @@
 // the one the gate hook last saw its session in. A person can switch a session
 // to another mode while it runs, so both count, and a wider running mode never
 // lifts the limit the launch mode sets. After a launch in bypassPermissions, a
-// session last seen in auto or dontAsk holds its worker to that mode, as a
-// launch in it does: a setting of default or acceptEdits becomes it, and only
-// plan stays. After a launch in one of those two settings, or with no mode niwa
-// knows, auto and dontAsk count as default (RankSeen).
+// session last seen in auto or dontAsk holds a launch to that mode, as one
+// launched in it does: every other setting but plan becomes it. A program can't
+// use either mode, so its launch is refused there. After a launch in default or
+// acceptEdits, or with no mode niwa knows, auto and dontAsk count as default
+// (RankSeen).
 //
-// Which modes are within which is internal/modecap's to say. What to refuse and
-// what to print is the caller's.
+// Which modes are within which is internal/modecap's to say. The package words
+// the modes for a message; the rest of it, and what to refuse, is the caller's.
 package dispatchmode
 
 import (
@@ -35,8 +36,7 @@ import (
 // none or it can't be read.
 type Lookup func(sessionID string) (workspace.SessionMapping, error)
 
-// Dispatcher is the permission mode of one dispatcher this dispatch is
-// held to.
+// Dispatcher is the permission mode of one dispatcher this launch is held to.
 type Dispatcher struct {
 	// DispatchID is the dispatch whose launch record gave the mode, "" for a
 	// calling session niwa can't name and for an instance's dispatch it can't.
@@ -73,8 +73,8 @@ func (d Dispatcher) Describe() string {
 	return fmt.Sprintf("%s runs in %s", who, d.Mode)
 }
 
-// Held is every dispatcher a dispatch's permission mode is held to. The
-// zero value, or nil, is a dispatch with none, which nothing here changes.
+// Held is every dispatcher a launch's permission mode is held to. The zero
+// value, or nil, is a launch with none, which nothing here changes.
 type Held struct {
 	Dispatchers []Dispatcher
 	// Unplaced is why niwa can't say who started the calling session, when

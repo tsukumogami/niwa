@@ -539,9 +539,9 @@ Start the session in `Path`, with the permission mode in `PermissionMode`. When
 that is empty, pass no mode. `PermissionModeFrom` says what set it: `request`,
 `machine`, `workspace` or `dispatcher`. A later release may add a value, so show
 one your program doesn't know as it is. A request can name a stricter mode than
-the machine and the workspace settle on, and never a looser one. In an instance a
-dispatch made, [that dispatch's mode](#a-program-inside-a-dispatchs-instance)
-limits it too. Register the session
+the machine and the workspace settle on, and never a looser one. In a dispatch's
+instance [that dispatch's mode](#a-program-inside-a-dispatchs-instance) limits it
+too. Register the session
 [before you start it](#holding-an-instance). A later removal can take an instance
 with no registered session as one that was never used (see
 [below](#what-a-failed-or-killed-call-leaves)).
@@ -559,8 +559,9 @@ about the session:
 - The workspace's default dispatch profile isn't applied, because a program's
   session can't use one. Set `Request.NoProfile` to say that you know. It silences
   this warning and no other.
-- The permission mode is stricter because of the dispatch your program runs under,
-  or niwa couldn't tell what that dispatch's mode is now. See
+- The permission mode isn't the one the settings give, because of the dispatch your
+  program runs under. Or niwa couldn't tell what that dispatch's mode is now, or
+  whether there is such a dispatch. See
   [below](#a-program-inside-a-dispatchs-instance).
 
 A step in `StepFailures`, such as a setup script that failed, didn't stop the
@@ -599,32 +600,46 @@ by a login item, a timer or a desktop works, and so does one below a process niw
 can't read.
 
 An agent's session is found when `NIWA_CALLER_KEY` or a variable an agent sets for
-what it runs isn't empty, or when a process above yours is an agent's. All three calls then give
-`inside-agent-session`, also when niwa can't tell which session it is.
+what it runs isn't empty in your program's environment. It's also found when a
+process above yours is an agent, or was started with one of those variables, even an
+empty one. All three calls then give `inside-agent-session`, also when niwa can't
+tell which session it is. A `CLAUDE_CODE_SESSION_ID` left over from a session is
+enough for that.
 
 ### A program inside a dispatch's instance
 
-When your program's working folder is in an instance a dispatch made, the session's
-permission mode is never looser than that dispatch's. niwa looks at the mode the
-dispatch was launched in and at the one its session was last seen in, as `niwa
-dispatch` does ([the rule](dispatch-permission-mode.md)). A mode niwa can't read
-counts as `default`. The folder decides, and not `WorkspaceRoot`, which can name
-another workspace.
+When your program's working folder is in a dispatch's instance, the session's
+permission mode is held to that dispatch's. This goes for every instance with a
+session niwa has a dispatch record for, a `niwa watch` review's among them. It also
+goes for an instance your program prepared itself, once its session is registered.
+
+niwa looks at the mode the dispatch was launched in and at the one its session was
+last seen in, as `niwa dispatch` does ([the rule](dispatch-permission-mode.md)).
+With no launch mode on record it takes `default`. A session a program registered has
+none, so it counts as `default`, whatever mode the program started it in. When niwa
+can't tell what mode the session is in now, it goes by what it has on record and
+warns. The folder decides, and not `WorkspaceRoot`, which can name another workspace.
 
 - With no `Request.PermissionMode` the session gets the loosest mode that is
   allowed. When that isn't the one the machine and the workspace settle on,
   `PermissionModeFrom` is `dispatcher` and a warning says why.
 - A looser mode in the request is refused, and `Allowed` holds what is left.
-- Under a dispatch in `auto` or `dontAsk` a request has to name `plan`.
+- A dispatch launched in `auto` or `dontAsk`, or launched in `bypassPermissions` and
+  last seen in one of them, leaves only `plan`. A request has to name it, unless the
+  settings already give it.
 
-An app that was started from a terminal inside such an instance keeps that folder,
-so this goes for every session it prepares for as long as it runs. Start the app
-from a folder outside the instance, and it isn't held so.
+A person can start your app from any terminal, one inside such an instance included,
+and the app keeps that folder. Then every session it prepares is held so. Have the app
+set its own working folder to one outside every instance when it starts, such as the
+person's home folder. When `PermissionModeFrom` is `dispatcher` all the same, show the
+person the warning: it names the instance and the mode.
 
 When niwa can't find out the working folder, the call goes on without this limit and
 warns; `niwa dispatch` refuses there. The create can still fail: `git` can't clone
-from a folder that was removed. An instance whose authority record is there and can't
-be used gives `failed`, before anything is created.
+from a folder that was removed. The call also goes on and warns when the instance has
+lost its authority record and niwa can't read every session record of the workspace.
+An authority record that is there and can't be used gives `failed`, before anything is
+created.
 
 ### Why PrepareInstance refuses
 
@@ -648,7 +663,7 @@ be used gives `failed`, before anything is created.
 | `global-config-invalid` | Correct niwa's own `config.toml` where the message says |
 | `disk-floor` | Free some room. The error is a `*LowDiskError` that says where, and how much is needed |
 | `permission-mode-unsupported` | Name a mode from the `Allowed` of the `*PermissionModeError`. When that is empty, change the machine's `dispatch_permission_mode` first |
-| `permission-mode-too-loose` | Name a mode from the `Allowed` of the `*PermissionModeError`, or none |
+| `permission-mode-too-loose` | Name a mode from the `Allowed` of the `*PermissionModeError`. Naming none works too, unless `auto` or `dontAsk` is what the settings or the dispatch your program runs under would give |
 | `failed` | Read the message: it is anything else, an ended context included. When a program niwa ran is what failed, the error is a `*StepError` |
 
 `errors.As` takes one of those types out of the error. For every reason but

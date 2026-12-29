@@ -24,11 +24,12 @@ const (
 )
 
 // ProgramLimit is what holds the mode of a program's launch when the program
-// runs in an instance a dispatch made. The zero value holds nothing.
+// runs in an instance with a dispatch on record, a session's that a program
+// registered included. The zero value holds nothing.
 type ProgramLimit struct {
 	// Instance is the instance's name.
 	Instance string
-	// Held is the mode of the dispatch that made it.
+	// Held is the mode of that dispatch.
 	Held *dispatchmode.Held
 }
 
@@ -38,7 +39,7 @@ func (l ProgramLimit) why() string {
 	for _, d := range l.Held.Dispatchers {
 		modes = append(modes, d.Describe())
 	}
-	return fmt.Sprintf("this program runs in the instance %s, and a session it starts there is held to the mode of the dispatch that made the instance: %s", l.Instance, strings.Join(modes, "; "))
+	return fmt.Sprintf("this program runs in the instance %s, and a session it prepares from there is held to the mode of the session that instance was made for: %s", l.Instance, strings.Join(modes, "; "))
 }
 
 // ProgramMode is the permission mode of a program's launch.
@@ -47,8 +48,8 @@ type ProgramMode struct {
 	// From is what set it: request, machine, workspace or dispatcher, or
 	// empty when nothing did.
 	From string
-	// Narrowed is why the mode is stricter than the one the machine and the
-	// workspace settle on, when From is dispatcher.
+	// Narrowed is why the mode isn't the one the machine and the workspace
+	// settle on, when From is dispatcher.
 	Narrowed string
 }
 
@@ -81,19 +82,22 @@ func (e *ProgramModeError) Error() string { return e.Detail }
 // set, has to be as strict or stricter. posture is the permissions posture the
 // workspace gives a new instance.
 //
-// limit makes it stricter again: no mode comes back that isn't within the one
+// limit can narrow it further: no mode comes back that isn't within the one
 // of the dispatch the program runs under, by the rule niwa dispatch holds a
 // worker to. A request for more is refused. With no request the launch gets the
-// widest mode that dispatch allows, and one with no mode is then in "default"
-// spelled out, since Claude Code's own settings could name a wider one. A
-// dispatch in "auto" or "dontAsk" leaves only "plan", which has to be asked for.
+// settings' mode where that dispatch allows it, and else the widest one it
+// allows. When nothing sets a mode and that dispatch isn't in
+// "bypassPermissions", the mode is spelled out, since Claude Code's own settings
+// could name a wider one. Where "auto" or "dontAsk" would be the widest, the
+// launch is refused, and a request can name only "plan".
 //
 // A machine set to "auto" has no place in that order: a request there has to
 // name "plan" or "default", which run less without asking. One set to
 // "dontAsk" denies what the others would ask about, so no request can use it,
 // and neither can one use a machine's mode that niwa doesn't know.
 //
-// niwa dispatch doesn't call it: a person can name any mode there.
+// niwa dispatch doesn't call it: outside a dispatch's instance a person can name
+// any mode there.
 func ProgramPermissionMode(requested, host, posture string, flags agentplan.LaunchFlags, limit ProgramLimit) (ProgramMode, error) {
 	settled, source := DerivePermissionMode("", host, posture, flags)
 	because := "nothing on this machine or in the workspace sets a mode, which counts as default"
@@ -155,7 +159,7 @@ func ProgramPermissionMode(requested, host, posture string, flags agentplan.Laun
 		if _, usable := left(requested); !usable {
 			reason = clidoc.ReasonPermissionModeUnsupported
 		}
-		return refuse(reason, fmt.Sprintf("permission mode %q is looser than this launch may have", requested))
+		return refuse(reason, fmt.Sprintf("permission mode %q isn't one this launch may have", requested))
 	case requested == "auto" || requested == "dontAsk" || outside:
 		return refuse(clidoc.ReasonPermissionModeUnsupported, fmt.Sprintf("a program can't use permission mode %q here", requested))
 	case slices.Contains(programModes, requested):

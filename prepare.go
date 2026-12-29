@@ -87,7 +87,8 @@ type LaunchRequest struct {
 	// stands for.
 	Model string
 	// PermissionMode is as strict as or stricter than the mode the machine and
-	// the workspace settle on. Empty: that mode.
+	// the workspace settle on, and within the mode of the dispatch whose instance
+	// the program runs in, if any. Empty: the loosest mode those allow.
 	PermissionMode string
 	// NoProfile says that the session does without the workspace's default
 	// dispatch profile. No program's session gets the profile, and without
@@ -112,8 +113,8 @@ type PreparedInstance struct {
 	// default.
 	PermissionMode string
 	// PermissionModeFrom is what set PermissionMode: request, machine,
-	// workspace, or dispatcher when the program runs in an instance a dispatch
-	// made and that dispatch's mode made this one stricter; a warning then says
+	// workspace, or dispatcher when the program runs in a dispatch's instance
+	// and that dispatch's mode changed this one; a warning then says
 	// why. It's empty when nothing did. With it a program can tell the person
 	// where to change the mode. A later release may add a value, so show one you
 	// don't know as it is.
@@ -424,7 +425,7 @@ func refuseInsideAgent(what string) error {
 }
 
 // settle checks the instance as it was created and sets its permission mode. It
-// warns of one that limit makes stricter, or could have with more on record.
+// warns of one that limit changes, or could have with more on record.
 func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit, warn func(string, ...any)) error {
 	state, err := workspace.LoadState(i.Path)
 	if err != nil {

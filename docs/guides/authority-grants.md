@@ -345,7 +345,10 @@ calling, along with whether the caller has a controlling terminal. `niwa
 dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
 discard` read them as this section describes. `niwa mode set`, `niwa wait`,
 `niwa retire` and `niwa observe arm` read the same three by a stricter rule
-(see [Placing the caller](#placing-the-caller)).
+(see [Placing the caller](#placing-the-caller)). `PrepareInstance`,
+`RegisterSession` and `EndHold` of niwa's Go library use this section's test and
+refuse an agent's session (see [Whose call it
+is](library.md#whose-call-it-is)).
 
 **A launch or a grant change is yours unless niwa detects an agent's
 session behind it.** Then it's that session's, within what that session holds.
