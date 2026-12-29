@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -233,6 +234,15 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		must(t, os.WriteFile(state, body, 0o600))
 		held(t, instance, "plan")
 	})
+	// lostRecord expects the warning of a session whose launch record is lost.
+	lostRecord := func(t *testing.T) {
+		t.Helper()
+		inst, err := prepare(t, "")
+		must(t, err)
+		if said := limitWarning(t, inst); !strings.Contains(said, "missing or fails its checks") || strings.Contains(said, "no launch of it was composed") {
+			t.Errorf("with the launch record lost the call warned %q", said)
+		}
+	}
 	// Until its launch is composed, its session has a mapping as a dispatch's has
 	// and no launch record, so its mode counts as default, whatever mode the
 	// program was told to start it in. Then the recorded mode counts.
@@ -276,6 +286,22 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		}
 		must(t, workspace.RecordRunningMode(w.root, registeredSession, "plan", time.Now()))
 		held(t, inst.Path, "plan")
+
+		// A composed launch whose records are lost is said to have lost them.
+		must(t, os.Remove(workspace.AuthorityRecordPath(inst.Path)))
+		must(t, workspace.RemoveLaunchRecord(w.root, reg.DispatchID))
+		lostRecord(t)
+	})
+	// A dispatch's session with none of its records left has no program behind it.
+	t.Run("a dispatch with no records", func(t *testing.T) {
+		_, instance := w.dispatched(t, "default")
+		t.Chdir(instance)
+		rec, _, _, err := dispatchmode.InstanceRecord(w.root, instance)
+		must(t, err)
+		must(t, os.Remove(workspace.AuthorityRecordPath(instance)))
+		must(t, workspace.RemoveLaunchRecord(w.root, rec.DispatchID))
+		must(t, workspace.RemoveLineageEntry(w.root, rec.DispatchID))
+		lostRecord(t)
 	})
 	t.Run("an authority record niwa can't use", func(t *testing.T) {
 		_, instance := w.dispatched(t, "default")
