@@ -155,14 +155,20 @@ instance first. The next pass then removes the record.
 A stopped session may still need its entry. niwa can have stopped it in the middle of
 its work and still owe it a wake, and the entry can be what tells niwa whose wake that
 is. Open the entry's `state.json`: `sessionId` and `resumeSessionId` are the ids of its
-session. Clear the entry only when all of these hold:
+session. The folder is named for the start of its session's id. If neither id starts
+with the folder's name, the entry is about two sessions, the one in the file and the one
+the folder is named for. Clear the entry only when all of these hold, for both sessions
+if there are two:
 
-- You can read there which session it is, and you know that session.
-- Nobody has it open, and its work is over. That it has stopped doesn't show that.
+- You can tell which session it is, and you know that session.
+- Nobody has it open, and its work is over. That it has stopped doesn't show that. A
+  session that waits for something, or for a person, isn't over.
 - niwa owes it no wake. The folder `~/.niwa/observer/unstick/` holds a file for each
   session the watcher decided for, named `<session id>.json`. No file named for one of
-  its ids holds a `pending_wake`, a `dropped_wake` or an `in_flight`. A file that does and
-  is named for an id you can't place may be this session's too.
+  its ids holds a `pending_wake`, a `dropped_wake` or an `in_flight`. For a session you
+  know only by the folder's name, look at every file whose name starts with it. A session
+  can go on under a new id, so a file that holds one of the three and is named for an id
+  you can't place may be this session's too.
 
 Once an entry is cleared, niwa may take its session for deleted, and a later pass may
 then remove the folders it kept for it. Putting the entry back doesn't bring those back.
@@ -170,8 +176,9 @@ To clear it, move the folder that its `state.json` is in out of the `jobs` folde
 than deleting it. If that folder is a symbolic link, move the link itself and leave what
 it leads to.
 
-When the line says that the entry's name can't be shown, this lists the ids each entry
-gives, with such characters in its name written as codes like `^A` or `M-b`:
+When the line says that the entry's name can't be shown, or gives it in quotes, this
+lists the ids each entry gives, with such characters in its name written as codes like
+`^A` or `M-b`:
 
 ```sh
 grep -HoE '"(sessionId|resumeSessionId)" *: *"[^"]*"' ~/.claude/jobs/*/state.json | LC_ALL=C cat -v
@@ -182,8 +189,9 @@ name is only such codes, spaces, tabs or line breaks (a line break splits its li
 two). If the list has none like it, the entry gives no id, and if it has several, you
 can't tell which one is meant: leave the entry then.
 
-Where you can't tell one of these, leave the entry. niwa then goes on keeping the
-folders the entry is about, and deletes nothing of them.
+Where you can't tell one of these, leave the entry. The passes niwa runs by itself then
+go on keeping the folders the entry is about. An entry that gives no id keeps every
+session's folders until it can be read or is cleared.
 
 ## Retiring a held session
 

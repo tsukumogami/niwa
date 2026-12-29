@@ -362,6 +362,33 @@ func TestByHand_ClonesElsewhereComeFirst(t *testing.T) {
 		run(t, f.clones[0])
 		requireLost(t, borrower)
 	})
+	// One borrows from the clone in the directory, and a second one from that one. The
+	// guide's search for the directory's name finds only the one.
+	chain := func(t *testing.T) (inside, one, second string) {
+		t.Helper()
+		inside = newDissociateFixture(t).clones[0]
+		one = filepath.Join(t.TempDir(), "one")
+		testGit(t, inside, "clone", "--quiet", "--shared", inside, one)
+		second = deletedBranchBorrower(t, one)
+		names, err := os.ReadFile(filepath.Join(second, ".git", "objects", "info", "alternates"))
+		if err != nil || strings.Contains(string(names), inside) || !strings.Contains(string(names), one) {
+			t.Fatalf("the second clone's file names %q (%v), want only %s", names, err, one)
+		}
+		return inside, one, second
+	}
+	t.Run("the guide's order in a chain", func(t *testing.T) {
+		inside, one, second := chain(t)
+		run(t, second)
+		run(t, one)
+		run(t, inside)
+		requireReadsAll(t, one)
+		requireReadsAll(t, second)
+	})
+	t.Run("a chain without its last clone first", func(t *testing.T) {
+		_, one, second := chain(t)
+		run(t, one)
+		requireLost(t, second)
+	})
 	t.Run("niwa dissociate first", func(t *testing.T) {
 		f := newDissociateFixture(t)
 		borrower := deletedBranchBorrower(t, f.clones[0])
@@ -374,17 +401,24 @@ func TestByHand_ClonesElsewhereComeFirst(t *testing.T) {
 
 // Each guide that sends a person to these commands says which clones come first.
 func TestByHand_TheGuidesSayTheOrder(t *testing.T) {
-	for file, says := range map[string]string{
-		"reference-clones.md":            "Make each of them independent first, before you run the commands below in the clone it borrows from.",
-		"half-made-and-half-removed.md":  "Before you move it, make the git clones elsewhere that borrow from one in it independent, and only then its own",
-		"ephemeral-session-instances.md": "before you move it, those elsewhere first.",
+	for file, all := range map[string][]string{
+		"reference-clones.md": {
+			"Before you run it, look for clones elsewhere that borrow from one in the instance, and make those independent first",
+			"Make each of them independent first, before you run the commands below in the clone it borrows from.",
+			"search for that one's directory name in the same way, and begin with the clone no other borrows from.",
+		},
+		"half-made-and-half-removed.md":  {"Before you move it, make the git clones elsewhere that borrow from one in it independent, and only then its own"},
+		"ephemeral-session-instances.md": {"before you move it, those elsewhere first."},
 	} {
 		guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", file))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(strings.Join(strings.Fields(string(guide)), " "), says) {
-			t.Errorf("%s doesn't say %q", file, says)
+		text := strings.Join(strings.Fields(string(guide)), " ")
+		for _, says := range all {
+			if !strings.Contains(text, says) {
+				t.Errorf("%s doesn't say %q", file, says)
+			}
 		}
 	}
 }

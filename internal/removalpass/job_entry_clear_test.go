@@ -8,12 +8,18 @@ import (
 	"time"
 )
 
-// The guide's way to clear a job entry, followed for each kind niwa names: the pass
+// What clearing a job entry the guide's way does, for each kind niwa names: the pass
 // that kept the instance because of it removes it then, as for a deleted session, and
 // nothing else counts the entry any more. Putting the entry back brings nothing back.
+// Whether the guide allows clearing such an entry isn't checked: that depends on what a
+// person knows of its sessions. The entry that names another session shows why both
+// count, since it is the folder's session whose instance goes.
 func TestOpenPass_ClearingAJobEntryAsTheGuideSays(t *testing.T) {
 	section := jobEntrySection(t)
 	for _, says := range []string{
+		"If neither id starts with the folder's name, the entry is about two sessions, the one in the file and the one the folder is named for.",
+		"Clear the entry only when all of these hold, for both sessions if there are two:",
+		"For a session you know only by the folder's name, look at every file whose name starts with it.",
 		"niwa may take its session for deleted, and a later pass may then remove the folders it kept for it.",
 		"Putting the entry back doesn't bring those back.",
 		"move the folder that its `state.json` is in out of the `jobs` folder",

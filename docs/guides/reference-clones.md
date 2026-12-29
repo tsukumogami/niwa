@@ -287,7 +287,9 @@ Keep the slash after `~`: without it, `find` lists nothing where your home direc
 is a symbolic link.
 
 Make each of them independent first, before you run the commands below in the clone it
-borrows from. The commands can drop commits that no branch, tag or reflog of that clone
+borrows from. Another clone may borrow from one you found: search for that one's
+directory name in the same way, and begin with the clone no other borrows from. The
+commands can drop commits that no branch, tag or reflog of that clone
 holds, such as those of a deleted branch. A clone elsewhere that needs one of them can't
 read its history after that, and can't be made independent any more.
 

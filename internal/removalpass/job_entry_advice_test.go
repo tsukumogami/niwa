@@ -110,8 +110,9 @@ func TestOpenHold_TheAdviceOnAJobEntryKeepsAnOwedWake(t *testing.T) {
 	}
 }
 
-// The text on a job entry reads on into what niwa can't tell because of it, fits a
-// reason, and has its terms within the 200 characters some callers keep.
+// The text on a job entry reads on into what niwa can't tell because of it, and fits a
+// reason. For an entry with a name it has its terms within the 200 characters some
+// callers keep. For one whose name can't be shown the cut falls among them.
 func TestJobEntryStep_FitsAReason(t *testing.T) {
 	const jobs = "/home/somebody/.claude/jobs"
 	const session = "11111111-1111-4111-8111-111111111111"
