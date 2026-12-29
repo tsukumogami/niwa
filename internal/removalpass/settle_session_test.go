@@ -155,13 +155,10 @@ func TestSettleSession_AnotherProcessKeepsAtOnce(t *testing.T) {
 	wantFree(t, settled(t.Context(), s.question()))
 	p.Files = []string{filepath.Join(s.jobDir, "log")}
 	s.procs = always(p)
-	wantHeld(t, settled(t.Context(), s.question()), "job directory")
+	wantHeld(t, settled(t.Context(), s.question()), fmt.Sprintf("process %d uses its session's job directory", settlePID))
 	q := s.question()
 	q.JobDir = ""
 	wantFree(t, settled(t.Context(), q))
-	p.Files = []string{filepath.Join(s.jobDir, "log")}
-	s.procs = always(p)
-	wantHeld(t, settled(t.Context(), s.question()), fmt.Sprintf("process %d uses its session's job directory", settlePID))
 	// The program that has the session open is named rather than its process.
 	s.looks, s.procs = 0, always(s.in(s.kept))
 	s.open(t, "held", heldSession)

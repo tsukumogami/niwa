@@ -274,7 +274,7 @@ func TestWatchBuildCache_OnlyARealFolderIsLetGo(t *testing.T) {
 // A process still running in the cache folder keeps the instance, as one
 // anywhere else in it does.
 func TestWatchBuildCache_ARunningProcessInItKeeps(t *testing.T) {
-	setHookWait(t, 300*time.Millisecond)
+	setDiscardWait(t, 300*time.Millisecond)
 	d, rec := stagedReview(t)
 	writeTestFile(t, filepath.Join(rec.InstancePath, cacheEntryRel), "x")
 	pid := hookIn(t, filepath.Join(rec.InstancePath, buildCacheName), time.Minute)

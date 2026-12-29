@@ -17,16 +17,16 @@ import (
 // Like the reproduction beside them, these tests start real processes in a
 // staged review's instance, found by the real listing and attribution read.
 
-// setHookWait shortens discard's wait for the session's own processes.
-func setHookWait(t *testing.T, wait time.Duration) {
+// setDiscardWait shortens discard's wait for the session's own processes.
+func setDiscardWait(t *testing.T, wait time.Duration) {
 	t.Helper()
-	prev := sessionHookWait
-	sessionHookWait = wait
-	t.Cleanup(func() { sessionHookWait = prev })
+	prev := discardSettleWait
+	discardSettleWait = wait
+	t.Cleanup(func() { discardSettleWait = prev })
 }
 
 func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *testing.T) {
-	setHookWait(t, 300*time.Millisecond)
+	setDiscardWait(t, 300*time.Millisecond)
 	d, rec := stagedReview(t)
 	pid := hookIn(t, rec.InstancePath, time.Minute, removal.SessionEnvVar+"="+rec.SessionID)
 
@@ -56,7 +56,7 @@ func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *t
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
-			setHookWait(t, 30*time.Second)
+			setDiscardWait(t, 30*time.Second)
 			d, rec := stagedReview(t)
 			pid := hookIn(t, rec.InstancePath, time.Minute, env...)
 
@@ -82,7 +82,7 @@ func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *t
 // the instance. A real one belongs to another user, which a test can't start,
 // so the read is stood in for.
 func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing.T) {
-	setHookWait(t, 30*time.Second)
+	setDiscardWait(t, 30*time.Second)
 	prev := removalpass.SessionOwnsProcessFunc
 	removalpass.SessionOwnsProcessFunc = func(removal.Process, []string) (removal.Ownership, string) {
 		return removal.NotOwned, "its environment can't be read: permission denied"
@@ -114,7 +114,7 @@ func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing
 // run as one of them lands here (niwa#1386). The case starts /bin/sleep with
 // an empty environment, which reads empty on Linux and macOS alike.
 func TestWatchDiscard_AHookWhoseEnvironmentReadsEmptyKeepsTheInstanceWithoutAWait(t *testing.T) {
-	setHookWait(t, 30*time.Second)
+	setDiscardWait(t, 30*time.Second)
 	d, rec := stagedReview(t)
 	pid := emptyEnvHookIn(t, rec.InstancePath)
 
@@ -174,7 +174,7 @@ func emptyEnvHookIn(t *testing.T, dir string) int {
 
 // With nothing running in the instance, discard doesn't wait at all.
 func TestWatchDiscard_NoProcessInTheInstanceMeansNoWait(t *testing.T) {
-	setHookWait(t, 30*time.Second)
+	setDiscardWait(t, 30*time.Second)
 	d, rec := stagedReview(t)
 	began := time.Now()
 	out, err := runDiscard(t, "github", true, "")

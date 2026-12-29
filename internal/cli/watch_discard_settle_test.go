@@ -281,7 +281,7 @@ func TestWatchDiscard_WaitsBeforeClaudeRm(t *testing.T) {
 	for _, place := range []string{"the instance", "its job directory"} {
 		for _, stopped := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/already stopped %v", place, stopped), func(t *testing.T) {
-				setHookWait(t, 400*time.Millisecond)
+				setDiscardWait(t, 400*time.Millisecond)
 				s := newSettleReview(t)
 				if stopped {
 					s.claude.setState(t, s.rec.ShortID, "done")
@@ -374,13 +374,13 @@ func TestWatchDiscard_ABuildCacheAloneKeepsNoReview(t *testing.T) {
 // The two waits share one limit, and only the time spent waiting counts: a claude
 // rm that takes longer than the limit leaves the second wait what the first left.
 func TestWatchDiscard_TheTwoWaitsShareOneLimit(t *testing.T) {
-	if sessionHookWait != 10*time.Second {
-		t.Errorf("discard waits up to %s, want ten seconds", sessionHookWait)
+	if discardSettleWait != 10*time.Second {
+		t.Errorf("discard waits up to %s, want ten seconds", discardSettleWait)
 	}
 	const limit = 3 * time.Second
 	for _, ends := range []bool{true, false} {
 		t.Run(fmt.Sprintf("the second process ends %v", ends), func(t *testing.T) {
-			setHookWait(t, limit)
+			setDiscardWait(t, limit)
 			s := newSettleReview(t)
 			key := workspace.CanonicalPath(s.rec.InstancePath)
 			if !trustHolds(t, claudeUserConfig(t), key) {

@@ -16,9 +16,9 @@ import (
 // the session it stopped, asks the removal rule, and asks who has the session
 // open (removalpass.SettleSession).
 
-// sessionHookWait bounds how long discard waits for one review's processes,
+// discardSettleWait bounds how long discard waits for one review's processes,
 // both times together. A variable so a test can shorten it.
-var sessionHookWait = removalpass.SettleWait
+var discardSettleWait = removalpass.SettleWait
 
 // rerunDiscard ends the reason of a review kept for a process or an open
 // session.

@@ -614,7 +614,7 @@ type discarder struct {
 	sessions []removalpass.OpenSession
 	// worker is that session's background worker, as noteWorker recorded it.
 	worker []removal.Process
-	// waitLeft is what is left of sessionHookWait for that review.
+	// waitLeft is what is left of discardSettleWait for that review.
 	waitLeft time.Duration
 
 	// untold is set when that review's instance is gone and niwa couldn't tell
@@ -689,7 +689,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	rec := row.rec
 	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded, d.sessionEnded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil, false
-	d.handle, d.sessions, d.worker, d.waitLeft, d.untold = row.handle, nil, nil, sessionHookWait, false
+	d.handle, d.sessions, d.worker, d.waitLeft, d.untold = row.handle, nil, nil, discardSettleWait, false
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
