@@ -1789,9 +1789,10 @@ session mapping then.
 
 **What this doesn't cover.**
 
-- niwa looks for the turn that ends a mark in the instance the marker names. A
-  turn in the session's second instance isn't seen, so the mark stays and
-  `niwa destroy` keeps that instance. `niwa destroy --force` removes it.
+- The watcher looks for the turn that ends a mark in the instance the marker
+  names. It doesn't see a turn in the session's second instance, so the mark
+  stays while that instance is there. The mark doesn't keep the instance:
+  `niwa destroy`, `niwa retire` and a removal pass find that turn themselves.
 
 - When a stop took effect late, and somebody resumed the session without a
   prompt before the next pass, that pass sees it running. The mark goes, or is

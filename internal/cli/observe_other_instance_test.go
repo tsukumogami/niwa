@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,6 +168,46 @@ func TestTheWatcherKeepsAWakeItCantPlace(t *testing.T) {
 				t.Errorf("log = %q, want it to name %q and nothing else", log, want)
 			}
 		})
+	}
+}
+
+// An instance niwa isn't allowed to look at may be there. The mapping can't be
+// placed then, so the log names it, and the instance itself counts as there.
+func TestTheWatcherKeepsAWakeForAnInstanceItMayNotLookAt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can look into every folder")
+	}
+	p := registeredTwice(t)
+	oweWake(t, p.second, ownerSID)
+	p.destroyFirst(t)
+	locked := filepath.Join(p.root, "locked")
+	makeDir(t, locked)
+	hidden := filepath.Join(locked, "free")
+	if err := os.Rename(p.second, hidden); err != nil {
+		t.Fatal(err)
+	}
+	m, err := workspace.ReadSessionMapping(p.root, ownerSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.InstancePath = hidden
+	if err := workspace.WriteSessionMapping(p.root, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := os.Lstat(hidden); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("looking at the instance: %v, want a permission error", err)
+	}
+	if !ownInstanceThere(hidden, secondPlaceDispatch) {
+		t.Error("an instance that can't be looked at counts as gone")
+	}
+	log := p.passOver(t, "gone")
+	p.wantKept(t, true, log)
+	if !strings.Contains(log, p.mappingPath()) {
+		t.Errorf("log = %q, want it to name %q", log, p.mappingPath())
 	}
 }
 

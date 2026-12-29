@@ -197,22 +197,25 @@ func TestTheWatcherKeepsAWakeWhileTheSecondInstanceIsThere(t *testing.T) {
 		writeStopped(t, dir, sid, time.Now().Add(-time.Hour).UTC(), observe.UnstickState{Attempts: 1})
 	}
 	firstGone := func(t *testing.T, p twoPlaces) { p.destroyFirst(t) }
+	firstRetaken := func(t *testing.T, p twoPlaces) {
+		p.destroyFirst(t)
+		remakeByAnother(t, p.first)
+	}
 	for name, c := range map[string]struct {
 		owe  func(t *testing.T, dir, sid string)
 		how  string
 		then func(t *testing.T, p twoPlaces)
 		keep bool
 	}{
-		"owed, finished":          {oweWake, "done", firstGone, true},
-		"owed, gone":              {oweWake, "gone", firstGone, true},
-		"given up on, finished":   {dropWake, "done", firstGone, true},
-		"given up on, gone":       {dropWake, "gone", firstGone, true},
-		"act unsettled, finished": {inFlight, "done", firstGone, true},
-		"act unsettled, gone":     {inFlight, "gone", firstGone, true},
-		"owed, another dispatch at the first path": {oweWake, "gone", func(t *testing.T, p twoPlaces) {
-			p.destroyFirst(t)
-			remakeByAnother(t, p.first)
-		}, true},
+		"owed, finished":                                    {oweWake, "done", firstGone, true},
+		"owed, gone":                                        {oweWake, "gone", firstGone, true},
+		"given up on, finished":                             {dropWake, "done", firstGone, true},
+		"given up on, gone":                                 {dropWake, "gone", firstGone, true},
+		"act unsettled, finished":                           {inFlight, "done", firstGone, true},
+		"act unsettled, gone":                               {inFlight, "gone", firstGone, true},
+		"owed, another dispatch at the first path":          {oweWake, "gone", firstRetaken, true},
+		"given up on, another dispatch at the first path":   {dropWake, "gone", firstRetaken, true},
+		"act unsettled, another dispatch at the first path": {inFlight, "gone", firstRetaken, true},
 
 		"owed, only stopped":               {oweWake, "stopped", firstGone, true},
 		"owed, finished, both there":       {oweWake, "done", nil, true},
