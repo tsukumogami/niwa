@@ -545,6 +545,12 @@ If niwa can't record every file (the record is
 bounded in time and in file count), it warns that the rule will keep the
 instance on any file left unrecorded.
 
+A session `niwa watch` staged also has a
+[Go build cache](watch-reviews.md#what-a-session-can-read) in its instance.
+`niwa watch discard` removes the instance with that folder in it, and so do a
+pass and `niwa watch open` when they clear away a session that has ended.
+Everywhere else, the files in it keep the instance like any other file.
+
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the
 same removal rule (see

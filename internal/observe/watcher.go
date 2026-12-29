@@ -104,6 +104,13 @@ type Config struct {
 	// tie between two ids is the watcher's to read. Nil, or an answer that
 	// isn't certain, moves nothing.
 	CurrentID func(m Marker) CurrentIDs
+	// InstanceRetaken reports whether the instance at m's path belongs to
+	// another dispatch by now: m's own was removed and one made in its place.
+	// It is true only when the instance's own record was read and names
+	// another. A pass asks it about a finished or gone session it would
+	// otherwise keep watching (keepsWatching). Package cli supplies it. Nil
+	// answers false.
+	InstanceRetaken func(m Marker) bool
 	// Trees reads removal's reading for every session in a pass that needs
 	// one (no row, or a row with no live process), in one call, so the pass
 	// takes at most one process listing however many sessions have stopped.
@@ -371,6 +378,9 @@ type Watcher struct {
 	// stalled session whose kept state can't be read, so its line is written
 	// once per run rather than on every pass (keepStop).
 	stopUnkept map[string]BringBackState
+	// markLooks holds, for each session with a mark, the transcript the mark
+	// was last held against (lookAtMark).
+	markLooks map[string]markLook
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
@@ -851,6 +861,14 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// the session again. It does so too for a marker niwa resume wrote since
 	// this pass read it: the session is back, and what the watcher keeps of it
 	// stays with it.
+	//
+	// One whose work an act cut off, as far as its state says, keeps both
+	// while its instance is there (keepsWatching), and the watcher with them.
+	//
+	// The marker goes first, so a session niwa resume brings back before that
+	// keeps its state. A watcher killed between the two leaves the state alone,
+	// which the next one's start clears (clearUnmarkedStates).
+	finished = slices.DeleteFunc(finished, w.keepsWatching)
 	for _, m := range finished {
 		id := m.SessionID
 		gone, err := removeReadMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m)
@@ -865,6 +883,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		delete(w.seenLive, id)
 		delete(w.orphanUnreadable, id)
 		delete(w.stopUnkept, id)
+		delete(w.markLooks, id)
+		afterMarkerRemoved()
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
@@ -934,7 +954,7 @@ func (f *followed) askedAs(m Marker) string {
 // followIDs moves every marker whose session the runner has continued under a
 // new id to that id, with the kept state, the alert state and what the watcher
 // remembers of the session. It first finishes the moves a crash or a failed
-// write cut short.
+// write cut short, but for one whose session has an act under its old id.
 //
 // Nothing moves while the session has an act queued, running or not settled,
 // while the line of an earlier move isn't on the record yet, when the ids
@@ -951,9 +971,18 @@ func (w *Watcher) followIDs(markers []Marker) followed {
 		byID[m.SessionID] = m
 	}
 	for _, m := range markers {
-		if old, ok := byID[m.PreviousID]; ok && m.sameDispatch(old) {
-			w.finishMove(&f, byID, old, m)
+		old, ok := byID[m.PreviousID]
+		if !ok || !m.sameDispatch(old) {
+			continue
 		}
+		if w.actor.holds(old.SessionID) {
+			// The act writes its outcome under the old id, so the state and
+			// the marker stay there until it is settled.
+			delete(byID, m.SessionID)
+			f.leaveBehind(old, m.SessionID)
+			continue
+		}
+		w.finishMove(&f, byID, old, m)
 	}
 	for _, seen := range markers {
 		m, ok := byID[seen.SessionID]
@@ -1082,6 +1111,7 @@ func (w *Watcher) finishMove(f *followed, byID map[string]Marker, old, next Mark
 // and a size read from another file says nothing about growth.
 func (w *Watcher) renameSession(from, to string) {
 	delete(w.sizes, from)
+	delete(w.markLooks, from)
 	if r, ok := w.last[from]; ok {
 		w.last[to] = r
 		delete(w.last, from)
@@ -1108,15 +1138,17 @@ func (w *Watcher) renameSession(from, to string) {
 // lines. It reads the session's kept state once and writes it at most once.
 //
 // A session whose act is queued, running or not drained yet is left to that
-// act's outcome. An in_flight with no act behind it is an act a restart lost:
-// a stopped session gets a pending wake built from in_flight's time and the
-// transcript's last turn, and a running one a cant-tell line, outcome-lost,
-// with no attempt counted. A pending wake is finished while the session is
-// still stopped (finishPending). A session standing on a dialog goes through
-// the decision table; the first pass on a dialog keeps its first-seen time,
-// and a pass on no dialog drops it. A can't tell pass leaves the state as it
-// is, since it doesn't say the dialog is gone, though it drops an orphan note
-// as any class other than idle does. The attempt count goes back
+// act's outcome. An in_flight with no act behind it is an act a restart lost.
+// It leaves a stopped session with the pending wake it held, a new one, the mark
+// of a dropped wake or none of them: recoverLostAct says when. Where no wake is
+// owed then, a cant-tell line says outcome-lost, and no attempt is counted. A
+// pending wake is finished while the session is still stopped (finishPending).
+// The mark a dropped wake leaves goes once a turn has run since the stop
+// (checkMark). A session standing on a dialog goes through the decision table; the first pass
+// on a dialog keeps its first-seen time, and a pass on no dialog drops it. A
+// can't tell pass leaves the state as it is, since it doesn't say the dialog is
+// gone, though it drops an orphan note as any class other than idle does. The
+// attempt count goes back
 // to zero first when the pass says so (resetAttempts; endedFree says the pass
 // classes the session as a turn that ended with nothing waiting on a
 // person), and for a dialog when a person was active since the latest
@@ -1162,6 +1194,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		lines = append(lines, w.recoverLostAct(m, class, &st, now)...)
 		changed = true
 	}
+	if st.confirmStop(class) {
+		changed = true
+	}
 	if st.PendingWake != nil {
 		l, wrote := w.finishPending(m, class, &st, host, canAct, now)
 		lines = append(lines, l...)
@@ -1169,6 +1204,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			return lines, false
 		}
 		wakeWaits = len(l) == 0
+		changed = true
+	}
+	if w.checkMark(m, class, &st) {
 		changed = true
 	}
 	if !standingOnDialog(class) {
@@ -1515,6 +1553,11 @@ func (w *Watcher) readJob(m Marker, certain bool) sources.JobRecord {
 // watched directory. It does nothing; a test replaces it to write a marker in
 // that window, the one a dispatch racing a leaving watcher lands in.
 var beforeSecondLook = func() {}
+
+// afterMarkerRemoved runs between the removal of a finished session's marker
+// and that of its state. It does nothing; a test replaces it to have a resume,
+// a kill or an act's end land there.
+var afterMarkerRemoved = func() {}
 
 // leave reports whether the watcher should end now, after a pass, following
 // the order Run describes: no marker, the exiting flag, a second look, and a
@@ -2132,7 +2175,8 @@ func (w *Watcher) reportOnce(msg string) {
 // of each new UTC day, gives each marker that names no dispatch the id of its
 // own where that can be told (nameDispatches), and fills in (fillIn) a marker
 // for each live dispatched session that has none, so a session dispatched
-// before this watcher started is read from its first pass.
+// before this watcher started is read from its first pass. Kept states an
+// earlier watcher left with no marker are cleared then (clearUnmarkedStates).
 //
 // A pass removes the marker of a session it recorded finished or gone. After a
 // pass that leaves no marker, the watcher ends: it writes the exiting flag,
@@ -2190,6 +2234,7 @@ func Run(ctx context.Context, cfg Config) error {
 	w.prune()
 	nameDispatches(cfg)
 	fillIn(ctx, cfg)
+	clearUnmarkedStates(cfg)
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	for {
