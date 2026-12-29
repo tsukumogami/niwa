@@ -38,8 +38,9 @@ func owedWakeError(lead string, items []removalpass.PreflightItem, way string) e
 
 // cloneAdvice goes with the advice to move a directory out. The workspace's mirrors
 // go with the workspace, and with them what a clone borrows from them. And a clone
-// somebody made elsewhere from one in the directory finds it by its path.
-const cloneAdvice = "; a git clone there may borrow its history from this workspace, or one elsewhere from it, and niwa's guide reference-clones.md says how to find such clones and make them independent first"
+// somebody made elsewhere from one in the directory finds it by its path. It comes
+// first, since making the one it borrows from independent can drop what it needs.
+const cloneAdvice = "; a git clone elsewhere may borrow its history from one there, and one there from this workspace: niwa's guide reference-clones.md says how to find such clones and make them independent first, those elsewhere before the ones there"
 
 // unpushedToo goes with each command that removes an instance despite an owed wake.
 const unpushedToo = ", which deletes unpushed work in it too, so push or copy that out first"
