@@ -33,6 +33,15 @@ func newOlderRecordFixture(t *testing.T) *olderRecordFixture {
 	if err := os.MkdirAll(testJobsRoot(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The tie from a session's record to the id it runs under is read below
+	// the user's own home, whatever CLAUDE_CONFIG_DIR says.
+	home := t.TempDir()
+	if err := os.Symlink(filepath.Dir(testJobsRoot()), filepath.Join(home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	prevHome := removalpass.CallerRecordsHome
+	removalpass.CallerRecordsHome = func() string { return home }
+	t.Cleanup(func() { removalpass.CallerRecordsHome = prevHome })
 	prevLaunch, prevTimeout := resumeLaunchFunc, resumeCaptureTimeout
 	resumeLaunchFunc = func(context.Context, string, []string, string, []string) error {
 		f.at()
@@ -305,6 +314,21 @@ func TestResumeGoesOnInARecordThatWasThere(t *testing.T) {
 				}
 				f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "")
 			},
+		},
+		{
+			name: "the old record names the new one's id",
+			at: func(t *testing.T, f *olderRecordFixture) {
+				f.sessions = append(f.sessions, f.row(lifecycleNewID[:8], lifecycleNewID, true))
+				f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "")
+				doc, err := json.Marshal(map[string]string{
+					"cwd": f.instancePath(), "sessionId": resumeTestSessionID, "resumeSessionId": lifecycleNewID,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.putRaw(t, short, string(doc))
+			},
+			want: lifecycleNewID,
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {

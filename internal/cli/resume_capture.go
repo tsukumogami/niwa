@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
@@ -132,6 +133,13 @@ func (l resumeLook) match(targetDir string, listing *resumeListing) (removal.Ses
 	if len(older) > 0 {
 		rows := listing.rows()
 		for _, rec := range older {
+			// An older record can name the id its session runs under now.
+			// With a new record of that id both are one session, and the
+			// new one is its own.
+			running := removalpass.ResumedRunningID(rec.ID, l.instancePath, l.root)
+			if slices.ContainsFunc(fresh, func(f removal.SessionRecord) bool { return f.ID == running }) {
+				continue
+			}
 			if l.startedSince(rec.ID, rows) {
 				matches = append(matches, rec)
 			}
