@@ -545,7 +545,8 @@ type repoResult struct {
 	released []release.Release
 	// unheld are the refs and worktree HEADs that keep for want of a proof
 	// remote shown to hold them. pushTo names the first of the repository's
-	// remotes that is a proof remote, and is empty when one couldn't be read.
+	// remotes that is a proof remote and names no other URL to push to, and is
+	// empty when a proof remote couldn't be read.
 	unheld []ref
 	pushTo string
 	// refKeeps is how many of keeps are about commits no proof remote holds.
@@ -752,7 +753,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 					res.unheld = append(res.unheld, rf)
 				}
 			}
-		} else if i := slices.IndexFunc(rc.remotes, func(r remoteEntry) bool { return ps.names[r.Name] != "" }); i >= 0 {
+		} else if i := slices.IndexFunc(rc.remotes, func(r remoteEntry) bool { return ps.names[r.Name] != "" && !rc.pushURL[r.Name] }); i >= 0 {
 			res.pushTo = rc.remotes[i].Name
 		}
 		if e.listsWork() && len(held.errs) == 0 {

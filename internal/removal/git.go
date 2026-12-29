@@ -1097,6 +1097,8 @@ type repoConfig struct {
 	// git listed them. They decide which remotes are proof remotes; the
 	// URL a network call contacts is never one of these strings.
 	remotes []remoteEntry
+	// pushURL holds the remotes that name another URL to push to.
+	pushURL map[string]bool
 }
 
 // remoteEntry is one remote.<name>.url value.
@@ -1165,6 +1167,14 @@ func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
 		}
 		if name, ok := remoteURLKey(en.Key); ok {
 			rc.remotes = append(rc.remotes, remoteEntry{Name: name, URL: en.Value})
+		}
+		if rest, ok := strings.CutPrefix(en.Key, "remote."); ok {
+			if name, ok := strings.CutSuffix(rest, ".pushurl"); ok {
+				if rc.pushURL == nil {
+					rc.pushURL = map[string]bool{}
+				}
+				rc.pushURL[name] = true
+			}
 		}
 		if rc.programKey == "" && namesProgram(en.Key, en.Value) {
 			rc.programKey = canonicalKey(en.Key)

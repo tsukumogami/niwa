@@ -20,8 +20,8 @@ type KeptSubmodule struct {
 	// remote was shown to hold.
 	Commits []string
 	// Push are the refspecs that push those to the remote PushTo, one of the
-	// repository's own that is a proof remote. Both are empty when there is none,
-	// when a proof remote couldn't be read, and when something else keeps the
+	// repository's own that is a proof remote and is pushed to where it is read.
+	// Both are empty when there is none, when a proof remote couldn't be read, and when something else keeps the
 	// repository too, so that a push wouldn't be enough.
 	Push   []string
 	PushTo string
@@ -37,7 +37,7 @@ type KeptSubmodule struct {
 func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, workTree string, rs release.Set, proof proofPolicy, walked []Check) (kept []KeptSubmodule, released []release.Release, other []Check) {
 	var stores []string
 	for _, r := range f.repos {
-		if r.Prunable && sameDir(r.Common, own.GitDir) && goneSamePath(r.PrunedAt, workTree) {
+		if sameDir(r.Common, own.GitDir) && goneSamePath(r.PrunedAt, workTree) {
 			stores = append(stores, filepath.Join(r.GitDir, "modules"))
 		}
 	}
@@ -66,7 +66,9 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 		}
 		t := repoTarget{Rel: r.Rel, Base: r.Base, Dirs: r.dirs(), URL: r.URL, wtInfo: r.wtInfo, gitInfo: r.gitInfo, walk: f, repo: r}
 		if rs.Len() > 0 {
-			t.releaseRepo, t.releases = filepath.ToSlash(r.Rel), rs
+			// A release names the store, also for a branch checked out in a worktree of it.
+			t.releaseRepo, _ = f.instanceRel(r.Common)
+			t.releases = rs
 		}
 		rc, res, ok := e.openRepo(ctx, t)
 		if ok {
@@ -75,7 +77,7 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 				_, keeps := e.checkTreelessIndex(ctx, r.Rel, r.dirs())
 				res.keeps = append(res.keeps, keeps...)
 			}
-			if res.listed && !r.Linked {
+			if !r.Linked {
 				res.keeps = append(res.keeps, f.reach(r, res.worktrees)...)
 			}
 		}
@@ -92,9 +94,7 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 			k.Evidence = append(k.Evidence, f.showNames(c.Evidence, c.Paths...))
 		}
 		k.Commits, k.Push = unpushedIn(res)
-		if len(k.Push) > 0 {
-			k.PushTo = res.pushTo
-		}
+		k.PushTo = res.pushTo
 		k.more = len(res.keeps) > res.refKeeps
 		add(k)
 	}

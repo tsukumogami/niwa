@@ -28,9 +28,10 @@ func keptSubmodulesReason(n int) string {
 // printKeptSubmodules names each repository that keeps the gone worktree at
 // workTree, and how to go on by hand, since no flag is stronger than --force: the
 // command that pushes what no remote holds, when that is all that keeps it, and the
-// one that moves the repository out of what the removal deletes. The repository's configuration names the folder
-// that is gone, and git doesn't start there unless --work-tree names another. A
-// folder this user can't write to can't be moved, so its line gives access first.
+// one that moves the repository out of what the removal deletes. The repository's
+// configuration names the folder that is gone, and git doesn't start there unless
+// --work-tree names another. A folder this user can't write to can't be moved, so its
+// line gives access first.
 func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []removal.KeptSubmodule) {
 	if len(kept) == 0 {
 		return
@@ -140,7 +141,7 @@ func outerKept(k removal.KeptSubmodule, kept []removal.KeptSubmodule) string {
 // where it keeps the instance from being removed. taken holds the ones given.
 func asidePath(instanceRoot, workTree, store string, taken map[string]bool) string {
 	name := filepath.Base(store)
-	if _, below, ok := strings.Cut(filepath.ToSlash(store), "/modules/"); ok {
+	if _, below, ok := strings.Cut(belowRoot(instanceRoot, store), "/modules/"); ok {
 		name = strings.ReplaceAll(strings.ReplaceAll(below, "/modules/", "/"), "/", "-")
 	}
 	base := filepath.Join(instanceRoot, filepath.Base(workTree)+"-"+name)
