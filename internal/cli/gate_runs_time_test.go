@@ -111,7 +111,8 @@ func (r ghReplies) with(read string, v ghReply) ghReplies {
 // stubGHReplies writes a gh that answers with r into the stub-bin directory
 // gateTestEnv puts on PATH. It logs its arguments to $HOME/gh-calls, marks the
 // read as started with $HOME/started-<read>, and exits 1 on a read r doesn't
-// name. Marks an earlier stand-in left are removed.
+// name. Marks an earlier stand-in left are removed. One that waits gives up
+// once its own file is gone, so none outlives the test's directory.
 func stubGHReplies(t *testing.T, r ghReplies) {
 	t.Helper()
 	var b strings.Builder
@@ -127,10 +128,10 @@ func stubGHReplies(t *testing.T, r ghReplies) {
 		}
 		b.WriteString(read.pattern + ")\n: > \"$HOME/started-" + read.name + "\"\n")
 		for _, other := range v.after {
-			b.WriteString("while [ ! -e \"$HOME/started-" + other + "\" ]; do /bin/sleep 0.02; done\n")
+			b.WriteString("while [ ! -e \"$HOME/started-" + other + "\" ]; do [ -e \"$0\" ] || exit 1; /bin/sleep 0.02; done\n")
 		}
 		if v.hang {
-			b.WriteString("while :; do /bin/sleep 5; done ;;\n")
+			b.WriteString("while [ -e \"$0\" ]; do /bin/sleep 5; done; exit 1 ;;\n")
 			continue
 		}
 		if v.delay != "" {
@@ -169,8 +170,11 @@ const roundTripBudget = 30 * time.Second
 // through, and a release workflow's needs cut-release. The job has to be read
 // before its run is known, so the workflow list has to be read beside one of
 // them. The list and the run are each answered only once the other has been
-// asked for, so no order that reads them one after the other gets an answer,
-// and a fourth read would be a third round trip. No machine's speed counts.
+// asked for, so what passes is a lookup that has both open at once. This one
+// asks for the list first, and it's still open when the run is asked for. An
+// order that reads them one after the other gets no answer. A fourth read
+// could run beside another and cost no round trip, so the calls are counted
+// too. No machine's speed counts.
 func TestGateHookJobRerunReadsInTwoRoundTrips(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
@@ -197,11 +201,12 @@ func TestGateHookJobRerunReadsInTwoRoundTrips(t *testing.T) {
 	}
 }
 
-// productionRunLookupBudget and productionRunLookupReserve are what the binary
-// runs with, read before any test replaces them (see productionGateWatchdog).
+// The lookup's limits as the binary runs with them, read before any test
+// replaces them (see productionGateWatchdog).
 var (
 	productionRunLookupBudget  = gateRunLookupBudget
 	productionRunLookupReserve = gateRunLookupReserve
+	productionRunLookupMax     = gateRunLookupMax
 )
 
 // The lookup's production limits, which docs/guides/gate-policy.md gives as
@@ -212,5 +217,8 @@ func TestGateRunLookupProductionLimits(t *testing.T) {
 	}
 	if want := 200 * time.Millisecond; productionRunLookupReserve != want {
 		t.Errorf("the production lookup reserve is %v, want %v", productionRunLookupReserve, want)
+	}
+	if want := 6; productionRunLookupMax != want {
+		t.Errorf("the production limit is %d gh calls, want %d", productionRunLookupMax, want)
 	}
 }

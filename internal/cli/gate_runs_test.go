@@ -401,7 +401,8 @@ func TestGateHookUnlistedWorkflowFileLookupFails(t *testing.T) {
 func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	body := "#!/bin/sh\n( while :; do :; done ) &\nwhile :; do :; done\n"
+	// Both loops end once the script is gone, as stubGHReplies' do.
+	body := "#!/bin/sh\n( while [ -e \"$0\" ]; do :; done ) &\nwhile [ -e \"$0\" ]; do :; done\n"
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "stub-bin", "gh"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +419,7 @@ func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	// Far above the budget, so a busy machine passes, and far below the
 	// minute gateTestEnv's watchdog allows a gh that isn't ended.
 	if d := time.Since(start); d > 20*time.Second {
-		t.Errorf("%s: took %v, past the 300ms lookup budget", c, d)
+		t.Errorf("%s: took %v, past the 20s allowed for a 300ms lookup budget", c, d)
 	}
 	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-time-limit)", "release-workflow")
 	if doc.Failure != "" {
