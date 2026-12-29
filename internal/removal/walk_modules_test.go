@@ -611,6 +611,46 @@ func TestPushedSubmodulesDontKeep(t *testing.T) {
 	}
 }
 
+// git doesn't start in the store of a submodule whose folder is gone, so what it only
+// fetched and what was made in it have to be told apart without that folder.
+func TestBranchGoneFromTheRemoteOfASubmoduleWithNoFolder(t *testing.T) {
+	setUp := func(t *testing.T) (f moduleFixture, lib string) {
+		f = newModuleFixture(t)
+		f.addModule(t, "deep/lib")
+		return f, filepath.Join(f.clone, "deep", "lib")
+	}
+	dropFolder := func(t *testing.T, f moduleFixture) {
+		t.Helper()
+		dropAll(t, filepath.Join(f.clone, "deep"))
+		gitRun(t, f.clone, "rm", "-q", "--cached", "deep/lib")
+		gitRun(t, f.clone, "commit", "-q", "-a", "-m", "without it")
+		gitRun(t, f.clone, "push", "-q", "origin", "HEAD")
+	}
+	t.Run("only fetched", func(t *testing.T) {
+		f, lib := setUp(t)
+		seed := filepath.Join(filepath.Dir(f.root), "lib-seed")
+		commitWork(t, seed)
+		gitRun(t, seed, "push", "-q", f.libURL, "HEAD:refs/heads/theirs")
+		gitRun(t, lib, "fetch", "-q", "origin")
+		gitRun(t, seed, "push", "-q", f.libURL, ":refs/heads/theirs")
+		dropFolder(t, f)
+		f.goes(t)
+	})
+	t.Run("made here", func(t *testing.T) {
+		f, lib := setUp(t)
+		start := gitRun(t, lib, "rev-parse", "HEAD")
+		commitWork(t, lib)
+		gitRun(t, lib, "push", "-q", "origin", "HEAD:refs/heads/work")
+		gitRun(t, lib, "fetch", "-q", "origin")
+		gitRun(t, lib, "reset", "-q", "--hard", start)
+		gitRun(t, filepath.Join(filepath.Dir(f.root), "lib-seed"), "push", "-q", f.libURL, ":refs/heads/work")
+		dropFolder(t, f)
+		if kept := f.keptFor(t, "modules/deep/lib", "holds the only copy of a commit"); strings.Contains(kept.Evidence, whyConfigBad) {
+			t.Errorf("kept as %+v, for a configuration that can be read", kept)
+		}
+	})
+}
+
 // What was staged in a submodule is still in its store when the files are gone.
 func TestStagedChangeInASubmodulePutAwayKeeps(t *testing.T) {
 	const why = "staged changes in a submodule's repository with no work tree: staged.txt"

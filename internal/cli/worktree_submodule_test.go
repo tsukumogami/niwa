@@ -230,24 +230,30 @@ func TestWorktreeSubmodule_AWorktreeWithNoSubmoduleFolderIsRemoved(t *testing.T)
 // A file beside a .git that leads to no repository keeps the worktree: the search
 // for repositories judges such a folder, not the check for files.
 func TestWorktreeSubmodule_AFileBesideABrokenGitEntryKeeps(t *testing.T) {
-	for name, lay := range map[string]func(t *testing.T, git string){
-		"an empty file":     func(t *testing.T, git string) { writeTestFile(t, git, "") },
-		"a file to nowhere": func(t *testing.T, git string) { writeTestFile(t, git, "gitdir: ../nowhere\n") },
-		"an empty folder": func(t *testing.T, git string) {
+	for _, c := range []struct {
+		name, why string
+		lay       func(t *testing.T, git string)
+	}{
+		{"an empty file", "sub/.git", func(t *testing.T, git string) { writeTestFile(t, git, "") }},
+		{"a file to nowhere", "/nowhere", func(t *testing.T, git string) { writeTestFile(t, git, "gitdir: ../nowhere\n") }},
+		{"an empty folder", "sub/.git", func(t *testing.T, git string) {
 			if err := os.Mkdir(git, 0o755); err != nil {
 				t.Fatal(err)
 			}
-		},
+		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			w := newSubmoduleWorktree(t)
 			sub := filepath.Join(w.st.WorktreePath, "sub")
 			writeTestFile(t, filepath.Join(sub, "notes.txt"), "notes\n")
-			lay(t, filepath.Join(sub, ".git"))
+			c.lay(t, filepath.Join(sub, ".git"))
 			stderr := w.reap(t)
 			assertKept(t, w.createFlowFixture, w.st)
 			if _, err := os.Stat(filepath.Join(sub, "notes.txt")); err != nil {
 				t.Errorf("the file is gone: %v\n%s", err, stderr)
+			}
+			if !strings.Contains(stderr, c.why) {
+				t.Errorf("stderr doesn't name %s:\n%s", c.why, stderr)
 			}
 		})
 	}
