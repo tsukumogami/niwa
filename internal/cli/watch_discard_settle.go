@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"slices"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -57,8 +60,34 @@ func (d *discarder) openBeforeStop(rec watch.StagedRecord) removalpass.KeepWhy {
 	records := removalpass.NewOpenRecords(d.root, defaultJobsDir())
 	d.learnSessions(rec, records)
 	why := removalpass.OpenHold(d.openQuestion(rec, records))
+	if why.Answer == clidoc.AnswerCouldNotCheck {
+		if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) {
+			d.untold = true
+			return d.goneReviewHold(rec)
+		}
+	}
 	if why.Reason != "" {
 		why.Reason = programHoldText(why) + rerunDiscard
+	}
+	return why
+}
+
+// goneReviewHold is why the record of a review whose instance is gone stays,
+// where niwa couldn't tell whether its session is open. Without Claude Code's
+// process records nobody could ever clear such a record, so a person who asks
+// for it may (removalpass.GoneReviewHold has the conditions). It is asked before
+// anything changes and again right before the records go.
+func (d *discarder) goneReviewHold(rec watch.StagedRecord) removalpass.KeepWhy {
+	q := d.openQuestion(rec, nil)
+	q.Sessions = []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}}
+	why := removalpass.GoneReviewHold(q)
+	if why.Reason != "" {
+		why.Reason = programHoldText(why)
+	} else if why = removalpass.GoneReviewWake(d.root, rec.SessionID, rec.InstancePath); why.Reason != "" {
+		why.Reason += "; a person can resume the session so that its work goes on"
+	}
+	if why.Reason != "" {
+		why.Reason += rerunDiscard
 	}
 	return why
 }

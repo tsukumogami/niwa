@@ -59,6 +59,9 @@ type OpenQuestion struct {
 	// Records is the read of Claude Code's records several questions share. nil
 	// takes a new one, which is what the question right before a delete does.
 	Records *OpenRecords
+	// recordsGone is GoneReviewHold's: a missing folder of process records is no
+	// reason, and any record that may name another session of Instance is one.
+	recordsGone bool
 }
 
 // OpenRecords is one read of Claude Code's process records and job entries,
@@ -213,6 +216,9 @@ func OpenHold(q OpenQuestion) KeepWhy {
 			continue
 		}
 		a := records.read().ForRemoval([]string{s.ID}, s.ShortID, instance)
+		if q.recordsGone && a.Cause == sessionhold.CauseRecordsMissing {
+			continue
+		}
 		if why := processHold(q.JobsDir, s.ID, a); held(why) {
 			return why
 		}
@@ -287,7 +293,7 @@ func openSessions(q OpenQuestion) (sessions []recordedSession, unsure string) {
 	r.mappings()
 	r.staged()
 	r.launches()
-	if r.unnamed == "" && r.found == 0 {
+	if r.unnamed == "" && (r.found == 0 || q.recordsGone) {
 		return sessions, r.damaged
 	}
 	return sessions, r.unnamed
@@ -413,7 +419,7 @@ func (r *recordReader) staged() {
 			r.name(recordedSession{OpenSession: OpenSession{ID: rec.SessionID, ShortID: rec.ShortID}, claude: true})
 		case rec.Kind == watch.RecordKindDocument && !rec.Launched && !r.jobMayBeThere():
 			// Its staging was cut short before a session started.
-		case r.gone():
+		case r.gone() && !r.q.recordsGone:
 			// Nothing of the review is left to remove but its records, and
 			// nobody could ever tell about its session.
 		case handle == r.q.Unnamed && rec.SessionID == "" && rec.Kind != watch.RecordKindDocument:

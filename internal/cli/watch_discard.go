@@ -101,7 +101,9 @@ A review whose session another program has open is kept with its instance,
 and the reason begins open-elsewhere. When niwa can't tell, it is kept too,
 and the reason begins open-elsewhere-unknown and says what to clear. Discard
 asks before it stops anything, so such a review is left as it was. Close the
-session in that program, then run discard again. While the review's own job
+session in that program, then run discard again. Where Claude Code has no
+sessions folder, niwa can never tell; discard then goes on only once the
+review's instance and its session's job entry are gone, and says so. While the review's own job
 still runs, the reason can instead be that Claude Code lists the session
 under another id.
 
@@ -615,6 +617,10 @@ type discarder struct {
 	// waitLeft is what is left of sessionHookWait for that review.
 	waitLeft time.Duration
 
+	// untold is set when that review's instance is gone and discard went on
+	// without knowing whether its session is open (goneReviewHold).
+	untold bool
+
 	// edited is the edited settings files of the review discardWhy is on, as
 	// takeEditedSettings found them. Each time the rule is asked it is given
 	// this list, so a file edited later keeps the review.
@@ -666,6 +672,8 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //     the same wait, the whole rule and who has the session open
 //     (settleBeforeDestroy), then the destroy.
 //  7. mapping: the review's watch mapping.
+//     For a review whose instance was gone and whose session couldn't be told
+//     to be open or not, the question of goneReviewHold comes first.
 //  8. record: the staged record, last, so the review keeps its handle until
 //     nothing else is left.
 //
@@ -682,7 +690,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	rec := row.rec
 	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded, d.sessionEnded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil, false
-	d.handle, d.sessions, d.worker, d.waitLeft = row.handle, nil, nil, sessionHookWait
+	d.handle, d.sessions, d.worker, d.waitLeft, d.untold = row.handle, nil, nil, sessionHookWait, false
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
@@ -844,6 +852,13 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		if why := d.settleBeforeDestroy(rec); why.Reason != "" {
 			return why
 		}
+	}
+	if d.untold {
+		if why := d.goneReviewHold(rec); why.Reason != "" {
+			why.Reason += " (its instance is gone; its record stays)"
+			return why
+		}
+		fmt.Fprintf(d.out, "niwa watch: found no sessions folder of Claude Code, and went on with %s (handle %s) because its instance is gone\n", stagedLabel(rec), row.handle)
 	}
 	record := ""
 	if present {

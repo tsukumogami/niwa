@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/jobstate"
@@ -44,6 +45,15 @@ func readJobs(jobsDir string, dirs []os.DirEntry) []jobEntry {
 		jobs = append(jobs, j)
 	}
 	return jobs
+}
+
+// NoJobEntry reports whether jobsDir could be listed and none of its entries is
+// the session id's. An entry that can't be read may be.
+func NoJobEntry(jobsDir, id string) bool {
+	dirs, err := listDir(jobsDir)
+	return err == nil && !slices.ContainsFunc(readJobs(jobsDir, dirs), func(j jobEntry) bool {
+		return j.unreadable || j.session == id || j.second == id
+	})
 }
 
 func decodeJob(data []byte) (session, second string, unreadable bool) {
