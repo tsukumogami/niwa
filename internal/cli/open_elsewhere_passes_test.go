@@ -201,27 +201,38 @@ func TestOpenElsewhere_ALiveReviewIsKeptUpToDate(t *testing.T) {
 
 // A pass reads who has the session open once before anything, once after the
 // pre-removal command and twice in the removal rule. A program that opens it
-// before the second read or before the last one still keeps the whole review.
+// before the second read or before the last one still keeps the whole review, also
+// one that holds only a filled build cache, which keeps nothing by itself.
 func TestOpenElsewhere_KeepsAReviewOpenedDuringThePass(t *testing.T) {
 	const reads = 4
 	for state, word := range openStates {
 		for _, at := range []int{2, reads} {
-			t.Run(fmt.Sprintf("%s/read %d", state, at), func(t *testing.T) {
-				p := newOpenReviews(t)
-				key := resolvedKey(t, p.held.InstancePath)
-				count := beforeOpenRead(t, 0, nil)
-				p.assertCleared(t, p.free, p.prune(t, p.free))
-				if n := count(); n != reads {
-					t.Fatalf("the discard of a free review read %d times, want %d", n, reads)
-				}
-				beforeOpenRead(t, at, func() { openedBy(t, state, p.jobsDir, p.held.SessionID) })
-				said := p.prune(t, p.held)
-				p.assertWhole(t, p.held, said)
-				assertKeptOpen(t, said, word)
-				if !trustHolds(t, claudeUserConfig(t), key) {
-					t.Errorf("the trust of an instance in use was withdrawn\n%s", said)
-				}
-			})
+			for _, cached := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/read %d/build cache %v", state, at, cached), func(t *testing.T) {
+					p := newOpenReviews(t)
+					if cached {
+						for _, rec := range []watch.StagedRecord{p.held, p.free} {
+							writeTestFile(t, filepath.Join(rec.InstancePath, cacheEntryRel), "x")
+						}
+					}
+					key := resolvedKey(t, p.held.InstancePath)
+					count := beforeOpenRead(t, 0, nil)
+					p.assertCleared(t, p.free, p.prune(t, p.free))
+					if n := count(); n != reads {
+						t.Fatalf("the discard of a free review read %d times, want %d", n, reads)
+					}
+					beforeOpenRead(t, at, func() { openedBy(t, state, p.jobsDir, p.held.SessionID) })
+					said := p.prune(t, p.held)
+					p.assertWhole(t, p.held, said)
+					assertKeptOpen(t, said, word)
+					if cached && !exists(filepath.Join(p.held.InstancePath, cacheEntryRel)) {
+						t.Errorf("the build cache of an instance in use was removed\n%s", said)
+					}
+					if !trustHolds(t, claudeUserConfig(t), key) {
+						t.Errorf("the trust of an instance in use was withdrawn\n%s", said)
+					}
+				})
+			}
 		}
 	}
 }

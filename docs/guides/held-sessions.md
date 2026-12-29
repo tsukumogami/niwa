@@ -3,12 +3,12 @@
 A session niwa stopped can still be open somewhere else: in a terminal running
 `claude --resume`, in a desktop app, or in another program that hosts Claude
 Code. That's a held session. The person using it is working in a conversation,
-and often in a folder, that niwa would otherwise count as finished. So every pass
-that niwa runs by itself asks who has the session open before it removes
-anything, and asks again right before the delete. A step that asks right before it
-removes asks once.
+and often in a folder, that niwa would otherwise count as finished. So the passes
+niwa runs by itself ask who has the session open before they remove anything, and
+ask again right before the delete. A step that asks right before it removes asks
+once. [What isn't covered yet](#what-isnt-covered-yet) lists the exceptions.
 
-It asks in two places:
+A pass asks in two places:
 
 1. The holds that programs registered with niwa (see [An instance a program
    holds](ephemeral-session-instances.md#an-instance-a-program-holds)).
@@ -149,6 +149,8 @@ run `niwa retire` again once the work in it is really over.
 - **`niwa watch discard`.** It asks about registered holds and reads Claude Code's
   session listing, but not the process records. When a review's folder is missing it
   reads the job entries too, and refuses if they disagree about the session's id.
+- **A `niwa watch` stage that fails.** Before it takes back the instance it just
+  made, it asks about registered holds only.
 - **Deciding and attaching.** `niwa watch decide`, and `niwa watch open` when it
   attaches to a session that is still listed, don't ask. tsukumogami/niwa#1713 tracks
   these.
