@@ -533,8 +533,9 @@ const namedHookPrefix = "[ -x '"
 // The hook of a launch composed for a program is admitted too, as
 // NamedStartHook renders it, for the link of the record's own instance. The
 // link's root isn't compared either, for the reason sessionStateDirShape gives.
-// The same hook that runs at a resume only is admitted beside it: launches were
-// composed with that one before the hook ran at a first start too.
+// The same hook that runs at a resume only is admitted beside it, for the
+// records of a niwa whose ComposeLaunch came before ConfirmHooks. It has to stay
+// for as long as such a record can be resumed.
 func CheckRecordedHooks(raw json.RawMessage, instanceName string) error {
 	bad := fmt.Errorf("key %q must hold only the resumed hook dispatch emits", HooksKey)
 	var hooks map[string][]struct {

@@ -41,7 +41,7 @@ func TestASessionWithoutNiwasHooksIsEnded(t *testing.T) {
 		off     bool
 		missing []string
 	}{
-		"a niwa with neither hook":    {missing: []string{inFolder, inLaunch}},
+		"a niwa with neither hook":    {has: "none", missing: []string{inFolder, inLaunch}},
 		"a niwa without the folder's": {has: "instance resumed-hook", missing: []string{inFolder}},
 		"a niwa without the launch's": {has: "instance context", missing: []string{inLaunch}},
 		"hooks turned off":            {has: "*", off: true, missing: []string{inFolder, inLaunch}},

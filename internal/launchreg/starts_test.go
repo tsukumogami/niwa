@@ -149,6 +149,23 @@ func TestMarks_FolderThatCannotBeTrusted(t *testing.T) {
 	}
 }
 
+// A launch store others can write to is refused like the folder of marks in it,
+// which they could put another in place of.
+func TestMarks_StoreOthersCanWriteTo(t *testing.T) {
+	for _, mode := range []os.FileMode{0o720, 0o702} {
+		r := registered(t)
+		must(t, r.mark(aStart, PlaceFolder))
+		store := filepath.Dir(startsDir(r.Root))
+		must(t, os.Chmod(store, mode))
+		if r.mark(aStart, PlaceLaunch) == nil {
+			t.Errorf("%v: the folder takes a mark", mode)
+		}
+		if _, err := r.missing(aStart); err == nil || !strings.Contains(err.Error(), store+" can be written") {
+			t.Errorf("%v: reading the marks gives %v", mode, err)
+		}
+	}
+}
+
 // A compose that worked removes the marks that are more than an hour old, with
 // what a killed hook left, and touches no other file. One that was refused
 // removes none.
