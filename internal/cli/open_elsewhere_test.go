@@ -254,7 +254,7 @@ func TestDiscardKeepsAReviewOpenElsewhere(t *testing.T) {
 			t.Fatalf("exit %d (%v), want 1\n%s", discardExit(err), err, errOut)
 		}
 		doc := decodeDiscard(t, out)
-		if len(doc.Reviews) != 1 || doc.Reviews[0].Outcome != "kept" || doc.Reviews[0].Answer != "held" || !strings.HasPrefix(doc.Reviews[0].Reason, "open-elsewhere: ") {
+		if len(doc.Reviews) != 1 || doc.Reviews[0].Outcome != "kept" || doc.Reviews[0].Answer != "held" || !strings.HasPrefix(doc.Reviews[0].Reason, "open-elsewhere: another program (process ") {
 			t.Fatalf("reviews = %+v, want one kept, held, open-elsewhere", doc.Reviews)
 		}
 		if len(d.claude.stops) != 0 {

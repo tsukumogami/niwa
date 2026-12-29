@@ -558,7 +558,10 @@ func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePat
 
 // owedWakeWhy is OwedWakeItems as the reason the pass keeps a unit.
 func owedWakeWhy(root, instancePath string) KeepWhy {
-	items := OwedWakeItems(root, instancePath)
+	return itemsWhy(OwedWakeItems(root, instancePath))
+}
+
+func itemsWhy(items []PreflightItem) KeepWhy {
 	if len(items) == 0 {
 		return KeepWhy{}
 	}

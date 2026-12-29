@@ -1967,15 +1967,15 @@ Each entry of `reviews`:
 | `outcome` | `discarded` or `kept` |
 | `step` | Only for a kept review: the step that kept it (below) |
 | `answer` | Only for a kept review: `held` when something was found that keeps it, `could-not-check` when a check or a step couldn't finish |
-| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
+| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, and `open-elsewhere-unknown: ` when niwa can't tell, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
 | `left` | Only for a kept review: what wasn't removed, of `session`, `instance`, `mapping` and `record` |
 
 The steps run in this order, and a review stops at the first one that keeps
 it:
 
 1. `checks`: the pass lock, the instance's lock, the handle, the instance's
-   path, the session, the pre-removal command and the removal rule. A review
-   kept here is whole.
+   path, the session, who has it open, the pre-removal command and the removal
+   rule. A review kept here is whole.
 2. `needs`: every need open on the review's koto anchor is withdrawn, and
    koto is asked to confirm none is left open. A need a person already
    answered isn't withdrawn, and discard says so. koto that can't be run or
@@ -1989,9 +1989,12 @@ it:
    given another commit, the pull request stays recorded at that commit.
    Nothing has been removed yet.
 4. `wait`: the review's koto wait is ended.
-5. `session`: the Claude Code session is stopped and removed.
-6. `instance`: the removal rule is asked once more and the instance is
-   destroyed.
+5. `session`: the Claude Code session is stopped. Discard waits for its
+   processes, asks the removal rule and who has the session open, and then
+   removes the session.
+6. `instance`: the same wait and questions once more, for the instance, which is
+   then destroyed. Where the instance was already gone, discard only asks once
+   more who has the session open, and a refusal then gives this step too.
 7. `mapping`: the session mapping is deleted. A document session has none, so
    its `left` never names it.
 8. `record`: the staged record is deleted, last, so the review keeps its
