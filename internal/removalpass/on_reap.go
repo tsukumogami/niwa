@@ -668,14 +668,16 @@ func (s *OnReapStep) dropHeldOnReapFailures(sessionID string) {
 	_ = os.Remove(path)
 }
 
-// removeLaunchNotes removes the session's hold, its stop note and its state
-// file with its lock file, the per-session files niwa keeps in the launch
-// store, once the session's mapping is gone. Reap and destroy both end a
-// session through deleteMapping, so both clear them here; a session that is
-// gone can't lift its own hold, a stop note left behind would outlive the stop
-// it describes, and a state file left behind would give a later resume of the
-// same launch record a mode it didn't start with. A file that is already gone
-// is no error.
+// removeLaunchNotes removes the session's hold, its stop note, its running
+// mode record and its state file with its lock file, the per-session files
+// niwa keeps in the launch store, once the session's mapping is gone. Reap and
+// destroy both end a session through deleteMapping, so both clear them here; a
+// session that is gone can't lift its own hold, a stop note left behind would
+// outlive the stop it describes, and a state file left behind would give a
+// later resume of the same launch record a mode it didn't start with. A running
+// mode left behind would count for such a resume until its gate hook records
+// one; it is removed without the hook's lock, on purpose (RemoveRunningMode). A
+// file that is already gone is no error.
 func (s *OnReapStep) removeLaunchNotes(sessionID string) {
 	if _, err := workspace.RemoveHold(s.WorkspaceRoot, sessionID); err != nil {
 		fmt.Fprintf(s.Out, "niwa: warning: removing the hold of session %s: %s\n",
@@ -683,6 +685,10 @@ func (s *OnReapStep) removeLaunchNotes(sessionID string) {
 	}
 	if err := workspace.RemoveStopNote(s.WorkspaceRoot, sessionID); err != nil {
 		fmt.Fprintf(s.Out, "niwa: warning: removing the stop note of session %s: %s\n",
+			ScrubOnReapText(sessionID, 80), ScrubOnReapText(err.Error(), 400))
+	}
+	if err := workspace.RemoveRunningMode(s.WorkspaceRoot, sessionID); err != nil {
+		fmt.Fprintf(s.Out, "niwa: warning: removing the running mode of session %s: %s\n",
 			ScrubOnReapText(sessionID, 80), ScrubOnReapText(err.Error(), 400))
 	}
 	if err := workspace.RemoveSessionState(s.WorkspaceRoot, sessionID); err != nil {

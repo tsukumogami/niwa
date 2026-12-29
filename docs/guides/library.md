@@ -353,6 +353,29 @@ known", never "no limit". Only a session whose `State` is `AuthorityBound` has
 the two, and `PermissionModeSource` is `unrecorded` when no usable launch record
 gives the mode.
 
+### Changes the session hasn't been told about
+
+`UntoldChanges` is how many changes made with `niwa authority change` the session
+hasn't been told about. Nil means niwa doesn't know, so check for it before you
+read the number:
+
+```go
+switch {
+case a.UntoldChanges == nil:
+	fmt.Println("niwa doesn't know what the session was told")
+case *a.UntoldChanges > 0:
+	fmt.Println(*a.UntoldChanges, "changes the session wasn't told about")
+}
+```
+
+0 means niwa has marked every change as told, not that the session has read them.
+
+The field is nil for every session whose `State` isn't `AuthorityBound`. One your
+program tied to an instance with [`RegisterSession`](#holding-an-instance) is
+among them, since registering writes no authority record. [The command's
+guide](authority-grants.md#niwa-authority-check) says what else makes it unknown,
+when 0 can be wrong and which changes aren't counted.
+
 ### What the answer rests on
 
 The session id is your program's word for which session it asks about. The
