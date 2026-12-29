@@ -222,6 +222,10 @@ func TestTheWatcherKeepsAWakeWhileTheSecondInstanceIsThere(t *testing.T) {
 			p.destroyFirst(t)
 			removeDir(t, p.second)
 		}, false},
+		"owed, finished, neither there": {oweWake, "done", func(t *testing.T, p twoPlaces) {
+			p.destroyFirst(t)
+			removeDir(t, p.second)
+		}, false},
 		"owed, another dispatch at both paths": {oweWake, "gone", func(t *testing.T, p twoPlaces) {
 			p.destroyFirst(t)
 			removeDir(t, p.second)

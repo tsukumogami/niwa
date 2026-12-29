@@ -1783,7 +1783,8 @@ record that may be the session's can't be read. So one broken record can keep
 the watcher running until somebody repairs or removes it. The line in
 `~/.niwa/observer/watcher.log` names the session and the file. A broken launch
 record doesn't count when its dispatch's lineage entry names another session,
-or an instance that is gone.
+or an instance that is gone. A workspace root that is there without its `.niwa`
+folder counts as one niwa can't read, too.
 
 **What this doesn't cover.**
 
