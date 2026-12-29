@@ -36,15 +36,13 @@ func owedWakeError(lead string, items []removalpass.PreflightItem, way string) e
 	return removalpass.WithAnswer(fmt.Errorf("%s: %s; %s", lead, strings.Join(reasons, "; "), way), removalpass.CombineAnswers(answers...))
 }
 
-// cloneAdvice goes with each advice to copy a directory out: the workspace's
-// mirrors go with the workspace, and with them what a clone borrows from them.
-const cloneAdvice = "; a git clone there may borrow its history from this workspace, and niwa's guide reference-clones.md says how to make it independent first"
+// cloneAdvice goes with the advice to move a directory out. The workspace's mirrors
+// go with the workspace, and with them what a clone borrows from them. And a clone
+// somebody made elsewhere from one in the directory finds it by its path.
+const cloneAdvice = "; a git clone there may borrow its history from this workspace, or one elsewhere from it, and niwa's guide reference-clones.md says how to find such clones and make them independent first"
 
 // unpushedToo goes with each command that removes an instance despite an owed wake.
 const unpushedToo = ", which deletes unpushed work in it too, so push or copy that out first"
-
-// givesUp goes with each advice to take a folder away that no command removes.
-const givesUp = "gives up waking or resuming a session there"
 
 // repairFirst is the way on from a wake that can't be told because of something a
 // person can repair.
@@ -112,9 +110,11 @@ func repairWith(names []string) string {
 // moveOut is the way on for the directories names while niwa can't tell what is
 // owed for them and nothing can be repaired. No command removes them, and nobody is
 // told to delete one that may hold the work a session was stopped in. With the folder
-// away, a later pass can drop the session's record, and destroy --workspace does.
+// away, a later pass can drop the session's record, destroy --workspace does, and
+// niwa resume makes a new instance in its place. So the move can be undone only until
+// one of them ran.
 func moveOut(names []string) string {
-	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but " + givesUp + cloneAdvice
+	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but gives up waking or resuming a session there; until the next niwa command, moving back to the old path undoes that" + cloneAdvice
 }
 
 // mayBeNext are the folders under the root that may be the one a session worked in as
@@ -195,17 +195,16 @@ func repairable(items []removalpass.PreflightItem) bool {
 // owedWakeWay names the ways on from an owed wake for each of instanceDirs, as
 // removalpass.WaysOnFromWake decides them: how the session's work goes on, or the
 // one command that goes past the wake. An instance whose state can't be read or is
-// a link has neither, and a person removes it by hand. items are the reasons the
-// text before it gives. What one of them says can be repaired comes first, and an
-// instance that would have to go by hand is moved away then instead (moveOut).
+// a link has neither, and a person moves it away (moveOut). items are the reasons the
+// text before it gives. What one of them says can be repaired comes first.
 func owedWakeWay(workspaceRoot string, instanceDirs []string, items []removalpass.PreflightItem) string {
 	repair := repairable(items)
-	var resumes, byHand []string
+	var resumes, away []string
 	removes := map[string][]string{}
 	for _, dir := range instanceDirs {
 		w := removalpass.WaysOnFromWake(workspaceRoot, dir, len(items) > 1)
 		if w.Remove == "" {
-			byHand = append(byHand, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
+			away = append(away, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
 			continue
 		}
 		if removes[w.Resume] == nil {
@@ -217,13 +216,13 @@ func owedWakeWay(workspaceRoot string, instanceDirs []string, items []removalpas
 	for _, resume := range resumes {
 		ways = append(ways, "a person can "+resume+", or remove the instance anyway with "+strings.Join(removes[resume], " and ")+unpushedToo)
 	}
-	if len(byHand) > 0 && !repair {
-		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it; repair that and run the same command again, or a person can copy out what the directory holds and remove it by hand, which "+givesUp+cloneAdvice)
+	if len(away) > 0 && !repair {
+		ways = append(ways, "niwa can't read the instance state of "+strings.Join(away, " and ")+", or won't follow a link to it; repair that and run the same command again, or "+moveOut(away))
 	}
 	if repair {
-		way := repairWith(byHand)
-		if len(byHand) > 0 {
-			ways = append(ways, moveOut(byHand))
+		way := repairWith(away)
+		if len(away) > 0 {
+			ways = append(ways, moveOut(away))
 		}
 		if len(ways) > 0 {
 			way += "; if that can't be done, " + strings.Join(ways, "; ")
@@ -365,9 +364,9 @@ func (w wholeWakes) way(lead string) string {
 // as instances.
 func unlistedWakeWay(names []string) string {
 	if len(names) == 1 {
-		return "niwa doesn't list the directory " + names[0] + " as an instance, so a person can read or copy out what it holds and remove it by hand, which " + givesUp + cloneAdvice + "; and then run the same command again"
+		return "niwa doesn't list the directory " + names[0] + " as an instance, so " + moveOut(names) + "; and then run the same command again"
 	}
-	return "niwa doesn't list these directories as instances: " + strings.Join(names, " and ") + "; a person can read or copy out what they hold and remove them by hand, which " + givesUp + cloneAdvice + "; and then run the same command again"
+	return "niwa doesn't list these directories as instances: " + strings.Join(names, " and ") + "; " + moveOut(names) + "; and then run the same command again"
 }
 
 // owedWakeWayUnheld is what a refused --workspace says about the instances of kept

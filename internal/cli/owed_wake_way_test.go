@@ -28,14 +28,15 @@ var (
 )
 
 const (
-	unlistedCopy = "read or copy out what"
+	// movesOut is the way past for a folder no command removes. It deletes nothing.
+	movesOut = "out of the workspace root, which deletes nothing but gives up waking or resuming a session there; until the next niwa command, moving back to the old path undoes that"
 	// deletesUnpushed goes with each command that removes an instance despite an owed
 	// wake.
 	deletesUnpushed = ", which deletes unpushed work in it too, so push or copy that out first"
 	sameAgain       = "run the same command again"
-	// unshareFirst is what each advice to copy a directory out says of its clones,
-	// whose history can go with the workspace.
-	unshareFirst = "a git clone there may borrow its history from this workspace, and niwa's guide reference-clones.md says how to make it independent first"
+	// unshareFirst is what each advice to move a directory out says of its clones,
+	// whose history can go with the workspace, and of those that read theirs from it.
+	unshareFirst = "a git clone there may borrow its history from this workspace, or one elsewhere from it, and niwa's guide reference-clones.md says how to find such clones and make them independent first"
 )
 
 // destroyInside runs niwa destroy with no name inside dir.
@@ -203,13 +204,14 @@ func TestOwedWake_TheWayOutOfAnUnreadableState(t *testing.T) {
 			writeTestFile(t, filepath.Join(held, workspace.StateDir, workspace.StateFile), "{")
 
 			err, stderr := run(t, root, held)
-			want := []string{"by hand", unshareFirst}
+			want := []string{"repair that and run the same command again, or a person can move held " + movesOut, unshareFirst}
+			nots := []string{"destroy --force", "resume the session", "by hand"}
 			if name == "destroy" {
 				// Refused before the wakes are asked about, for the state alone.
-				want = want[:1]
+				want, nots = []string{"by hand"}, nots[:2]
 			}
 			out := assertWakeKept(t, err, stderr, want...)
-			for _, not := range []string{"destroy --force", "resume the session"} {
+			for _, not := range nots {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
 				}
@@ -217,7 +219,30 @@ func TestOwedWake_TheWayOutOfAnUnreadableState(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(held, "app", "README")); err != nil {
 				t.Errorf("part of the instance is gone: %v", err)
 			}
+			if name != "destroy" {
+				followMove(t, root, held, name == "destroy --workspace --force")
+			}
 		})
+	}
+}
+
+// followMove moves the folder at dir out of the workspace, as a refusal says, and
+// destroys the workspace, which goes then. Until that ran, moving the folder back
+// undoes it: the workspace is kept again.
+func followMove(t *testing.T, root, dir string, force bool) {
+	t.Helper()
+	chdirTo(t, root)
+	moved := moveAway(t, dir)
+	rename(t, moved, dir)
+	err, stderr := destroyWhole(t, root, force)
+	assertWakeKept(t, err, stderr, "a person can move "+filepath.Base(dir)+" "+movesOut, unshareFirst)
+	rename(t, dir, moved)
+	if err, stderr = destroyWhole(t, root, force); err != nil {
+		t.Fatalf("destroy --workspace once %s was moved out: %v\n%s", filepath.Base(dir), err, stderr)
+	}
+	assertDirGone(t, root)
+	if _, err := os.Stat(moved); err != nil {
+		t.Errorf("the folder moved out is gone: %v", err)
 	}
 }
 
@@ -255,8 +280,8 @@ func TestDestroyWorkspace_KeepsADirectoryThatMayBeAMissingInstance(t *testing.T)
 			}
 			// Its clone's work is all pushed, so nothing else keeps it.
 			err, stderr := destroyWhole(t, root, force)
-			out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone: ", "/held;", "directory moved", unlistedCopy, sameAgain, unshareFirst)
-			for _, not := range []string{"--force", "resume the session"} {
+			out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone: ", "/held;", "directory moved", movesOut, sameAgain, unshareFirst)
+			for _, not := range []string{"--force", "resume the session", "by hand"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
 				}
@@ -265,19 +290,13 @@ func TestDestroyWorkspace_KeepsADirectoryThatMayBeAMissingInstance(t *testing.T)
 				t.Errorf("part of the directory is gone: %v", err)
 			}
 
-			if err := os.RemoveAll(moved); err != nil {
-				t.Fatal(err)
-			}
-			if err, stderr = destroyWhole(t, root, force); err != nil {
-				t.Fatalf("destroy --workspace once the directory was removed by hand: %v\n%s", err, stderr)
-			}
-			assertDirGone(t, root)
+			followMove(t, root, moved, force)
 		})
 	}
 }
 
-// While the state file can't be read, repairing it can tell more than removing the
-// directory by hand, which could be the instance the wake is for.
+// While the state file can't be read, repairing it can tell more than taking the
+// directory away, which could be the instance the wake is for.
 func TestDestroyWorkspace_ADirectoryThatMayBeAMissingInstanceAndAnUnreadableStateFile(t *testing.T) {
 	root, held := owedPair(t)
 	oweWake(t, held, ownerSID)
@@ -316,7 +335,7 @@ func moveAway(t *testing.T, dir string) string {
 	return to
 }
 
-const movedOut = " out of the workspace root, which deletes nothing but gives up waking or resuming a session there; " + unshareFirst + "; and then run the same command again"
+const movedOut = " " + movesOut + "; " + unshareFirst + "; and then run the same command again"
 
 // When the watcher's state file can't be repaired and the instance is gone, a
 // folder niwa doesn't list may be that instance as far as niwa can tell. The refusal
@@ -382,7 +401,7 @@ func TestOwedWake_TheWayOnFromTwoUnreadableStates(t *testing.T) {
 
 			err, stderr := run(t, root, held)
 			out := assertWakeKept(t, err, stderr, "the watcher's state file can't be read", "repair or make readable",
-				"and the instance state of held, which niwa can't read or won't follow a link to, and then run the same command again", "a person can move held out of the workspace root, which deletes nothing but gives up waking or resuming a session there", unshareFirst)
+				"and the instance state of held, which niwa can't read or won't follow a link to, and then run the same command again", "a person can move held "+movesOut, unshareFirst)
 			for _, not := range []string{"--force", "by hand", "inside the folder"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
@@ -640,7 +659,7 @@ func TestDestroy_RepairingAJobEntryKeepsTheWake(t *testing.T) {
 	assertOwedRefusal(t, root, err, stderr, owedText, laterSID)
 }
 
-// A directory niwa doesn't list goes by hand too, and then the root goes.
+// A directory niwa doesn't list is moved out too, and then the root goes.
 func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 	root, _ := owedPair(t)
 	loose := filepath.Join(root, "loose")
@@ -650,14 +669,10 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 	oweWake(t, loose, strayWakeSID)
 
 	err, stderr := destroyWhole(t, root, true)
-	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedCopy, "gives up waking or resuming a session there", sameAgain, unshareFirst)
-	if err := os.RemoveAll(loose); err != nil {
-		t.Fatal(err)
+	if out := assertWakeKept(t, err, stderr, "directory loose: ", owedText, "niwa doesn't list the directory loose as an instance, so a person can move loose"+movedOut); strings.Contains(out, "by hand") {
+		t.Errorf("the refusal says to remove the directory:\n%s", out)
 	}
-	if err, stderr = destroyWhole(t, root, true); err != nil {
-		t.Fatalf("destroy --workspace once the directory was removed by hand: %v\n%s", err, stderr)
-	}
-	assertDirGone(t, root)
+	followMove(t, root, loose, true)
 }
 
 // While the session store can't be read, niwa can't tell what is owed for any
@@ -697,7 +712,7 @@ func TestDestroyWorkspace_TheWayOutOfAnUnreadableSessionStore(t *testing.T) {
 					t.Errorf("the refusal doesn't say %q:\n%s", w, out)
 				}
 			}
-			for _, not := range []string{unlistedCopy, "by hand", "--force"} {
+			for _, not := range []string{"out of the workspace root", "by hand", "--force"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
 				}
@@ -751,7 +766,7 @@ func TestDestroyWorkspace_TheWayOutOfStateFilesThatCantBeListed(t *testing.T) {
 					t.Errorf("the refusal doesn't say %q:\n%s", w, out)
 				}
 			}
-			for _, not := range []string{unlistedCopy, "by hand", "--force"} {
+			for _, not := range []string{"out of the workspace root", "by hand", "--force"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
 				}
@@ -788,22 +803,15 @@ func TestDestroyWorkspace_TheWayOutOfSeveralUnlistedDirectories(t *testing.T) {
 	follow(t, root, assertWakeKept(t, err, stderr, "niwa destroy --force held"))
 
 	err, stderr = destroyWhole(t, root, true)
-	out := assertWakeKept(t, err, stderr, "doesn't list", "loose and other", unlistedCopy, "gives up waking or resuming a session there", sameAgain, unshareFirst)
+	out := assertWakeKept(t, err, stderr, "niwa doesn't list these directories as instances: loose and other; a person can move loose and other"+movedOut)
 	_, way, _ := strings.Cut(out, "doesn't list")
-	for _, not := range []string{"held", "free", "instance anyway", "out of the workspace"} {
+	for _, not := range []string{"held", "free", "instance anyway", "by hand"} {
 		if strings.Contains(way, not) {
 			t.Errorf("the way out of the unlisted directories says %q:\n%s", not, way)
 		}
 	}
-	for _, name := range []string{"loose", "other"} {
-		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err, stderr = destroyWhole(t, root, true); err != nil {
-		t.Fatalf("destroy --workspace once both were removed by hand: %v\n%s", err, stderr)
-	}
-	assertDirGone(t, root)
+	moveAway(t, filepath.Join(root, "other"))
+	followMove(t, root, filepath.Join(root, "loose"), true)
 }
 
 // A half-removed instance is named too while a wake is owed for work in it: it
@@ -902,7 +910,7 @@ func TestDestroyWorkspace_AHalfRemovedInstanceDespiteAnOwedWake(t *testing.T) {
 }
 
 // destroy --force refuses an instance whose .niwa/ or state file is a symlink, so
-// a person removes it by hand.
+// a person moves it out.
 func TestOwedWake_TheWayOutOfASymlinkedState(t *testing.T) {
 	for name, path := range map[string]string{".niwa": workspace.StateDir, "the state file": filepath.Join(workspace.StateDir, workspace.StateFile)} {
 		t.Run(name, func(t *testing.T) {
@@ -914,9 +922,10 @@ func TestOwedWake_TheWayOutOfASymlinkedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			err, stderr := destroyWhole(t, root, true)
-			if out := assertWakeKept(t, err, stderr, owedText, "by hand", "gives up waking or resuming a session there", unshareFirst); strings.Contains(out, "destroy --force") {
-				t.Errorf("the refusal names a command that refuses too:\n%s", out)
+			if out := assertWakeKept(t, err, stderr, owedText, "or a person can move held "+movesOut, unshareFirst); strings.Contains(out, "destroy --force") || strings.Contains(out, "by hand") {
+				t.Errorf("the refusal names a command that refuses too, or a removal by hand:\n%s", out)
 			}
+			followMove(t, root, held, true)
 		})
 	}
 }

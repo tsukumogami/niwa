@@ -1387,13 +1387,13 @@ name than its state, or two instances hold the same one, the refusal gives no na
 run `niwa destroy --force` without one, inside the folder. A niwa worktree below the
 folder doesn't count as inside it, and `niwa destroy` doesn't run there. No command
 removes an instance whose state can't be read, or whose `.niwa` or state file is a
-symlink. Repair the state, or copy out what you need from the folder and remove it by
-hand, which gives up the wake and resuming the session there. When the
-refusal asks for a repair that can't be done, move the folder out of the workspace
-root instead, as the next paragraph says. A git clone in the folder may borrow its
-history from the workspace's mirrors, which `niwa destroy --workspace` removes too, so
-[make it independent](reference-clones.md#making-one-clone-independent-by-hand) before
-you copy it.
+symlink. Repair the state, or move the folder out of the workspace root, which gives up
+the wake and resuming the session there, as the next paragraph says. A git clone in the
+folder may borrow its history from the workspace's mirrors, which
+`niwa destroy --workspace` removes too, and a clone you made elsewhere may borrow from
+one in the folder. Look for both and
+[make them independent](reference-clones.md#making-one-clone-independent-by-hand) before
+you move it.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
@@ -1410,9 +1410,11 @@ names those as well: to move too, or as what the next run can ask about. Moving 
 nothing in the folder: unpushed commits and uncommitted files go with it. It does give
 up the wake. The destroy that follows removes the session's record with the root, and
 while the workspace stands, `niwa reap`, or another command that reaps, can drop the
-record of a session Claude Code no longer lists. Until one of them has run, moving the
-folder back to where it was undoes the move. Before you move it, make its clones
-independent as above, because they can't read their history once the mirrors are gone.
+record of a session Claude Code no longer lists. `niwa resume` doesn't look for the
+folder where it is now: it makes a new instance at the old path, without the work that
+was never pushed. Until one of them has run, moving the folder back to where it was
+undoes the move. Before you move it, make its clones independent as above, because they
+can't read their history once the mirrors are gone.
 A linked git worktree in the folder needs `git worktree repair` with its new path, run
 in the clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what
@@ -1423,8 +1425,8 @@ A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. When an instance stops it first, the
 refusal names the directory's wake as well. No `--force` applies to such a directory:
-read or copy out what it holds, its git clones as above, remove it by hand, and then
-run the same command again. That gives up the wake, and resuming the session there. The refusal names every such directory, since a wake owed
+move it out of the workspace root, its git clones as above, and then run the same
+command again. That gives up the wake, and resuming the session there. The refusal names every such directory, since a wake owed
 for work in one that is gone keeps the others. While niwa can't read the workspace's
 session store or can't list the watcher's state files, it can't tell for any of them.
 The refusal then names the store or the state files' folder: make it readable and run

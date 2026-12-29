@@ -81,21 +81,23 @@ func TestOwedWake_TheWayPastAnUnreadableState(t *testing.T) {
 	f.unreadable(t, f.instance)
 	must(t, os.WriteFile(filepath.Join(f.instance, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644))
 	got := f.reason(t, f.instance)
-	if strings.Contains(got, "--force") || !strings.Contains(got, "and remove it by hand") || utf8.RuneCountInString(got) > VerdictEvidenceMax {
-		t.Errorf("the reason is %q; want it whole, with the way by hand and no --force", got)
+	if strings.Contains(got, "--force") || strings.Contains(got, "by hand") || !strings.Contains(got, "a person can move the directory out of the workspace root") || utf8.RuneCountInString(got) > VerdictEvidenceMax {
+		t.Errorf("the reason is %q; want it whole, with the move and neither --force nor a removal by hand", got)
 	}
-	if !strings.Contains(got, "git clones as niwa's guide reference-clones.md says") {
-		t.Errorf("the reason is %q; want it to say how to copy a clone, whose history can go with the workspace", got)
+	for _, want := range []string{"gives up the wake", "its git clones as niwa's guide reference-clones.md says"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the reason is %q; want it to say %q", got, want)
+		}
 	}
 }
 
-// While a program holds the instance nobody removes it by hand either.
+// While a program holds the instance nobody moves it out either.
 func TestOwedWake_TheWayPastAnUnreadableStateBesideAHold(t *testing.T) {
 	f := newHeldFixture(t)
 	f.unreadable(t, f.instance)
 	must(t, os.WriteFile(filepath.Join(f.instance, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644))
 	f.write(t, f.hold())
-	if got := f.reason(t, f.instance); strings.Contains(got, "by hand") || strings.Contains(got, "--force") {
+	if got := f.reason(t, f.instance); strings.Contains(got, "a person can") || strings.Contains(got, "--force") {
 		t.Errorf("the reason names a way past while a program holds the instance: %s", got)
 	}
 }

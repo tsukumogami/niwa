@@ -264,8 +264,20 @@ idle instance: a git command you run in the instance meanwhile isn't blocked.
 
 `niwa dissociate` works on an instance niwa can read. For a clone in a directory
 niwa doesn't list, or in an instance whose state can't be read, do the same by
-hand before you copy the clone. A copy that still borrows can't read its history
+hand before you copy or move the clone. One that still borrows can't read its history
 once the workspace's mirrors are gone, and `niwa destroy --workspace` removes them.
+
+Before you move a directory, look for clones elsewhere that borrow from one in it too.
+niwa makes none, but `git clone --shared` or `--reference` does, and such a clone can't
+read its history while the directory isn't at its old path. This lists those below
+your home directory whose file names the directory; look in other places you keep
+clones as well:
+
+```sh
+find ~ -path '*/objects/info/alternates' -exec grep -lF '<directory name>' {} +
+```
+
+Make each of them independent the same way before the move.
 
 A clone borrows when it has the file `.git/objects/info/alternates`. Run this at
 the top of the clone while nothing else uses it:

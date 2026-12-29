@@ -312,12 +312,12 @@ func TestDestroyRoot_KeepsAnUnlistedDirectoryOwedAWake(t *testing.T) {
 					t.Fatalf("the workspace was destroyed; want it kept\n%s", stderr)
 				}
 				out := stderr + "\n" + err.Error()
-				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, unlistedCopy, unshareFirst, sameAgain} {
+				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, movesOut, unshareFirst, sameAgain} {
 					if !strings.Contains(out, w) {
 						t.Errorf("the refusal doesn't say %q:\n%s", w, out)
 					}
 				}
-				for _, not := range []string{"--force", "resume the session"} {
+				for _, not := range []string{"--force", "resume the session", "by hand"} {
 					if strings.Contains(out, not) {
 						t.Errorf("the refusal says %q for a directory that is no instance:\n%s", not, out)
 					}
