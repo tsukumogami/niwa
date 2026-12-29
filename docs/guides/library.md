@@ -537,8 +537,11 @@ machine's setting stands for.
 
 Start the session in `Path`, with the permission mode in `PermissionMode`. When
 that is empty, pass no mode. `PermissionModeFrom` says what set it: `request`,
-`machine` or `workspace`. A request can name a stricter mode than the machine
-and the workspace settle on, and never a looser one. Register the session
+`machine`, `workspace` or `dispatcher`. A later release may add a value, so show
+one your program doesn't know as it is. A request can name a stricter mode than
+the machine and the workspace settle on, and never a looser one. In an instance a
+dispatch made, [that dispatch's mode](#a-program-inside-a-dispatchs-instance)
+limits it too. Register the session
 [before you start it](#holding-an-instance). A later removal can take an instance
 with no registered session as one that was never used (see
 [below](#what-a-failed-or-killed-call-leaves)).
@@ -548,7 +551,7 @@ niwa on the `PATH`.
 
 `Warnings` holds what a command would print to standard error and what only this
 call has to say, one text for each. A long name in one can be cut or taken for a
-secret and replaced; `Path` and `Name` have the instance's exactly. Two of them are
+secret and replaced; `Path` and `Name` have the instance's exactly. Some of them are
 about the session:
 
 - The folder is untrusted in Claude Code. A person has to trust it, or the
@@ -556,6 +559,9 @@ about the session:
 - The workspace's default dispatch profile isn't applied, because a program's
   session can't use one. Set `Request.NoProfile` to say that you know. It silences
   this warning and no other.
+- The permission mode is stricter because of the dispatch your program runs under,
+  or niwa couldn't tell what that dispatch's mode is now. See
+  [below](#a-program-inside-a-dispatchs-instance).
 
 A step in `StepFailures`, such as a setup script that failed, didn't stop the
 create. Show it to the person: the instance may lack what the script adds.
@@ -583,6 +589,42 @@ itself use your process's own, so the two can't differ:
 - Any other variable can be left out, and the create still sees it.
 
 `claude` has to be in an absolute folder of the `PATH` in `Env`.
+
+### Whose call it is
+
+A call is the person's, with or without a terminal, unless an agent's session is
+found behind your program. That's the rule `niwa dispatch` takes its caller by, and
+`PrepareInstance`, `RegisterSession` and `EndHold` all follow it. A program started
+by a login item, a timer or a desktop works, and so does one below a process niwa
+can't read.
+
+An agent's session is found when `NIWA_CALLER_KEY` or a variable an agent sets for
+what it runs isn't empty, or when a process above yours is an agent's. All three calls then give
+`inside-agent-session`, also when niwa can't tell which session it is.
+
+### A program inside a dispatch's instance
+
+When your program's working folder is in an instance a dispatch made, the session's
+permission mode is never looser than that dispatch's. niwa looks at the mode the
+dispatch was launched in and at the one its session was last seen in, as `niwa
+dispatch` does ([the rule](dispatch-permission-mode.md)). A mode niwa can't read
+counts as `default`. The folder decides, and not `WorkspaceRoot`, which can name
+another workspace.
+
+- With no `Request.PermissionMode` the session gets the loosest mode that is
+  allowed. When that isn't the one the machine and the workspace settle on,
+  `PermissionModeFrom` is `dispatcher` and a warning says why.
+- A looser mode in the request is refused, and `Allowed` holds what is left.
+- Under a dispatch in `auto` or `dontAsk` a request has to name `plan`.
+
+An app that was started from a terminal inside such an instance keeps that folder,
+so this goes for every session it prepares for as long as it runs. Start the app
+from a folder outside the instance, and it isn't held so.
+
+When niwa can't find out the working folder, the call goes on without this limit and
+warns; `niwa dispatch` refuses there. The create can still fail: `git` can't clone
+from a folder that was removed. An instance whose authority record is there and can't
+be used gives `failed`, before anything is created.
 
 ### Why PrepareInstance refuses
 
