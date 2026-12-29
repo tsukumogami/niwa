@@ -1791,8 +1791,10 @@ session mapping then.
 
 - The watcher looks for the turn that ends a mark in the instance the marker
   names. It doesn't see a turn in the session's second instance, so the mark
-  stays while that instance is there. The mark doesn't keep the instance:
-  `niwa destroy`, `niwa retire` and a removal pass find that turn themselves.
+  stays while that instance is there. `niwa destroy`, `niwa retire` and a
+  removal pass look in the session's other transcripts too, so once that turn
+  has ended, the mark no longer keeps the instance. Where they can't tell, the
+  instance stays.
 
 - When a stop took effect late, and somebody resumed the session without a
   prompt before the next pass, that pass sees it running. The mark goes, or is
