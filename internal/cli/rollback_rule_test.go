@@ -133,6 +133,7 @@ func stagedReviewInstance(t *testing.T, root, draft string) watch.StagedRecord {
 		DraftPath:     filepath.Join(inst, watch.DefaultDraftRelPath),
 		InstancePath:  inst,
 		DispatchedSHA: watchCharHeadSHA,
+		SessionID:     watchCharSessionID,
 	}
 	if err := watch.SaveStagedRecord(root, rec); err != nil {
 		t.Fatal(err)

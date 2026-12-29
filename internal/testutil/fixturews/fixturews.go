@@ -529,6 +529,8 @@ func (w *Workspace) SetJob(t testing.TB, s Session, state string) {
 		doc["firstTerminalAt"] = Created.Add(4 * time.Hour).Format(time.RFC3339)
 	}
 	w.writeJSON(t, w.JobPath(s), doc)
+	// Claude Code keeps its process records in a sessions folder beside its jobs.
+	must(t, os.MkdirAll(filepath.Join(w.claudeDir(), "sessions"), 0o755))
 }
 
 // ResumeOutside makes s a session another program holds: the process niwa

@@ -261,6 +261,7 @@ func TestLegacySessionCharacterization(t *testing.T) {
 			// dispatch fixture points elsewhere; read it where the entry is.
 			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(ws.home, ".claude"))
 			writeJobEntry(t, filepath.Join(ws.home, ".claude", "jobs"), legacySessionID)
+			makeSessionsDir(t, defaultJobsDir())
 			destroyed := stubDestroyAll(t)
 			cmd, stdout, _ := newLegacyCmd()
 			var runErr error

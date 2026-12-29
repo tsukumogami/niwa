@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,6 +73,16 @@ func keptUnitsByRule(workspaceRoot string, u rollbackUnit) []removalpass.KeptUni
 		return nil
 	}
 	return removalpass.KeptUnitLines(name, verdict)
+}
+
+// keptForOpenSession reports whether one of kept is what removalpass.OpenHold
+// answered. The rule's own hold checks, such as a wait record's, share its name,
+// and each of those gives a path, a date to look again, or that it is due.
+func keptForOpenSession(kept []removalpass.KeptUnit) bool {
+	return slices.ContainsFunc(kept, func(k removalpass.KeptUnit) bool {
+		c := k.Check
+		return c.Name == removal.CheckHold && len(c.Paths) == 0 && c.Review.IsZero() && !c.Due
+	})
 }
 
 // keptWhys is what kept an instance, each reason cleaned as reportKeptUnit

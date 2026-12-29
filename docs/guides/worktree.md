@@ -473,7 +473,10 @@ decides: the worktree goes once the transcript is gone or hasn't been written
 for the grace. A session like that, left idle for longer than the grace and
 then resumed, finds a clean worktree it was in gone, the same rule reap applies
 to idle ephemeral instances. A hook-made worktree whose payload carried no
-transcript path, and no job entry, can't be judged and stays.
+transcript path, and no job entry, can't be judged and stays. So does one whose
+record gives no well-formed session id when the transcript's file name isn't one
+either: niwa can't ask who has that session open, and says how to remove the
+worktree by hand.
 
 Before it removes one, the sweep asks the workspace's
 [pre-removal command](ephemeral-session-instances.md#the-pre-removal-command)

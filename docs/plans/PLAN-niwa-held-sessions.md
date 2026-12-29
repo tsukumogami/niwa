@@ -6,11 +6,10 @@ split_mode_source: intent
 split_rationale: |
   Incremental Value. After step 1 a session open in another program can no
   longer lose its folder or gain a second conversation through anything niwa
-  does by itself, apart from one watch pass (tsukumogami/niwa#1713) and the
-  session-start hook (tsukumogami/niwa#1715), and the listing says who has it. That is worth having before
-  the removals a person asks for change (step 2) and before stop tells the
-  truth about such a session (step 3). Steps 2 and 3 are each useful without
-  the other.
+  does by itself, apart from one watch pass (tsukumogami/niwa#1713), and the
+  listing says who has it. That is worth having before the removals a person
+  asks for change (step 2) and before stop tells the truth about such a session
+  (step 3). Steps 2 and 3 are each useful without the other.
 tracking_level: none
 upstream: docs/designs/DESIGN-niwa-held-sessions.md
 milestone: "held sessions"
@@ -37,11 +36,12 @@ the read and wires it itself, and nothing here moves a session between programs.
 
 `niwa watch decide` and `niwa watch open` are changed separately, outside these steps, in
 tsukumogami/niwa#1713. So is the place where a `niwa watch` pass removes the live store of
-a document session whose decision isn't on its record yet. The session-start hook that can
-delete a folder it already made is fixed in tsukumogami/niwa#1715. The design says what each has
-to do. The three watch paths get step 1's read through the function they share with
-retask. No step's acceptance waits on them, and until they change they act without
-asking.
+a document session whose decision isn't on its record yet. The design says what each has to do.
+The session-start hook that could delete a folder it had already made is fixed on main
+(tsukumogami/niwa#1715), so it's no longer an exception. The three watch paths
+get step 1's read through the function they share with retask. No step's acceptance
+waits on them. Until they change, decide and the attach act without asking, and the pass asks
+once, before it starts on the document, and not again right before it removes the live store.
 
 ## Decomposition Strategy
 
@@ -74,7 +74,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 ### Step 1: a session another program has open survives the passes niwa runs by itself, and the listing says who has it
 
-**Goal**: A stopped session that another program or a plain terminal has open keeps its folder, its worktrees and its conversation through every niwa pass nobody asked for, except the unfinished decision in tsukumogami/niwa#1713 and the session-start hook in tsukumogami/niwa#1715, and `niwa sessions` shows it as `open-elsewhere`. This crosses Claude Code's process records, the new read, the listing, the removal pass and the wake path, on one held session, one undecided session and a free twin of each. Its wiring starts after tsukumogami/niwa#1653 is merged and a person has done Check A from the design.
+**Goal**: A stopped session that another program or a plain terminal has open keeps its folder, its worktrees and its conversation through every niwa pass nobody asked for, except the unfinished decision in tsukumogami/niwa#1713, and `niwa sessions` shows it as `open-elsewhere`. This crosses Claude Code's process records, the new read, the listing, the removal pass and the wake path, on one held session, one undecided session and a free twin of each. Nothing holds up its wiring any more: tsukumogami/niwa#1653 is merged and a person has done Check A from the design.
 
 **Acceptance Criteria**:
 
@@ -104,7 +104,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 **Dependencies**: None
 
-**Files**: `internal/procinfo`, `internal/sessionhold`, `internal/callerplace/procstart.go`, `internal/sessionlist/rows.go`, `sessions.go`, `internal/clidoc/clidoc.go`, `internal/clidoc/reasons.go`, `internal/removal/rule.go`, `internal/removal/proccommand.go`, `internal/removalpass/pass.go`, `internal/removalpass/pass_act.go`, `internal/removalpass/pass_trim.go`, `internal/removalpass/removal_facts.go`, `internal/removalpass/review_keep.go`, `internal/removalpass/destroy_preflight.go`, `internal/removalpass/resumed_session.go`, `internal/cli/open_elsewhere.go`, `internal/cli/retask.go`, `internal/cli/resume.go`, `internal/cli/watch.go`, `internal/cli/watch_discard.go`, `internal/cli/watch_discard_sessions.go`, `internal/cli/watch_open.go` (only the discard it makes, not the attach), `internal/cli/watch_documents.go`, `internal/cli/watch_continue.go`, `internal/cli/rollback_rule.go`, `internal/cli/observe.go`, `internal/cli/observe_orphan.go`, `internal/cli/review_followup.go`, `internal/cli/reap_worktrees.go`, `internal/cli/wake_hooks.go`, `internal/cli/authority_change.go`, `internal/observe/orphan.go`, `internal/testutil/claudestub`, `docs/guides/program-results.md`, `docs/guides/held-sessions.md`, `docs/prds/PRD-niwa-session-export.md`
+**Files**: `internal/procinfo`, `internal/sessionhold`, `internal/callerplace/procstart.go`, `internal/sessionlist/rows.go`, `sessions.go`, `internal/clidoc/clidoc.go`, `internal/clidoc/reasons.go`, `internal/removal/rule.go`, `internal/removal/proccommand.go`, `internal/removalpass/pass.go`, `internal/removalpass/pass_act.go`, `internal/removalpass/pass_trim.go`, `internal/removalpass/removal_facts.go`, `internal/removalpass/review_keep.go`, `internal/removalpass/destroy_preflight.go`, `internal/removalpass/resumed_session.go`, `internal/removalpass/rollback_rule.go`, `internal/cli/open_elsewhere.go`, `internal/cli/retask.go`, `internal/cli/resume.go`, `internal/cli/watch.go`, `internal/cli/watch_discard.go`, `internal/cli/watch_discard_sessions.go`, `internal/cli/watch_open.go` (only the discard it makes, not the attach), `internal/cli/watch_documents.go`, `internal/cli/watch_continue.go`, `internal/cli/rollback_rule.go`, `internal/cli/observe.go`, `internal/cli/observe_orphan.go`, `internal/cli/review_followup.go`, `internal/cli/reap_worktrees.go`, `internal/cli/wake_hooks.go`, `internal/cli/authority_change.go`, `internal/observe/orphan.go`, `internal/testutil/claudestub`, `docs/guides/program-results.md`, `docs/guides/held-sessions.md`, `docs/prds/PRD-niwa-session-export.md`
 
 ### Step 2: a removal a person asks for leaves a session open elsewhere alone, and force never deletes under its holder
 
@@ -138,21 +138,17 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 ## Implementation Sequence
 
-Before step 1 is built, a person does Check A from the design, with Claude Desktop
-on a Mac. If Claude Desktop writes no usable record, the design needs another source
-and this plan changes. Check B, a plain terminal on a Mac and on Linux, can run at any
-time before step 1 is released.
+A person has done Check A from the design, with Claude Desktop on a Mac. Claude
+Desktop writes a record niwa can use, so the design keeps its source. Taking a session
+over left two records under the same session id. Check B, a plain terminal on a Mac
+and on Linux, can run at any time before step 1 is released.
 
 Step 1 comes first. Steps 2 and 3 each need step 1 and not each other.
 
-None of the three steps can start its wiring before tsukumogami/niwa#1653 merges,
-because it moves or edits these files:
-
-| Step | Files that tie it to tsukumogami/niwa#1653 |
-|---|---|
-| 1 | `internal/sessionlist/rows.go`, `sessions.go`, `sessions_test.go`, `outside_test.go`, `source_test.go`, `docs/prds/PRD-niwa-session-export.md`; in `internal/removalpass`: `pass.go`, `pass_act.go`, `pass_trim.go`, `removal_facts.go`, `review_keep.go`, `destroy_preflight.go`, `resumed_session.go`; in `internal/cli`: `retask.go`, `resume.go`, `watch.go`, `watch_discard.go`, `watch_discard_sessions.go`, `watch_open.go`, `watch_documents.go`, `watch_continue.go`, `review_followup.go`, `rollback_rule.go`, `observe.go`, `observe_orphan.go`, `wake_hooks.go`, `reap_worktrees.go`, `authority_change.go` |
-| 2 | in `internal/cli`: `destroy.go`, `destroy_root.go`, `reset.go`, `reset_check.go`, `cleanup.go`, `hand_refusal.go`, `hand_jobdir.go`, `retire.go`; `internal/removalpass/destroy_preflight.go` |
-| 3 | `internal/cli/stop.go` |
+The wait for tsukumogami/niwa#1653 is over: it's merged, so it no longer holds up any
+step's wiring. Steps 1 and 2 list the files they touch. Step 1 also touches
+`sessions_test.go`, `outside_test.go` and `source_test.go` in the root package, and
+step 3 touches `internal/cli/stop.go`.
 
 The fix for tsukumogami/niwa#1696 is on main. Step 1 keeps that fix's function
 in `internal/cli/open_elsewhere.go` and its callers, and replaces what the function
@@ -163,11 +159,6 @@ function's third answer, can't tell, and keeps decide from ending a process that
 holder. Those are the only edits it makes there. Step 2 may add the short id to decide's
 reads, as its check says.
 
-One part of step 1 can be written and merged before that: `internal/sessionhold` and the
-stand-in for a holder touch nothing that branch changes. `internal/procinfo` comes with the
-rest, since moving code there would.
-Nobody would notice them alone, so they're part of step 1 and not a step.
-
 Each result the work is for, and where it's met:
 
 | Result | Requirement | Criteria | Step |
@@ -177,7 +168,7 @@ Each result the work is for, and where it's met:
 | The passes and `niwa watch discard` keep the folder and worktrees | R10 | AC14, AC15, AC16, AC37 | 1 |
 | Retask and resume start no copy | R14 | AC22, AC23 | 1 |
 | A grant change applies and its notice waits | R15 | AC24 | 1 |
-| Nothing else niwa does by itself touches the session, apart from tsukumogami/niwa#1713 and tsukumogami/niwa#1715 | R16 | AC25, AC26 | 1 |
+| Nothing else niwa does by itself touches the session, apart from tsukumogami/niwa#1713 | R16 | AC25, AC26 | 1 |
 | A wait stays unspent, and a decision stays with its parent | R17, R18 | AC27, AC28 | 1 |
 | The read is cheap, and tested on macOS and Linux without an API key | R20, R21, R23 | AC31, AC32, AC33 | 1 |
 | Destroy, reset, cleanup and retire keep the folder | R10, R11 | AC14, AC16, AC17 | 2 |

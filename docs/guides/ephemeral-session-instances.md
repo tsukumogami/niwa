@@ -1716,6 +1716,9 @@ file for each session. While a program holds a session:
 
 `niwa worktree destroy` still removes the one worktree a person names.
 
+The passes also keep an instance whose session is open in a terminal or a program
+that registered no hold: see [Sessions another program has open](held-sessions.md).
+
 The sweep of worktrees whose session ended, which `niwa reap` runs and niwa also
 runs before it launches a session, takes the instance's lock before it removes a
 first worktree there, in every workspace, so that no program can begin to hold the

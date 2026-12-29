@@ -9,9 +9,9 @@ import (
 )
 
 // holdAsk is one place where niwa asks whether a program that hosts Claude Code
-// holds an instance or a session, before it removes the one or starts or stops
-// the other: the function in, as "<file>:<function>", calls call exactly n
-// times. The first letter of call is lower case (passName).
+// holds an instance or a session, or has it open in a process, before it removes
+// the one or starts or stops the other: the function in, as "<file>:<function>",
+// calls call exactly n times. The first letter of call is lower case (passName).
 type holdAsk struct {
 	in, call string
 	n        int
@@ -28,36 +28,46 @@ type holdAsker struct {
 // holdAskers names every function that deletes an instance or part of one
 // (deletesOfInstance), as "<file>:<function>", with where it asks for a hold.
 var holdAskers = map[string]holdAsker{
-	"../removalpass/pass_act.go:TakeUnit":       {asks: []holdAsk{{"../removalpass/pass_act.go:TakeUnit", "heldByProgram", 1}}},
-	"../removalpass/pass_act.go:actReap":        {asks: []holdAsk{{"../removalpass/pass_act.go:actReap", "heldByProgram", 1}}},
-	"../removalpass/pass_act.go:finishLeftover": {asks: []holdAsk{{"../removalpass/pass_act.go:finishLeftover", "heldByProgram", 1}}},
-	"../removalpass/pass_trim.go:trimTree":      {asks: []holdAsk{{"../removalpass/pass_trim.go:trimTree", "heldByProgram", 1}}},
+	"../removalpass/pass_act.go:TakeUnit":       {asks: []holdAsk{{"../removalpass/pass_act.go:TakeUnit", "openHold", 1}}},
+	"../removalpass/pass_act.go:actReap":        {asks: []holdAsk{{"../removalpass/pass_act.go:actReap", "openHold", 1}}},
+	"../removalpass/pass_act.go:finishLeftover": {asks: []holdAsk{{"../removalpass/pass_act.go:finishLeftover", "openHold", 1}}},
+	"../removalpass/pass_trim.go:trimTree":      {asks: []holdAsk{{"../removalpass/pass_trim.go:trimTree", "openHold", 1}}},
 	"destroy.go:runDestroyInstance":             {asks: []holdAsk{{"destroy.go:runDestroyInstance", "refuseProgramHold", 1}}},
 	"destroy.go:runDestroyEmptyWorkspace":       {asks: []holdAsk{{"destroy.go:runDestroyEmptyWorkspace", "refuseWorkspaceHold", 1}}},
 	"destroy.go:runDestroyWorkspace":            {asks: []holdAsk{{"destroy.go:runDestroyWorkspace", "refuseWorkspaceHold", 1}}},
 	"reset.go:runReset":                         {asks: []holdAsk{{"reset.go:runReset", "refuseProgramHold", 1}}},
 	"cleanup.go:cleanupSession":                 {asks: []holdAsk{{"cleanup.go:cleanupSession", "refuseWorkerHold", 1}}},
-	"watch_discard.go:discardWhy":               {asks: []holdAsk{{"watch_discard.go:discardWhy", "programHoldFunc", 1}}},
-	"reap_worktrees.go:sweepHookWorktreesIn":    {asks: []holdAsk{{"reap_worktrees.go:sweepHookWorktreesIn", "programHoldFunc", 1}}},
+	"watch_discard.go:discardWhy": {asks: []holdAsk{
+		{"watch_discard.go:discardWhy", "programHoldFunc", 1},
+		{"watch_discard.go:discardWhy", "openHold", 1},
+	}},
+	"reap_worktrees.go:sweepHookWorktreesIn": {asks: []holdAsk{
+		{"reap_worktrees.go:sweepHookWorktreesIn", "programHoldFunc", 1},
+		{"reap_worktrees.go:sweepHookWorktreesIn", "worktreeOpen", 2},
+		{"reap_worktrees.go:sweepHookWorktreesIn", "openHold", 1},
+	}},
 	"watch.go:discardStagedRecord": {asks: []holdAsk{
+		{"watch.go:discardStagedRecord", "keptByProgram", 1},
 		{"watch.go:discardStagedRecord", "keptUnitsByRule", 1},
-		{"watch.go:discardStagedRecord", "keptByRule", 1},
 	}},
 
 	"cleanup.go:cleanupInstance": {asks: []holdAsk{{"cleanup.go:cleanupSession", "refuseWorkerHold", 1}},
 		why: "only cleanupSession calls it, under the same lock"},
-	"watch.go:pruneStagedRecord":         {asks: []holdAsk{{"watch.go:pruneStagedRecord", "keptByProgram", 1}}},
-	"watch.go:pruneStagedDocument":       {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}}},
-	"watch_open.go:openStagedReview":     {asks: []holdAsk{{"watch_open.go:openStagedReview", "programHoldFunc", 1}}},
-	"watch_documents.go:settleLaunching": {why: "it takes back a document whose staging was cut short before its session started, and leaves the question to the removal rule discardStagedRecord asks"},
+	"watch.go:pruneStagedRecord":     {asks: []holdAsk{{"watch.go:pruneStagedRecord", "keptByProgram", 1}}},
+	"watch.go:pruneStagedDocument":   {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}}},
+	"watch_open.go:openStagedReview": {asks: []holdAsk{{"watch_open.go:openStagedReview", "stagedOpenHold", 1}}},
+	"watch_documents.go:settleLaunching": {asks: []holdAsk{{"watch.go:discardStagedRecord", "keptByProgram", 1}},
+		why: "it takes back a document whose staging was cut short before its session started, and discardStagedRecord asks for it"},
 	"watch.go:endStagedDocument": {asks: []holdAsk{
 		{"watch.go:pruneStagedDocument", "keptByProgram", 1},
-		{"watch_open.go:openStagedReview", "programHoldFunc", 1},
+		{"watch_open.go:openStagedReview", "stagedOpenHold", 1},
 	}, why: "only these two call it, under the same lock"},
 	"watch.go:pruneDecidedDocument": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
 		why: "only pruneStagedDocument calls it, under the same lock"},
-	"watch.go:discardDecidedDraft": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
-		why: "only pruneDecidedDocument, a step of pruneStagedDocument, calls it, under the same lock"},
+	"watch.go:discardDecidedDraft": {asks: []holdAsk{
+		{"watch.go:pruneStagedDocument", "keptByProgram", 1},
+		{"watch.go:discardDecidedDraft", "keptByProgram", 1},
+	}, why: "only pruneDecidedDocument, a step of pruneStagedDocument, calls it, under the same lock"},
 
 	"../removalpass/destroy_worktrees.go:RemoveChecked": {why: "its callers ask, each listed here"},
 	"../removalpass/destroy_worktrees.go:remove":        {why: "RemoveChecked with a look before it, which no command calls"},
@@ -112,7 +122,7 @@ var sessionHoldAskers = map[string]holdAsker{
 	}, why: "a step of the two destroys"},
 	"watch_discard.go:removeSession": {asks: []holdAsk{{"watch_discard.go:discardWhy", "programHoldFunc", 1}},
 		why: "a step of discardWhy, under the same lock"},
-	"../removalpass/pass_marked.go:removeMarkedSessions": {asks: []holdAsk{{"../removalpass/pass_act.go:actReap", "heldByProgram", 1}},
+	"../removalpass/pass_marked.go:removeMarkedSessions": {asks: []holdAsk{{"../removalpass/pass_act.go:actReap", "openHold", 1}},
 		why: "only actReap calls it, under the same lock"},
 	"../removalpass/jobdir_left.go:RemoveSession": {why: "its caller removeMarkedSessions is listed here"},
 
@@ -121,7 +131,7 @@ var sessionHoldAskers = map[string]holdAsker{
 	"watch_documents.go:Stage":        {why: "it starts the session of the instance this call made, which no program was given"},
 	"watch.go:launchContainedSession": {why: "its callers are listed here"},
 
-	"watch_open.go:openStagedReview": {asks: []holdAsk{{"watch_open.go:openStagedReview", "programHoldFunc", 1}},
+	"watch_open.go:openStagedReview": {asks: []holdAsk{{"watch_open.go:openStagedReview", "stagedOpenHold", 1}},
 		why: "it asks when the session is gone. It doesn't ask yet before it attaches to a review whose job entry is still there, which can start a second process: niwa#1713"},
 	"watch_decide.go:stop":                        {why: "it doesn't ask yet before it stops the session the staged document was made in: niwa#2137"},
 	"session_attach_register.go:runSessionAttach": {why: "it can't start a session today: nothing writes the conversation id it resumes on (niwa#265)"},
@@ -135,11 +145,15 @@ var holdWrappers = []holdAsk{
 	{"program_hold.go:refuseHeldStart", "refuseWorkerHold", 2},
 	{"program_hold.go:refuseHeldStart", "goneInstanceHold", 1},
 	{"program_hold.go:refuseWorkspaceHold", "anyProgramHold", 1},
-	{"watch.go:keptByProgram", "programHoldFunc", 1},
+	{"watch.go:keptByProgram", "stagedOpenHold", 1},
+	{"watch.go:stagedOpenHold", "openHold", 1},
 	{"rollback_rule.go:keptByRule", "keptUnitsByRule", 1},
 	{"rollback_rule.go:keptUnitsByRule", "judgeByRule", 1},
 	{"rollback_rule.go:judgeByRule", "judgeByRule", 1},
-	{"../removalpass/rollback_rule.go:JudgeByRule", "heldByProgram", 2},
+	{"../removalpass/rollback_rule.go:JudgeByRule", "hold", 2},
+	{"../removalpass/rollback_rule.go:JudgeByRule", "heldByProgram", 1},
+	{"../removalpass/rollback_rule.go:JudgeByRule", "openHold", 1},
+	{"../removalpass/pass_act.go:openHold", "openHold", 1},
 }
 
 // deletesOfInstance reports whether fun deletes an instance or part of one: what
@@ -230,11 +244,20 @@ func functionsOf(file *ast.File) map[string][]ast.Node {
 	return bodies
 }
 
+// askName is passName, and the name of removalpass's one method that asks for a
+// hold, which passName leaves out as it does every method.
+func askName(fun ast.Expr) string {
+	if f, ok := fun.(*ast.SelectorExpr); ok && f.Sel.Name == "openHold" {
+		return f.Sel.Name
+	}
+	return passName(fun)
+}
+
 // checkHoldAskers holds the functions of files to l: each one with a call l
 // matches is listed, and asks where its entry says.
 func checkHoldAskers(t *testing.T, files []string, l holdList) {
 	t.Helper()
-	todo := "call removalpass.HeldByProgram or ProgramHold under the instance's lock, " + l.before + ", and leave the instance alone when it gives a reason"
+	todo := "call removalpass.OpenHold, or HeldByProgram or ProgramHold in a command a person gives, under the instance's lock, " + l.before + ", and leave the instance alone when it gives a reason"
 
 	fset := token.NewFileSet()
 	acts := map[string]token.Pos{}               // the first matching call in each function
@@ -254,7 +277,7 @@ func checkHoldAskers(t *testing.T, files []string, l holdList) {
 				if p, seen := acts[key]; l.match(call.Fun) && (!seen || call.Pos() < p) {
 					acts[key] = call.Pos()
 				}
-				if called := passName(call.Fun); called != "" {
+				if called := askName(call.Fun); called != "" {
 					if calls[key] == nil {
 						calls[key] = map[string][]token.Pos{}
 					}

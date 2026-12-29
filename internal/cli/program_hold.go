@@ -2,10 +2,12 @@ package cli
 
 import (
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 )
 
 // A command that removes an instance, or ends or starts the session in it, asks
@@ -23,9 +25,11 @@ var programHoldFunc = func(root, instancePath, sessionID string) removalpass.Kee
 	return removalpass.ProgramHold(root, instancePath, sessionID, time.Now())
 }
 
-// programHoldText is why, a hold's, with what ends it.
+// programHoldText is why, a hold's, with what ends it. A session open in a
+// process has no hold for niwa hold end to end, and its reason already names the
+// process to quit.
 func programHoldText(why removalpass.KeepWhy) string {
-	if why.Answer == clidoc.AnswerCouldNotCheck {
+	if why.Answer == clidoc.AnswerCouldNotCheck || strings.HasPrefix(why.Reason, sessionhold.ReasonOpenElsewhere) {
 		return why.Reason
 	}
 	return why.Reason + "; " + programHoldWayOut

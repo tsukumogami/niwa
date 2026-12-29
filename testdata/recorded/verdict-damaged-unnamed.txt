@@ -17,20 +17,14 @@ exit 0
       "reached": true,
       "checks": [
         {
-          "check": "session",
+          "check": "hold",
           "paths": [],
-          "evidence": "a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 99999999-0000-4000-8000-000000000009.json: unexpected end of JSON input",
+          "evidence": "open-elsewhere-unknown: a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 99999999-0000-4000-8000-000000000009.json: unexpected end of JSON input",
           "answer": "could-not-check",
           "due": false
         }
       ],
-      "paths": [
-        {
-          "path": ".niwa/",
-          "class": "generated",
-          "notice": ""
-        }
-      ],
+      "paths": [],
       "trim": [],
       "trim_kept": [],
       "over": null,
@@ -39,3 +33,4 @@ exit 0
   ]
 }
 --- standard error
+niwa: kept fixture-unnamed: could not check: open-elsewhere-unknown: a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 99999999-0000-4000-8000-000000000009.json: unexpected end of JSON input

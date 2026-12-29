@@ -501,6 +501,7 @@ func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 // on-reap runs.
 func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 	root := setupDispatchWorkspace(t)
+	lockTestHome(t) // other tests leave job entries in the shared home
 	makeJobsDir(t)
 	onReapCmd, onReapLog := onReapLogCommand(t)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", onReapCmd))
@@ -567,6 +568,7 @@ func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 // discard discards its review as before, and no shell starts for the gate.
 func TestRemovalGate_BackstopAndDiscardWithNothingDeclared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
+	lockTestHome(t) // other tests leave job entries in the shared home
 	makeJobsDir(t)
 	inst := backstopInstance(t, root, dispInstOld)
 	review := filepath.Join(root, "test-ws-review")

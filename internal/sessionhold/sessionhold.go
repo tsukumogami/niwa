@@ -13,8 +13,10 @@ package sessionhold
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
@@ -87,6 +89,10 @@ type Answer struct {
 	// RecordPID is, for Unknown, the process whose record can't be used; 0
 	// when there is no such process.
 	RecordPID int
+	// RecordFile is, for the cause CauseRecordUnusable with no RecordPID, the
+	// file in SessionsDir that can't be used, so a person can clear it. It is
+	// cleaned as JobEntry is.
+	RecordFile string
 	// JobEntry is, for the cause CauseJobEntryUnreadable, the folder in JobsDir
 	// of the entry at fault, so a person can clear it. Control characters and
 	// secrets are taken out of the name, so it is for showing, not for opening, and empty
@@ -287,6 +293,9 @@ func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 		a = Answer{State: Held, Holder: holder.asHolder()}
 	case unusable != nil:
 		a = Answer{Cause: CauseRecordUnusable, RecordPID: unusable.pid}
+		if unusable.pid == 0 {
+			a.RecordFile = scrub.ScrubEvidence(unusable.file, maxNameRunes)
+		}
 	case cause != "":
 		a = Answer{Cause: cause, JobEntry: badJob}
 	}
@@ -294,6 +303,31 @@ func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 		a.WorkerPID = worker.pid
 	}
 	return a
+}
+
+// IDs is every id a session with one of ids is known by: those of ids that are
+// valid, and the ones the job entries lead to from there, sorted. disputed is
+// the folder of an entry of one of them that leaves the list open: its second id
+// can't be read, or another entry of the same session names a different one. It
+// is cleaned as Answer.JobEntry is. An entry that names no session isn't told
+// here; ForRemoval answers Unknown for it.
+func (s *Snapshot) IDs(ids []string) (known []string, disputed string) {
+	if s == nil {
+		s = &Snapshot{}
+	}
+	all, _, _ := s.sessionIDs(ids)
+	named := map[string]string{}
+	for _, j := range s.jobs {
+		first := named[j.session]
+		switch {
+		case j.session == "" || !all[j.session]:
+		case j.unreadable || first != "" && j.second != "" && j.second != first:
+			disputed = scrub.ScrubEvidence(j.name, maxNameRunes)
+		case j.second != "":
+			named[j.session] = j.second
+		}
+	}
+	return slices.Sorted(maps.Keys(all)), disputed
 }
 
 // NotOurs reports whether the process pid has a live record that isn't one of

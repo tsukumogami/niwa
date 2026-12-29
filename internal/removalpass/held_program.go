@@ -20,16 +20,20 @@ import (
 
 // A program that hosts Claude Code can register a session before the session
 // has a conversation, a process or a job directory, so none of the signs the
-// passes read says it is needed. The holder record says it instead, and every
-// step of a pass that would remove something of an instance asks HeldByProgram
-// first, under the instance's lock, which registering a session takes too.
-// JudgeByRule asks as well, but not of an instance its caller just made, and
-// takes no lock itself. ProgramHold is asked by the commands a person or an
-// agent gives for one instance (destroy, reset, stop, retire, cleanup), before a
-// session is started again (resume and retask's core, for each caller), by niwa
-// watch, by the sweep of worktrees whose session ended, and by
-// SettleStoredMapping before a session's record goes. GoneInstanceHold is asked
-// as well before a session is started again. A removal of the whole workspace
+// passes read says it is needed. The holder record says it instead. Every step
+// of a pass that would remove something of an instance asks OpenHold first,
+// which asks HeldByProgram and then for a process that has a session open, under
+// the instance's lock, which registering a session takes too. JudgeByRule asks
+// it as well, but not of an instance its caller just made, and takes no lock
+// itself. HeldByProgram alone is asked for a caller of JudgeByRule that sets
+// RegisteredOnly.
+// ProgramHold is asked by the commands a person or an agent gives for one
+// instance (destroy, reset, stop, retire, cleanup), before a session is started
+// again (resume and retask's core, for each caller), by niwa watch, by the
+// sweep of worktrees whose session ended, by SettleStoredMapping before a
+// session's record goes, and by OpenHold for each session it is about.
+// GoneInstanceHold is asked before a session is started again too, and by
+// OpenHold for an instance whose folder is gone. A removal of the whole workspace
 // asks AnyProgramHold. Removing a named worktree asks nothing.
 
 // listHolders is launchreg.ListHolders. A test replaces it to make one read

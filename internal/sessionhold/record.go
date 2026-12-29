@@ -35,6 +35,8 @@ const startSlack = time.Second
 type record struct {
 	// pid is 0 for a file whose name isn't a process id.
 	pid int
+	// file is the record's file name, as it is on disk.
+	file string
 	// session is the session the record names, or "".
 	session string
 	// instance is the instance the process of an unusable record that names
@@ -64,6 +66,7 @@ func readRecord(c Config, name string) (r record, ok bool) {
 		// It may have been read while it was being written.
 		r, ok = judge(path, pid)
 	}
+	r.file = name
 	if ok && !r.usable && r.session == "" && pid != 0 && c.WorkingDir != nil && c.InstanceOf != nil {
 		if dir, err := c.WorkingDir(pid); err == nil && dir != "" {
 			r.instance = c.InstanceOf(dir)

@@ -46,9 +46,12 @@ type earlierPruneFixture struct {
 
 func newEarlierPruneFixture(t *testing.T, places *watch.ReadPlaces) *earlierPruneFixture {
 	t.Helper()
+	lockTestHome(t)
+	makeJobsDir(t)
+	makeSessionsDir(t, defaultJobsDir())
 	f := &earlierPruneFixture{root: t.TempDir()}
 	f.rec = watch.StagedRecord{Handle: "old00001", Owner: "acme", Repo: "api", Number: 1, InstancePath: t.TempDir(),
-		DispatchedSHA: "aaaa111", Source: watch.SourceGitHub, State: watch.StateFresh, ReadPlaces: places}
+		DispatchedSHA: "aaaa111", Source: watch.SourceGitHub, State: watch.StateFresh, ReadPlaces: places, SessionID: reapLiveSessionID}
 	if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
 		t.Fatal(err)
 	}

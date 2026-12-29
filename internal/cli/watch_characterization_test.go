@@ -246,6 +246,7 @@ func setupWatchCharEnv(t *testing.T) (root, home string) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	makeSessionsDir(t, jobsDirFor(home))
 	root = setupDispatchWorkspace(t)
 	prev := goBuildDirsFunc
 	goBuildDirsFunc = func(context.Context) []string { return nil }

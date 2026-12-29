@@ -292,7 +292,6 @@ var factReaderUses = map[string]string{
 	"rollback_rule.go:keptByRule:keptUnitsByRule":                                    "the cleanups judge a unit with its sessions' facts",
 	"watch_discard.go:ruleKeeps:judgeByRule":                                         "a watch discard keeps a unit in use, before it stops the session and again before the destroy",
 	"dispatch.go:runDispatch:keptByRule":                                             "a failed dispatch's rollback keeps a unit in use",
-	"watch.go:discardStagedRecord:keptByRule":                                        "a watch pass's discard keeps a unit in use",
 	"watch.go:discardStagedRecord:keptUnitsByRule":                                   "a watch pass keeps a document session whose instance is in use, and words the line itself",
 	"watch.go:stageReview:keptByRule":                                                "a watch stage that fails keeps a unit in use",
 	"watch_documents.go:Stage:reapOpportunistically":                                 "a watch document stage reaps first, as a review stage does",

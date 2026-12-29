@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -628,8 +629,9 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // discardWhy removes one staged review or document session in a fixed order.
 // d.step names the step it is on (clidoc.WatchDiscardSteps):
 //
-//  1. checks: the instance lock, a document record's own checks, the session
-//     id, the pre-removal command and the removal rule without its liveness
+//  1. checks: the instance lock, the registered holds, a document record's own
+//     checks, the session id, the pre-removal command and the removal rule
+//     without its liveness
 //     check. A review any of them keeps is left whole.
 //  2. needs: every need open on the review's koto anchor is withdrawn and
 //     koto confirms none is left open (withdrawReviewNeeds). A review kept
@@ -674,8 +676,18 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		}
 		defer release()
 	}
-	if why := programHoldFunc(d.root, rec.InstancePath, rec.SessionID); why.Reason != "" {
-		return removalpass.KeepWhy{Reason: programHoldText(why), Answer: why.Answer}
+	hold := programHoldFunc(d.root, rec.InstancePath, rec.SessionID)
+	if hold.Reason == "" && !present {
+		// A held session's record is kept when its folder is missing, and the
+		// hold may be registered under another session id of that instance. The
+		// ids are read from its job entries, and two that disagree keep it too.
+		hold = removalpass.OpenHold(removalpass.OpenQuestion{
+			Root: d.root, Instance: rec.InstancePath, JobsDir: defaultJobsDir(), RegisteredOnly: true, Now: time.Now(),
+			Sessions: []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}},
+		})
+	}
+	if hold.Reason != "" {
+		return removalpass.KeepWhy{Reason: programHoldText(hold), Answer: hold.Answer}
 	}
 
 	// A document session's record is checked before anything is removed: a
@@ -974,11 +986,15 @@ func (d *discarder) unusableSessionWhy(rec watch.StagedRecord) string {
 	if unread != "" {
 		return reason + "; " + unread
 	}
+	after := "the next pass removes the record"
+	if !workspace.ValidSessionID(rec.SessionID) && !instanceGone(rec.InstancePath) {
+		after = "once nobody uses that session, run " + removalpass.ForceDestroyStep(rec.InstancePath) + "; the next pass then removes the record"
+	}
 	if len(sessions) == 0 {
-		return reason + "; Claude Code lists none in its instance, and the next pass removes the record"
+		return reason + "; Claude Code lists none in its instance; " + after
 	}
 	named, wayOut := sessionsAtStake(d.root, rec.InstancePath, sessions)
-	return reason + "; Claude Code lists in its instance: " + named + "; " + wayOut + ", and the next pass removes the record"
+	return reason + "; Claude Code lists in its instance: " + named + "; " + wayOut + "; " + after
 }
 
 // instanceLiveness is whether a Claude Code job runs in the review's instance.
@@ -1012,13 +1028,15 @@ func (d *discarder) keptAfterSession(rec watch.StagedRecord) removalpass.KeepWhy
 // the draft and the edited settings files the person discards left out, and
 // the session's build cache with them, and returns why the rule keeps it or
 // couldn't be asked. The rule's liveness check counts only when countLiveness
-// is set.
+// is set. A person asked for the discard, so only a registered hold keeps the
+// review, not a process with its session open.
 func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, countLiveness bool) removalpass.KeepWhy {
 	u := rollbackUnit{
-		InstancePath:  rec.InstancePath,
-		Liveness:      live,
-		Discarded:     append(discardedDraft(rec), d.edited...),
-		DiscardedDirs: []string{watch.BuildCacheRelDir},
+		InstancePath:   rec.InstancePath,
+		Liveness:       live,
+		Discarded:      append(discardedDraft(rec), d.edited...),
+		DiscardedDirs:  []string{watch.BuildCacheRelDir},
+		RegisteredOnly: true,
 	}
 	if ids := recordSessionIDs(rec); len(ids) == 1 {
 		u.SessionID = ids[0]

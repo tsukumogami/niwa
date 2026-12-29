@@ -32,6 +32,11 @@ func inOwnFolder(t *testing.T) *fixturews.Workspace {
 	t.Setenv("TMPDIR", own)
 	w := fixturews.New(t)
 	w.Use(t)
+	// Claude Code has this folder wherever it has job entries, and a pass keeps
+	// every instance without it.
+	if err := os.MkdirAll(filepath.Join(w.Home, ".claude", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for what, path := range map[string]string{
 		"workspace": w.Root, "other workspace": w.Other, "home directory": os.Getenv("HOME"),
 		"finished instance": w.Stopped.Dir, "needed instance": w.Running.Dir,
