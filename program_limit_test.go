@@ -1,6 +1,7 @@
 package niwa_test
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -133,6 +134,20 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		defer func() { opts.WorkspaceRoot = first }()
 		held(t, instance, "acceptEdits")
 	})
+	// The program's own workspace is mid-refresh, and WorkspaceRoot names another.
+	t.Run("a workspace left partway through a refresh", func(t *testing.T) {
+		_, instance := w.dispatched(t, "default")
+		t.Chdir(filepath.Join(instance, "all", "app"))
+		w.write(t, "third/.niwa/workspace.toml", w.workspace(), 0o644)
+		first := opts.WorkspaceRoot
+		opts.WorkspaceRoot = filepath.Join(w.base, "third")
+		defer func() { opts.WorkspaceRoot = first }()
+		folder := filepath.Join(w.root, ".niwa")
+		must(t, os.Rename(folder, folder+".prev"))
+		defer func() { must(t, os.Rename(folder+".prev", folder)) }()
+		refused(t, "", "mid-refresh")
+		refused(t, "bypassPermissions", "mid-refresh")
+	})
 	t.Run("bypassPermissions, then switched", func(t *testing.T) {
 		session, instance := w.dispatched(t, "bypassPermissions")
 		t.Chdir(instance)
@@ -153,6 +168,42 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		must(t, os.Remove(workspace.AuthorityRecordPath(instance)))
 		held(t, instance, "default")
 		asDispatch(t, instance, "default")
+	})
+	t.Run("no authority record, and a session record niwa can't read", func(t *testing.T) {
+		session, instance := w.dispatched(t, "default")
+		t.Chdir(instance)
+		must(t, os.Remove(workspace.AuthorityRecordPath(instance)))
+		record := filepath.Join(w.root, ".niwa", "sessions", session+".json")
+		body, err := os.ReadFile(record)
+		must(t, err)
+		must(t, os.WriteFile(record, []byte("{"), 0o600))
+		defer func() { must(t, os.WriteFile(record, body, 0o600)) }()
+		inst, err := prepare(t, "")
+		must(t, err)
+		if inst.PermissionMode != "bypassPermissions" || inst.PermissionModeFrom != "workspace" {
+			t.Errorf("the mode is %q from %q", inst.PermissionMode, inst.PermissionModeFrom)
+		}
+		if said := limitWarning(t, inst); !strings.Contains(said, "can't read every session record") || !strings.Contains(said, filepath.Base(instance)) {
+			t.Errorf("the call warned %q", inst.Warnings)
+		}
+	})
+	// What was seen under the first id is from before the resume.
+	t.Run("a session resumed under a new id", func(t *testing.T) {
+		session, instance := w.dispatched(t, "bypassPermissions")
+		t.Chdir(instance)
+		const resumed = "5e5e5e5e-2222-4222-8222-5e5e5e5e5e5e"
+		must(t, workspace.RecordRunningMode(w.root, session, "bypassPermissions", time.Now()))
+		must(t, workspace.RecordRunningMode(w.root, resumed, "plan", time.Now()))
+		state := filepath.Join(w.home, ".claude", "jobs", session[:8], "state.json")
+		body, err := os.ReadFile(state)
+		must(t, err)
+		var doc map[string]any
+		must(t, json.Unmarshal(body, &doc))
+		doc["resumeSessionId"] = resumed
+		body, err = json.Marshal(doc)
+		must(t, err)
+		must(t, os.WriteFile(state, body, 0o600))
+		held(t, instance, "plan")
 	})
 	// Its session has a mapping as a dispatch's has and no launch record, so its
 	// mode counts as default, whatever mode the program was told to start it in.

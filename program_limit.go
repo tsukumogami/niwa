@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/dispatchmode"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -20,7 +23,8 @@ import (
 // niwa dispatch refuses where it can't tell which folder it runs in. A program
 // can be kept running after its folder is gone, so here the call goes on with
 // no limit and a warning. An authority record that is there and can't be used
-// is an error, as it is for niwa dispatch.
+// is an error, as it is for niwa dispatch. So is an instance whose workspace is
+// partway through a configuration refresh.
 func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 	var found workspace.FoundInstance
 	inside := false
@@ -34,7 +38,7 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 		return launchplan.ProgramLimit{}, nil
 	}
 	if !inside {
-		return launchplan.ProgramLimit{}, nil
+		return launchplan.ProgramLimit{}, midRefresh(dir)
 	}
 	root, name := found.WorkspaceRoot, filepath.Base(found.Instance)
 	stored, storeErr := workspace.ReadStoredSessions(root)
@@ -85,6 +89,21 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 		return workspace.SessionMapping{}, fs.ErrNotExist
 	}, "")
 	return launchplan.ProgramLimit{Instance: name, Held: held}, nil
+}
+
+// midRefresh refuses when dir lies in an instance whose workspace is partway
+// through a configuration refresh. config.EnclosingInstance finds such an
+// instance; workspace.FindInstance doesn't (see EnclosingInstance).
+func midRefresh(dir string) error {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("finding out which instance this program runs in: %w", err)
+	}
+	instance := config.EnclosingInstance(resolved)
+	if instance == "" {
+		return nil
+	}
+	return enginebase.Refuse(clidoc.ReasonMidRefresh, "this program runs in the instance %s, whose workspace was left partway through a configuration refresh, so niwa can't tell which dispatch the session is held to", filepath.Base(instance))
 }
 
 // warnUnsure says so when niwa can't tell which mode a dispatch the launch was

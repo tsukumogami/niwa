@@ -594,17 +594,22 @@ itself use your process's own, so the two can't differ:
 ### Whose call it is
 
 A call is the person's, with or without a terminal, unless an agent's session is
-found behind your program. That's the rule `niwa dispatch` takes its caller by, and
-`PrepareInstance`, `RegisterSession` and `EndHold` all follow it. A program started
-by a login item, a timer or a desktop works, and so does one below a process niwa
-can't read.
+found behind your program. That's the rule `niwa dispatch` takes its caller by, with
+one difference, below. `PrepareInstance`, `RegisterSession` and `EndHold` all follow
+it. A program started by a login item, a timer or a desktop works, and so does one
+below a process niwa can't read.
 
 An agent's session is found when `NIWA_CALLER_KEY` or a variable an agent sets for
 what it runs isn't empty in your program's environment. It's also found when a
-process above yours is an agent, or was started with one of those variables, even an
-empty one. All three calls then give `inside-agent-session`, also when niwa can't
-tell which session it is. A `CLAUDE_CODE_SESSION_ID` left over from a session is
-enough for that.
+process above yours is an agent, or was started with `NIWA_CALLER_KEY` or a variable
+Claude Code sets, even an empty one. All three calls then give
+`inside-agent-session`, also when niwa can't tell which session it is.
+
+A `CLAUDE_CODE_SESSION_ID` left over from a session is enough for that. This is where
+`niwa dispatch` differs: at a terminal, when no process above it is a sign of an agent
+too, it looks the id up. It holds the caller to the dispatched session the id names,
+or takes it as the person when the id names none. The library doesn't look the id up,
+so it refuses.
 
 ### A program inside a dispatch's instance
 
@@ -626,7 +631,8 @@ warns. The folder decides, and not `WorkspaceRoot`, which can name another works
 - A looser mode in the request is refused, and `Allowed` holds what is left.
 - A dispatch launched in `auto` or `dontAsk`, or launched in `bypassPermissions` and
   last seen in one of them, leaves only `plan`. A request has to name it, unless the
-  settings already give it.
+  settings already give it. One launched in `auto` or `dontAsk` and last seen in
+  `default`, `acceptEdits` or `plan` gives the session `plan` without a request.
 
 A person can start your app from any terminal, one inside such an instance included,
 and the app keeps that folder. Then every session it prepares is held so. Have the app
@@ -639,7 +645,12 @@ warns; `niwa dispatch` refuses there. The create can still fail: `git` can't clo
 from a folder that was removed. The call also goes on and warns when the instance has
 lost its authority record and niwa can't read every session record of the workspace.
 An authority record that is there and can't be used gives `failed`, before anything is
-created.
+created. When the workspace of that instance was left partway through a configuration
+refresh, the call gives `mid-refresh`, also when `WorkspaceRoot` names another one.
+
+`niwa dispatch` refuses in two more places where the library goes on, held to the
+dispatch's mode: in the instance of a dispatch made with `--no-dispatch`, and in a
+folder reached through a symbolic link into an instance.
 
 ### Why PrepareInstance refuses
 
