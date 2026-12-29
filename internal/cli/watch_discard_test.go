@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,8 @@ type discardClaude struct {
 	rmSessions []string
 	stopErr    map[string]error
 	rmErr      map[string]error
+	// pid is the process id a running row gives, 4242 when it is zero.
+	pid int
 }
 
 func (c *discardClaude) list(context.Context) ([]removalpass.ClaudeSessionRow, error) {
@@ -60,7 +63,7 @@ func (c *discardClaude) list(context.Context) ([]removalpass.ClaudeSessionRow, e
 		}
 		row := removalpass.ClaudeSessionRow{ID: e.Name(), SessionID: st.SessionID, Cwd: st.Cwd}
 		if st.State == "running" {
-			row.PID, row.Status = 4242, "busy"
+			row.PID, row.Status = cmp.Or(c.pid, 4242), "busy"
 		}
 		rows = append(rows, row)
 	}

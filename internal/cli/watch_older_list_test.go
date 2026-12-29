@@ -371,9 +371,13 @@ func TestNothingWakesAReviewWithAnOlderList(t *testing.T) {
 // holds the lock the handled list is written under: open removes nothing and
 // changes no mark, with a draft or without.
 func TestOpenOfAGoneReviewWithAnOlderList(t *testing.T) {
+	lockTestHome(t)
+	makeJobsDir(t)
+	makeSessionsDir(t, defaultJobsDir())
 	for _, draft := range []string{"", keptRestageDraft} {
 		f := newWatchOpenFixture(t)
 		f.live = false
+		f.rec.SessionID = reapLiveSessionID
 		f.rec.InstancePath, f.rec.ReadPlaces = t.TempDir(), &watch.ReadPlaces{}
 		writeTestFile(t, filepath.Join(f.rec.InstancePath, watch.DefaultDraftRelPath), draft)
 		if err := watch.AppendHandled(f.root, "acme", "api", f.rec.Number, f.rec.DispatchedSHA); err != nil {

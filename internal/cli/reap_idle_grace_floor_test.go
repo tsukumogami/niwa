@@ -179,11 +179,12 @@ func TestReapIdleGrace_ShortValueKeepsAnHourOldHookWorktree(t *testing.T) {
 	captureIdleGraceWarning(t, io.Discard)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1s")
 
-	st := createAgentWorktree(t, f, testAgentID, filepath.Join(t.TempDir(), "gone.jsonl"))
+	jobs := scratchJobsDir(t)
+	st := createAgentWorktree(t, f, testAgentID, filepath.Join(t.TempDir(), otherSessionID+".jsonl"))
 	backdate(t, f, st, time.Hour)
 
 	var stderr bytes.Buffer
-	if n := sweepHookWorktreesIn(f.root, []string{f.root}, t.TempDir(), time.Now(), &stderr); n != 0 {
+	if n := sweepHookWorktreesIn(f.root, []string{f.root}, jobs, time.Now(), &stderr); n != 0 {
 		t.Errorf("removed %d, want 0: a 1s grace is raised to the 24h floor\nstderr:\n%s", n, stderr.String())
 	}
 	assertKept(t, f, st)

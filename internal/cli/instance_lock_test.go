@@ -666,9 +666,11 @@ func TestReapBackstop_InstanceLockHeld_Spares(t *testing.T) {
 // records.
 func stagePruneRecords(t *testing.T, root string) []watch.StagedRecord {
 	t.Helper()
+	makeJobsDir(t)
+	makeSessionsDir(t, defaultJobsDir())
 	recs := []watch.StagedRecord{
-		{Handle: "gone0001", Owner: "acme", Repo: "api", Number: 1, InstancePath: makeReapInstance(t, root, "test-ws-gone"), DispatchedSHA: "aaaa111"},
-		{Handle: "stale002", Owner: "acme", Repo: "api", Number: 2, InstancePath: makeReapInstance(t, root, "test-ws-stale"), DispatchedSHA: "bbbb222"},
+		{Handle: "gone0001", Owner: "acme", Repo: "api", Number: 1, InstancePath: makeReapInstance(t, root, "test-ws-gone"), DispatchedSHA: "aaaa111", SessionID: reapDeadSessionID},
+		{Handle: "stale002", Owner: "acme", Repo: "api", Number: 2, InstancePath: makeReapInstance(t, root, "test-ws-stale"), DispatchedSHA: "bbbb222", SessionID: reapLiveSessionID},
 	}
 	for _, r := range recs {
 		if err := watch.SaveStagedRecord(root, r); err != nil {

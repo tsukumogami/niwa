@@ -121,7 +121,7 @@ func TestSettleStoredMappings_SkipsPastTheirShare(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	removalpass.SettleStoredMappings(ctx, f.root, f.jobsDir, stored, reapStderr, idleGraceWarning)
+	removalpass.SettleStoredMappings(ctx, f.root, f.jobsDir, stored, nil, reapStderr, idleGraceWarning)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a stored mapping ran past its share of the pass")
 	}

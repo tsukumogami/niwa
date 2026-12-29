@@ -84,11 +84,17 @@ func owedPair(t *testing.T) (root, held string) {
 // held whole.
 func assertOwedRefusal(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
+	assertOwedRefusalTo(t, "resume the session, or have the program that registered it launch it if it never ran, so that its work goes on", root, err, stderr, want...)
+}
+
+// assertOwedRefusalTo is assertOwedRefusal with the words for resuming.
+func assertOwedRefusalTo(t *testing.T, resume, root string, err error, stderr string, want ...string) {
+	t.Helper()
 	if err == nil || errors.Is(err, errResetSeam) {
 		t.Fatalf("err = %v, want a refusal\nstderr:\n%s", err, stderr)
 	}
 	out := stderr + "\n" + err.Error()
-	want = append(want, "resume the session so that its work goes on, or remove the instance anyway with niwa destroy --force ")
+	want = append(want, resume+", or remove the instance anyway with niwa destroy --force ")
 	for _, w := range want {
 		if !strings.Contains(out, w) {
 			t.Errorf("the refusal doesn't say %q:\n%s", w, out)
@@ -197,7 +203,7 @@ func TestDestroyWorkspace_KeepsEverythingForAnOwedWake(t *testing.T) {
 			dropWake(t, free, otherSID)
 
 			err, stderr := run(t, root, force)
-			assertOwedRefusal(t, root, err, stderr, owedText, gaveUpText, "nothing was destroyed",
+			assertOwedRefusalTo(t, "resume each session named above, or have the program that registered one launch it if it never ran, so that their work goes on", root, err, stderr, owedText, gaveUpText, "nothing was destroyed",
 				"niwa destroy --force held", "niwa destroy --force free", "one by one")
 			assertInstancesExist(t, root, "free")
 
@@ -237,6 +243,125 @@ func TestDestroyWorkspace_KeepsEverythingForAnOwedWake(t *testing.T) {
 		assertOwedRefusal(t, root, err, stderr, owedText, "held: ", "niwa destroy --force held")
 		assertInstancesExist(t, root, "free")
 	})
+}
+
+// A directory under the root that niwa doesn't list goes with the root, so a wake
+// owed for work in it keeps everything too. It is no instance, so the refusal
+// names neither niwa destroy --force nor resuming the session for it.
+func TestDestroyRoot_KeepsAnUnlistedDirectoryOwedAWake(t *testing.T) {
+	type fixture struct{ root, loose string }
+	withInstances := func(t *testing.T) fixture {
+		root, _ := owedPair(t)
+		return fixture{root, filepath.Join(root, "loose")}
+	}
+	emptyRoot := func(t *testing.T) fixture {
+		lateTestHome(t)
+		root := destroyTestSetup(t, nil)
+		installFakeClaudeSessions(t, &fakeClaudeSessions{})
+		chdirTo(t, root)
+		return fixture{root, filepath.Join(root, "loose")}
+	}
+	for name, c := range map[string]struct {
+		set       func(t *testing.T) fixture
+		workspace bool
+		force     bool
+	}{
+		"--workspace":         {withInstances, true, false},
+		"--workspace --force": {withInstances, true, true},
+		"an empty root":       {emptyRoot, false, false},
+	} {
+		for _, when := range []string{"from the start", "since it judged", "since the prompt"} {
+			t.Run(name+", "+when, func(t *testing.T) {
+				f := c.set(t)
+				if err := os.Mkdir(f.loose, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				run := func() (error, string) {
+					t.Helper()
+					t.Cleanup(func() { _ = os.Chdir(filepath.Dir(f.root)) })
+					confirm := ""
+					if c.workspace {
+						confirm = "testws"
+					}
+					setDestroyFlags(t, c.force, c.workspace, confirm)
+					stderr := quietDestroyCmd()
+					err := runDestroy(destroyCmd, nil)
+					return err, stderr.String()
+				}
+				judged := false
+				prevJudged, prevSchedule := afterDestroyJudgment, destroyRemoveSchedule
+				t.Cleanup(func() { afterDestroyJudgment, destroyRemoveSchedule = prevJudged, prevSchedule })
+				afterDestroyJudgment = func(string) {
+					judged = true
+					if when == "since it judged" {
+						oweWake(t, f.loose, strayWakeSID)
+					}
+				}
+				destroyRemoveSchedule = func(context.Context, io.Writer, io.Writer, string) error {
+					if when == "since the prompt" {
+						oweWake(t, f.loose, strayWakeSID)
+					}
+					return nil
+				}
+				if when == "from the start" {
+					oweWake(t, f.loose, strayWakeSID)
+				}
+
+				err, stderr := run()
+				if err == nil {
+					t.Fatalf("the workspace was destroyed; want it kept\n%s", stderr)
+				}
+				out := stderr + "\n" + err.Error()
+				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, movesOut, unshareFirst, sameAgain} {
+					if !strings.Contains(out, w) {
+						t.Errorf("the refusal doesn't say %q:\n%s", w, out)
+					}
+				}
+				for _, not := range []string{"--force", "resume the session", "by hand"} {
+					if strings.Contains(out, not) {
+						t.Errorf("the refusal says %q for a directory that is no instance:\n%s", not, out)
+					}
+				}
+				if judged != (when != "from the start") {
+					t.Errorf("came to the prompt: %v", judged)
+				}
+				if _, err := os.Stat(f.loose); err != nil {
+					t.Errorf("the directory isn't back under its own name: %v", err)
+				}
+
+				when = "never"
+				settleWake(t, strayWakeSID)
+				if err, stderr = run(); err != nil {
+					t.Fatalf("destroy with no wake owed: %v\n%s", err, stderr)
+				}
+				assertDirGone(t, f.root)
+			})
+		}
+	}
+}
+
+// strayWakeSID is a session no record of niwa's names.
+const strayWakeSID = "99999999-0000-4000-8000-000000000009"
+
+// With an owed wake and a program's hold on one instance, --workspace names what
+// ends the hold, not a --force that the hold refuses. For another instance that is
+// owed a wake alone it still names --force.
+func TestDestroyWorkspace_AnOwedWakeBesideAProgramsHold(t *testing.T) {
+	root, held := owedPair(t)
+	free := filepath.Join(root, "free")
+	mapNamedSession(t, root, otherSID, free, "other-thing")
+	oweWake(t, held, ownerSID)
+	oweWake(t, free, otherSID)
+	holdSession(t, root, held, ownerSID)
+	setDestroyFlags(t, false, true, "testws")
+	stderr := quietDestroyCmd()
+
+	err := runDestroy(destroyCmd, nil)
+	assertOwedRefusal(t, root, err, stderr.String(), owedText, "niwa destroy --force free", "niwa hold end")
+	if err != nil && strings.Contains(err.Error(), "--force held") {
+		t.Errorf("the refusal names --force for the instance a program holds:\n%v", err)
+	}
+	assertInstancesExist(t, root, "free")
 }
 
 // Reset refuses, with --force too, and never names its own --force as the way
@@ -347,6 +472,13 @@ func TestRetire_KeepsAnInstanceOwedAWake(t *testing.T) {
 	if !strings.Contains(out, "kept by ") || !strings.Contains(out, owedText) {
 		t.Errorf("output %q; want the instance kept because niwa %s", out, owedText)
 	}
+	const way = "resume the session, or have the program that registered it launch it if it never ran, so that its work goes on, or remove the instance anyway with niwa destroy --force test-ws-pass"
+	if !strings.Contains(out, way) {
+		t.Errorf("output %q doesn't name the ways on: %q", out, way)
+	}
+	if strings.Contains(out, savesWork) {
+		t.Errorf("output %q names work, and there is none", out)
+	}
 	if len(*f.removed) != 0 || len(f.fake.removed) != 0 {
 		t.Fatalf("removed %v, claude rm %v; want the unit kept", *f.removed, f.fake.removed)
 	}
@@ -355,8 +487,75 @@ func TestRetire_KeepsAnInstanceOwedAWake(t *testing.T) {
 	if out, _, err = f.run(t, "test-ws-pass"); err != nil {
 		t.Fatalf("retire once nothing is owed: %v", err)
 	}
+	if strings.Contains(out, "--force") {
+		t.Errorf("retire names --force for an instance it removed:\n%s", out)
+	}
 	if len(*f.removed) != 1 {
 		t.Errorf("removed %v; want the instance removed once nothing is owed\n%s", *f.removed, out)
+	}
+}
+
+// Work that isn't pushed goes with a forced destroy too, so retire says how to save
+// it before it names one.
+func TestRetire_AnOwedWakeBesideUnpushedWork(t *testing.T) {
+	f := newRetireFixture(t, true)
+	oweWake(t, f.inst, passSessionID)
+	f.commitUnpushed(t, "feature/unpushed")
+	out, _, err := f.run(t, "test-ws-pass")
+	if err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	if !strings.Contains(out, owedText) || !strings.Contains(out, "feature/unpushed") {
+		t.Errorf("output %q; want the instance kept for the wake and the branch", out)
+	}
+	save, force := strings.Index(out, savesWork), strings.Index(out, "niwa destroy --force test-ws-pass")
+	if save < 0 || force < save {
+		t.Errorf("output %q; want %q and then the forced destroy", out, savesWork)
+	}
+	f.stillThere(t)
+}
+
+// savesWork is what retire says of work that keeps the instance beside a wake.
+const savesWork = "push or copy out the work named above first, because removing the instance anyway deletes it too"
+
+// --force doesn't go past a program's hold, so retire doesn't name it: neither for
+// a hold it finds first, nor for one that comes while it works.
+func TestRetire_AnOwedWakeBesideAProgramsHold(t *testing.T) {
+	for name, late := range map[string]bool{"from the start": false, "while retire works": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newRetireFixture(t, true)
+			oweWake(t, f.inst, passSessionID)
+			hold := func() { holdSession(t, f.root, f.inst, passSessionID) }
+			if late {
+				ask, asked := programHoldFunc, false
+				t.Cleanup(func() { programHoldFunc = ask })
+				programHoldFunc = func(root, instance, session string) removalpass.KeepWhy {
+					why := ask(root, instance, session)
+					if !asked {
+						asked = true
+						hold()
+					}
+					return why
+				}
+			} else {
+				hold()
+			}
+			out, stderr, err := f.run(t, "test-ws-pass")
+			if out += stderr; err != nil {
+				out += err.Error()
+			}
+			if !strings.Contains(out, "a program that hosts Claude Code holds session "+passSessionID) || strings.Contains(out, "--force") {
+				t.Errorf("output %q; want it to name the hold and no --force", out)
+			}
+			f.stillThere(t)
+		})
+	}
+}
+
+func (f retireFixture) stillThere(t *testing.T) {
+	t.Helper()
+	if len(*f.removed) != 0 || len(f.fake.removed) != 0 {
+		t.Fatalf("removed %v, claude rm %v; want the unit kept", *f.removed, f.fake.removed)
 	}
 }
 

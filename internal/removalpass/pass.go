@@ -280,10 +280,11 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		recoverTombstones(scope.Out, workspaceRoot, &res)
 		// A directory a removal left holding nothing but an empty .niwa/ has
 		// no marker to judge; its last steps are finished here.
-		finishLeftovers(scope.Out, workspaceRoot, now, &res)
+		finishLeftovers(scope.Out, workspaceRoot, jobsDir, now, &res)
 	}
 	var targets []PassUnit
 	var stored []workspace.SessionMapping
+	open := NewOpenRecords(workspaceRoot, jobsDir)
 	// A staged review's instance is kept from every route below, read once:
 	// its staged record names it, or a record that can't be read or a watch
 	// mapping with no record makes niwa keep it rather than guess.
@@ -335,13 +336,13 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		// The stored mappings go first, on a share of the pass of their own,
 		// so the mapped units can't use all of it pass after pass and leave
 		// them waiting for a later reap that never has time either.
-		SettleStoredMappings(ctx, workspaceRoot, jobsDir, stored, scope.Out, scope.Grace)
+		SettleStoredMappings(ctx, workspaceRoot, jobsDir, stored, open, scope.Out, scope.Grace)
 	}
 
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, verdictOnly: verdictOnly, Cfg: cfg, CfgErr: cfgErr, LockHolder: "reap", LockHeld: verdictOnly && scope.LockHeld, Out: scope.Out, Grace: scope.Grace}
+	a := &PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, verdictOnly: verdictOnly, Cfg: cfg, CfgErr: cfgErr, LockHolder: "reap", LockHeld: verdictOnly && scope.LockHeld, Out: scope.Out, Grace: scope.Grace, open: open}
 	defer a.Close()
 	if verdictOnly {
 		a.LockHolder = "reap --verdict-only"
@@ -990,7 +991,7 @@ const StoredShareRanOut = "the share of this reap's time kept for stored session
 // of passes. A skip changes nothing, the count included, so a mapping that
 // is skipped keeps its place for the next pass. A config directory that can't
 // be read ends the step, with one line.
-func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping, out io.Writer, grace *sessionlist.GraceWarning) {
+func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping, open *OpenRecords, out io.Writer, grace *sessionlist.GraceWarning) {
 	if len(stored) == 0 {
 		return
 	}
@@ -1004,7 +1005,7 @@ func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, st
 		onReap.deadlineReason = StoredShareRanOut
 	}
 	for _, m := range stored {
-		if err := SettleStoredMapping(workspaceRoot, jobsDir, m, onReap, out, grace); err != nil {
+		if err := SettleStoredMapping(workspaceRoot, jobsDir, m, onReap, open, out, grace); err != nil {
 			fmt.Fprintf(out, "niwa: the stored session records from %s on were left as they are; the next reap asks again: %s\n",
 				removal.ScrubEvidence(m.SessionID, 80), removal.ScrubEvidence(err.Error(), GateReasonMax))
 			return

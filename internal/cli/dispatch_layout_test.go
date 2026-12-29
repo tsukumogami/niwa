@@ -552,6 +552,10 @@ var excusedAgentNamingFiles = map[string]string{
 	// declaration.
 	"../removalpass/job_state.go": "reads the same job-state file for the reaper's liveness rule and its deleted-session reading, for a session that agent launched (DispatchLaunch, row 22)",
 
+	// Kept apart from job_state.go: jobstate.Decode, which that file reads through,
+	// takes an entry that can't be read for none, and here that must keep an instance.
+	"../removalpass/owed_wake_ids.go": "looks for the instance a session worked in, and whether the session is gone for good, in one agent's job entries (with the id a session was resumed as and the folders it worked in), transcripts and process records (DispatchLaunch, row 22), and tells a missing record from one that can't be read; the session watcher stops and wakes only that agent's sessions, so no other agent's session is owed a wake",
+
 	"../sessionlist/job_state.go": "reads the same job-state file for the listing: the name a session has now, and whether its entry is gone, which only that agent's job entry records (DispatchLaunch, row 22); the other agent keeps no such name or entry, so its rows leave current_name out",
 	"../sessionlist/activity.go":  "reads the activity of a listed session from the same origin labels, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent's sessions read agent-unsupported",
 

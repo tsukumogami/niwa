@@ -175,7 +175,9 @@ func TestSyncReviewMappings_BackfillsAndDropsAnOrphan(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	syncReviewMappings(&bytes.Buffer{}, root)
+	jobsDir := scratchJobsDir(t)
+	makeSessionsDir(t, jobsDir)
+	syncReviewMappings(&bytes.Buffer{}, root, jobsDir)
 	if m, err := workspace.ReadSessionMapping(root, rec.SessionID); err != nil || m.Origin != workspace.MappingOriginWatch {
 		t.Errorf("staged review's mapping %+v (%v); want a watch mapping backfilled", m, err)
 	}

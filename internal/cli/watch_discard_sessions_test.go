@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,5 +181,42 @@ func TestRemoveReviewMapping_AnotherSpelling(t *testing.T) {
 	}
 	if _, err := workspace.ReadSessionMapping(root, unrecordedID); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the mapping: %v, want it gone", err)
+	}
+}
+
+// Claude Code can say it removed a session, drop it from its listing and leave
+// the job directory with a whole state.json. Discard keeps that review and names
+// the directory, and goes on with the next ones.
+func TestWatchDiscard_AJobDirectoryIsLeft(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs())
+	d.destroyForReal()
+	rec := d.recordFor(t, 2)
+	jobDir, named := filepath.Join(d.jobsDir, rec.ShortID), filepath.Join(".claude", "jobs", rec.ShortID) // the cleaned text can cut a temporary folder out of the path
+	left := false
+	list, rm := removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc // discardClaude.install restores them
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := list(ctx)
+		return slices.DeleteFunc(rows, func(r removalpass.ClaudeSessionRow) bool { return left && r.ID == rec.ShortID }), err
+	}
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+		if short != rec.ShortID {
+			return rm(ctx, short)
+		}
+		left = true
+		return "", &removalpass.JobDirLeftError{ID: short, SessionID: rec.SessionID, Dir: jobDir, Root: d.jobsDir}
+	}
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil || !strings.Contains(out, "acme/widget#2 (handle "+rec.Handle+"): held: Claude Code's removal refused it: ") || !strings.Contains(out, "its job directory is still there: ") || !strings.Contains(out, named) {
+		t.Fatalf("%v; want #2 kept, naming %s\n%s", err, named, out)
+	}
+	if !left || !exists(rec.InstancePath) || !exists(filepath.Join(jobDir, "state.json")) {
+		t.Fatalf("claude rm ran: %v; want the instance and the job directory still there\n%s", left, out)
+	}
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) {
+		t.Fatalf("staged after the first discard %v, want [2]\n%s", got, out)
+	}
+	if kept, next := strings.Index(out, "kept staged review for acme/widget#2"), strings.Index(out, "discarding staged review for acme/widget#3"); kept < 0 || next < kept {
+		t.Errorf("no review was discarded after the kept one\n%s", out)
 	}
 }

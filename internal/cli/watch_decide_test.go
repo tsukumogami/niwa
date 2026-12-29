@@ -179,6 +179,7 @@ type watchDecideFixture struct {
 func setupDecide(t *testing.T) *watchDecideFixture {
 	t.Helper()
 	root, home := setupWatchCharEnv(t)
+	makeJobsDir(t)
 	plainTerminalEnv(t)
 	t.Setenv("KOTO_HOME", "")
 	t.Setenv(config.StagedSessionEnv, "")
@@ -219,7 +220,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 		Handle: decideTestHandle, Owner: "acme", Repo: "app", InstancePath: f.inst,
 		SettingsDigest: digest, Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md",
 		Commit: "abc1234def", Topic: "briefs-alpha", KotoRoot: store.Dir(),
-		StagedSession: "niwa-staged-" + decideTestHandle, Launched: true,
+		StagedSession: "niwa-staged-" + decideTestHandle, Launched: true, SessionID: reapLiveSessionID,
 		ReadPlaces: testDocumentPlaces(f.inst, store),
 	}
 	if err := watch.SaveStagedRecord(root, f.rec); err != nil {

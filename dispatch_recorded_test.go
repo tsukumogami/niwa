@@ -430,6 +430,8 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	w.write(t, "work/.niwa/workspace.toml", w.workspace(), 0o644)
 	w.writeMachine(t, kind.machine)
 	w.write(t, "home/.claude/settings.json", `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"team=recorded"}}`, 0o600)
+	// Claude Code keeps its process records in a sessions folder beside its jobs.
+	must(t, os.MkdirAll(filepath.Join(w.home, ".claude", "sessions"), 0o755))
 
 	// A session watcher is running already, so no dispatch starts one that
 	// would outlive the test.

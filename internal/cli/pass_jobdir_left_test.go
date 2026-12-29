@@ -300,7 +300,7 @@ func TestSettleStoredMappingsTakesLeftJobDirectoriesLast(t *testing.T) {
 			stored[i].Created = time.Now().Add(-time.Hour)
 		}
 	}
-	removalpass.SettleStoredMappings(context.Background(), f.root, f.jobsDir, stored, reapStderr, idleGraceWarning)
+	removalpass.SettleStoredMappings(context.Background(), f.root, f.jobsDir, stored, nil, reapStderr, idleGraceWarning)
 	if stored[0].SessionID != other {
 		t.Errorf("the record that leads to a job directory went first: %s", stored[0].SessionID)
 	}

@@ -168,7 +168,7 @@ func TestAPassLeavesASessionItCantRead(t *testing.T) {
 		"its state doesn't parse": {
 			func(t *testing.T, id string) { writeTestFile(t, entry(id), `{"cwd":`) },
 			func(t *testing.T, id string) { mustRemoveAll(t, filepath.Dir(entry(id))) },
-			"niwa can't tell whether",
+			"open-elsewhere-unknown: clear the job entry ",
 		},
 		"the jobs folder isn't there": {
 			func(t *testing.T, _ string) { mustRemoveAll(t, defaultJobsDir()) },
