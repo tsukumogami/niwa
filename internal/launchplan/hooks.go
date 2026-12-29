@@ -46,6 +46,12 @@ func NamedStartHook(link string) []any {
 	return resumedHook(namedStartMatcher, workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
 }
 
+// namedResumedHook is NamedStartHook as launches were composed with it before
+// it ran at a first start. Only CheckRecordedHooks still needs it.
+func namedResumedHook(link string) []any {
+	return resumedHook(ResumedHookMatcher, workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
+}
+
 func resumedHook(matcher, command string) []any {
 	return []any{
 		map[string]any{

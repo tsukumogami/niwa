@@ -533,6 +533,8 @@ const namedHookPrefix = "[ -x '"
 // The hook of a launch composed for a program is admitted too, as
 // NamedStartHook renders it, for the link of the record's own instance. The
 // link's root isn't compared either, for the reason sessionStateDirShape gives.
+// The same hook that runs at a resume only is admitted beside it: launches were
+// composed with that one before the hook ran at a first start too.
 func CheckRecordedHooks(raw json.RawMessage, instanceName string) error {
 	bad := fmt.Errorf("key %q must hold only the resumed hook dispatch emits", HooksKey)
 	var hooks map[string][]struct {
@@ -563,17 +565,19 @@ func CheckRecordedHooks(raw json.RawMessage, instanceName string) error {
 		path.Clean(niwaPath) != niwaPath || !niwaBinaryName(path.Base(niwaPath)) {
 		return bad
 	}
-	hook := ResumedHook(niwaPath)
+	admitted := [][]any{ResumedHook(niwaPath)}
 	if named {
 		if !workspace.IsHookNiwaLink(niwaPath, instanceName) {
 			return bad
 		}
-		hook = NamedStartHook(niwaPath)
+		admitted = [][]any{NamedStartHook(niwaPath), namedResumedHook(niwaPath)}
 	}
-	if !SameJSON(raw, map[string]any{ResumedHookEvent: hook}) {
-		return bad
+	for _, hook := range admitted {
+		if SameJSON(raw, map[string]any{ResumedHookEvent: hook}) {
+			return nil
+		}
 	}
-	return nil
+	return bad
 }
 
 // sessionStateDirShape reports whether dir has the shape of a
