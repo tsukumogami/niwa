@@ -64,6 +64,7 @@ var rerunForms = []string{
 // reads the run to learn its workflow.
 func TestGateHookRunRerunCIWorkflowAllowed(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	for _, c := range rerunForms {
@@ -85,6 +86,7 @@ func TestGateHookRunRerunReleaseWorkflowDecidedByCutRelease(t *testing.T) {
 	} {
 		t.Run(stub[1], func(t *testing.T) {
 			gateTestEnv(t)
+			setRunLookup(t, time.Minute, gateRunLookupMax)
 			stubRunGH(t, stub[0], stub[1], 0)
 			_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
 			for _, c := range rerunForms {
@@ -108,6 +110,7 @@ func TestGateHookRunRerunLookupFails(t *testing.T) {
 	}{{"no gh on PATH", false}, {"gh fails", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			gateTestEnv(t)
+			setRunLookup(t, time.Minute, gateRunLookupMax)
 			if tc.gh {
 				stubRunGH(t, "", "", 1)
 			}
@@ -157,6 +160,7 @@ func TestGateHookRunRerunNotLookedUp(t *testing.T) {
 // no gh call, even where it's harmless.
 func TestGateHookRunLookupOnlyBareGh(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	for _, c := range []string{
@@ -289,6 +293,7 @@ func TestGateHookRunLookupEnvMovesRepo(t *testing.T) {
 // TestGateHookRunLookupOnlyBareGh), so the skip shows on one.
 func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	const c = "gh run rerun 123 -R o/r"
 	_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
@@ -315,6 +320,7 @@ func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 // pins the case where only the release reading differs.
 func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	w := newShowWorkspace(t, checkPolicy+"\n[gate.operations]\nrelease-workflow = \"deny\"\n")
 	inst := w.instance(t, "ws-1")
 	stubRunGH(t, ".github/workflows/prepare-release.yml", "Release", 0)
@@ -331,6 +337,7 @@ func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 // allowed for any session. A number or a display name isn't looked up.
 func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	for _, tc := range [][2]string{
 		{"claude-code-conventions.yml", "gh workflow run claude-code-conventions.yml -f version=latest"},
@@ -358,6 +365,7 @@ func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 // workflow is named "Prepare Release" is a release workflow.
 func TestGateHookUnlistedWorkflowFileNamedRelease(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	stubRunGH(t, ".github/workflows/cut.yml", "Prepare Release", 0)
 	_, lacking := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
