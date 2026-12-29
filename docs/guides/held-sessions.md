@@ -96,17 +96,18 @@ rather than deleting it when you aren't sure what it is.
 If the `sessions` folder is missing and the line names the right place, start a
 Claude Code session on that account and look whether the folder is there now. If
 it still isn't, that Claude Code keeps no such records, so niwa can't tell and
-every pass keeps the sessions it asks about. Once you know nobody uses one, remove
-its instance by hand from the workspace root with `niwa destroy <instance name>`,
-or run `niwa watch discard <handle>` for a session `niwa watch` staged. Don't make
-the folder by hand: niwa would take an empty one to mean that no program has any
+every pass keeps the sessions it asks about while the `jobs` folder has entries or
+is missing. Once you know nobody uses one, remove its instance by hand from the
+workspace root with `niwa destroy <instance name>`, or run
+`niwa watch discard <handle>` for a session `niwa watch` staged. Don't make the
+folder by hand: niwa would take an empty one to mean that no program has any
 session open.
 
 A missing `jobs` folder keeps an instance too, since niwa then can't tell whether
 its session was deleted.
 
-A record of niwa's own can be the cause as well. A damaged one is named with
-`repair or remove`.
+A record of niwa's own can be the cause as well. The line names a damaged
+one and says to repair it.
 
 The staged record of a `niwa watch` session can lack the session's id. Once that
 session is no longer listed, a pass keeps its instance, since niwa can't tell
@@ -140,8 +141,9 @@ run `niwa retire` again once the work in it is really over.
 
 - **Commands a person gives.** `niwa destroy`, `niwa cleanup`, `niwa stop` and the
   first check of `niwa retire` refuse a registered hold, but don't read who has the
-  session open. Destroy and cleanup look for processes that work in the instance,
-  and miss a program that has the session open from another folder. `niwa reset`
+  session open. Cleanup also refuses for a process that works in the instance, but
+  misses a program that has the session open from another folder. Destroy doesn't
+  look for either. `niwa reset`
   does read the process records, for the sessions mapped to the instance, but only
   under the ids those mappings give. `niwa worktree destroy` asks about neither.
 - **`niwa watch discard`.** It asks about registered holds and reads Claude Code's
