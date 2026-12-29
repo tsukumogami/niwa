@@ -39,6 +39,10 @@ var (
 	// one: the capture looks at the records many times a second, and each
 	// listing starts a process.
 	resumeListEvery = time.Second
+	// resumeNamedWait is how long an older record that names another id for
+	// its session is held back for a record of that id. Claude Code may write
+	// none, so the wait ends well before the capture's does.
+	resumeNamedWait = 3 * time.Second
 )
 
 // resumeLook is what a resume saw before its launch.
@@ -119,8 +123,8 @@ func (l resumeLook) match(targetDir string, listing *resumeListing) (removal.Ses
 			fresh = append(fresh, f.Record)
 		case !workspace.ValidSessionID(f.Record.ID):
 		case f.Record.ID == l.recordedID:
-			// Its session going on is enough: the records stay where they
-			// are, so there is nothing a wrong answer could move.
+			// Its session going on is enough: under this id the state and
+			// the records stay where they are.
 			older = append(older, f.Record)
 		case seen.read && seen.digest != sha256.Sum256(f.Data):
 			older = append(older, f.Record)
@@ -140,9 +144,14 @@ func (l resumeLook) match(targetDir string, listing *resumeListing) (removal.Ses
 			if slices.ContainsFunc(fresh, func(f removal.SessionRecord) bool { return f.ID == running }) {
 				continue
 			}
-			if l.startedSince(rec.ID, rows) {
-				matches = append(matches, rec)
+			if !l.startedSince(rec.ID, rows) {
+				continue
 			}
+			// That new record may still be on its way.
+			if running != rec.ID && !listing.waitedForNamed() {
+				continue
+			}
+			matches = append(matches, rec)
 		}
 	}
 	if len(matches) > 1 {
@@ -160,12 +169,24 @@ func (l resumeLook) startedSince(id string, rows []removalpass.ClaudeSessionRow)
 	return runsUnder(rows, id, l.instancePath, l.root) && !runsUnder(l.rows, id, l.instancePath, l.root)
 }
 
-// resumeListing is Claude Code's session listing as the capture reads it.
+// resumeListing is Claude Code's session listing as the capture reads it, and
+// what the capture keeps from one look to the next.
 type resumeListing struct {
 	ctx      context.Context
 	deadline time.Time
 	next     time.Time
 	last     []removalpass.ClaudeSessionRow
+	// named is when an older record naming another id was first held back.
+	named time.Time
+}
+
+// waitedForNamed reports whether resumeNamedWait has passed since its first
+// call.
+func (l *resumeListing) waitedForNamed() bool {
+	if l.named.IsZero() {
+		l.named = time.Now()
+	}
+	return time.Since(l.named) >= resumeNamedWait
 }
 
 // rows returns a listing no older than resumeListEvery. One that fails, or

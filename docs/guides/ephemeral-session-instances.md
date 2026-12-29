@@ -4184,9 +4184,11 @@ it also looks at right before the launch. A record that wasn't there then is the
 session's. One that was counts only when Claude Code lists its session as
 running and didn't before, and, under any id but the recorded one, when the
 record has changed too; an older, stopped session's record in the instance is
-never taken. When no record fits within 30 seconds, when two do, or when the
-records couldn't be read before the launch, resume warns that it couldn't
-confirm the id and leaves everything under the recorded one.
+never taken. An older record that names a new record's id as the one its session
+runs under counts with it as one session, under the new id. When no record fits
+within 30 seconds, when two do, or when the records couldn't be read before the
+launch, resume warns that it couldn't confirm the id and leaves everything under
+the recorded one.
 
 If Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and

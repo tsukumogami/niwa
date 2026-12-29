@@ -64,6 +64,18 @@ func (f *olderRecordFixture) putRecord(t *testing.T, short, id, extra string) {
 	f.putRaw(t, short, string(doc))
 }
 
+// putNaming writes id's record in the instance, naming running as the id its
+// session runs under now.
+func (f *olderRecordFixture) putNaming(t *testing.T, short, id, running string) {
+	t.Helper()
+	doc, err := json.Marshal(map[string]string{"cwd": f.instancePath(), "sessionId": id, "resumeSessionId": running})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	f.putRaw(t, short, string(doc))
+}
+
 func (f *olderRecordFixture) putRaw(t *testing.T, short, body string) {
 	t.Helper()
 	path := filepath.Join(testJobsRoot(), short, "state.json")
@@ -264,6 +276,7 @@ func TestResumeOlderRecordStoreUnreadableBefore(t *testing.T) {
 		if err := os.Chmod(jobs, 0o700); err != nil {
 			t.Error(err)
 		}
+		f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "")
 	}
 	f.unconfirmed(t, f.resume(t))
 	if !launched {
@@ -276,6 +289,7 @@ func TestResumeGoesOnInARecordThatWasThere(t *testing.T) {
 	const short = "11111111"
 	for _, c := range []struct {
 		name string
+		wait time.Duration // resumeNamedWait, when the case is about it
 		at   func(t *testing.T, f *olderRecordFixture)
 		want string // "" leaves the records alone, with the warning
 	}{
@@ -320,19 +334,37 @@ func TestResumeGoesOnInARecordThatWasThere(t *testing.T) {
 			at: func(t *testing.T, f *olderRecordFixture) {
 				f.sessions = append(f.sessions, f.row(lifecycleNewID[:8], lifecycleNewID, true))
 				f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "")
-				doc, err := json.Marshal(map[string]string{
-					"cwd": f.instancePath(), "sessionId": resumeTestSessionID, "resumeSessionId": lifecycleNewID,
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				f.putRaw(t, short, string(doc))
+				f.putNaming(t, short, resumeTestSessionID, lifecycleNewID)
 			},
 			want: lifecycleNewID,
+		},
+		{
+			name: "the old record names the new one's id, new record late",
+			wait: time.Hour,
+			at: func(t *testing.T, f *olderRecordFixture) {
+				f.sessions = append(f.sessions, f.row(lifecycleNewID[:8], lifecycleNewID, true))
+				f.putNaming(t, short, resumeTestSessionID, lifecycleNewID)
+				later(t, func() { f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "") })
+			},
+			want: lifecycleNewID,
+		},
+		{
+			name: "the old record names a new id that gets no record",
+			wait: time.Millisecond,
+			at: func(t *testing.T, f *olderRecordFixture) {
+				f.sessions = append(f.sessions, f.row(lifecycleNewID[:8], lifecycleNewID, true))
+				f.putNaming(t, short, resumeTestSessionID, lifecycleNewID)
+			},
+			want: resumeTestSessionID,
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newOlderRecordFixture(t)
+			if c.wait > 0 {
+				prev := resumeNamedWait
+				resumeNamedWait = c.wait
+				t.Cleanup(func() { resumeNamedWait = prev })
+			}
 			// The entry of a stopped session is resume's only with the
 			// instance gone, so resume restores it.
 			if err := os.RemoveAll(f.instancePath()); err != nil {
