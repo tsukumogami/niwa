@@ -25,7 +25,11 @@ import (
 // Claude Code doesn't say whether a resumed session goes on in the record it
 // had or gets a new one, so both are the worker's: a record that wasn't there
 // before, and one that was, whose session didn't run before the launch and
-// runs after it.
+// runs after it. Under any id but the recorded one, such an older record must
+// also have changed since the look: taking it moves the state and the records
+// to its id, and a session that runs beside a record as it was hasn't shown
+// that it is the one just launched. Under the recorded id nothing moves, so
+// running is enough.
 
 // resumeCapture is resume's capture seam. Production wires it to
 // captureResumedSession; tests replace it.
