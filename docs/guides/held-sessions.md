@@ -91,7 +91,7 @@ because it could be about any of them. The kept line names it:
 |---|---|
 | `move <file> out of its folder or delete it: it is no record of a process` | A `.json` file in the `sessions` folder isn't named for a process. If it names a session, it keeps that one. If it names none, it keeps them all. |
 | `check what pid <pid> is, and quit it if it runs Claude Code: its record in <folder> can't be used` | The process is running, but its record is damaged or has a form niwa doesn't know. If the record names no session, it keeps every session of the instance the process works in, or all sessions when niwa can't place the process in one. |
-| `clear the job entry <folder>/state.json only once nobody uses its session, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md): it can't be used, or disagrees with another` | An entry in the `jobs` folder. One that gives no session id keeps every session. One that names another session than its folder's name does, or whose second id contradicts another entry, keeps the session concerned. [Look at these first](#before-you-clear-a-job-entry). |
+| `clear the job entry <folder> only once nobody uses its session, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md): it can't be used, or disagrees with another` | An entry in the `jobs` folder. One that gives no session id keeps every session. One that names another session than its folder's name does, or whose second id contradicts another entry, keeps the session concerned. [Look at these first](#before-you-clear-a-job-entry). |
 | `a job entry in <folder> can't be used and has a name that can't be shown; clear it only once nobody uses its session, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md)` | The same, for an entry whose name has no character that can be shown. [How to find it](#before-you-clear-a-job-entry). |
 | `Claude Code's folder <folder> is missing; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with` | niwa found no `sessions` folder, and the `jobs` folder beside it has entries or is missing too. |
 
@@ -164,6 +164,12 @@ session. Clear the entry only when all of these hold:
   its ids holds a `pending_wake`, a `dropped_wake` or an `in_flight`. A file that does and
   is named for an id you can't place may be this session's too.
 
+Once an entry is cleared, niwa may take its session for deleted, and a later pass may
+then remove the folders it kept for it. Putting the entry back doesn't bring those back.
+To clear it, move the folder that its `state.json` is in out of the `jobs` folder rather
+than deleting it. If that folder is a symbolic link, move the link itself and leave what
+it leads to.
+
 When the line says that the entry's name can't be shown, this lists the ids each entry
 gives, with such characters in its name written as codes like `^A` or `M-b`:
 
@@ -172,8 +178,9 @@ grep -HoE '"(sessionId|resumeSessionId)" *: *"[^"]*"' ~/.claude/jobs/*/state.jso
 ```
 
 Use the folder that the line names where it's another one. The entry is the one whose
-name is only such codes or spaces. If the list has none like it, the entry gives no id,
-and if it has several, you can't tell which one is meant: leave the entry then.
+name is only such codes, spaces, tabs or line breaks (a line break splits its line in
+two). If the list has none like it, the entry gives no id, and if it has several, you
+can't tell which one is meant: leave the entry then.
 
 Where you can't tell one of these, leave the entry. niwa then goes on keeping the
 folders the entry is about, and deletes nothing of them.

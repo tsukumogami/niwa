@@ -91,20 +91,20 @@ func TestOpenHold_TheAdviceOnAJobEntryKeepsAnOwedWake(t *testing.T) {
 
 	why := OpenHold(f.ask(f.instance))
 	_, advice, ok := strings.Cut(why.Reason, "clear the job entry ")
-	file, terms, named := strings.Cut(advice, " only once ")
+	entry, terms, named := strings.Cut(advice, " only once ")
 	if !ok || !named || !strings.HasPrefix("only once "+terms, jobEntryTerms) {
 		t.Fatalf("the reason doesn't say when the job entry may go: %s", why.Reason)
 	}
-	if want := filepath.Join(f.jobsDir(), heldSession[:8], "state.json"); file != want {
-		t.Fatalf("the reason names %s, want %s", file, want)
+	if want := filepath.Join(f.jobsDir(), heldSession[:8]); entry != want {
+		t.Fatalf("the reason names %s, want %s", entry, want)
 	}
-	if mayClearJobEntry(t, home, file) {
-		must(t, os.RemoveAll(filepath.Dir(file)))
+	if mayClearJobEntry(t, home, filepath.Join(entry, "state.json")) {
+		must(t, os.RemoveAll(entry))
 	}
 	if after := owed(); after != before {
 		t.Errorf("after following the advice niwa says %q, want %q", after, before)
 	}
-	must(t, os.RemoveAll(filepath.Dir(file)))
+	must(t, os.RemoveAll(entry))
 	if after := owed(); after != "" {
 		t.Errorf("without the entry niwa still finds the wake, so this test shows nothing: %s", after)
 	}
@@ -116,7 +116,7 @@ func TestJobEntryStep_FitsAReason(t *testing.T) {
 	const jobs = "/home/somebody/.claude/jobs"
 	const session = "11111111-1111-4111-8111-111111111111"
 	for entry, start := range map[string]string{
-		"11111111": "clear the job entry " + jobs + "/11111111/state.json " + jobEntryTerms,
+		"11111111": "clear the job entry " + jobs + "/11111111 " + jobEntryTerms,
 		"":         "a job entry in " + jobs + " can't be used and has a name that can't be shown; clear it " + jobEntryTerms,
 	} {
 		step := jobEntryStep(jobs, entry)
@@ -142,7 +142,7 @@ func TestJobEntryStep_FitsAReason(t *testing.T) {
 func TestJobEntryStep_IsInTheGuide(t *testing.T) {
 	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "held-sessions.md"))
 	must(t, err)
-	want := "| `" + strings.Replace(jobEntryStep("<jobs>", "<entry>"), "<jobs>/<entry>/state.json", "<folder>/state.json", 1) + "` |"
+	want := "| `" + strings.Replace(jobEntryStep("<jobs>", "<entry>"), "<jobs>/<entry>", "<folder>", 1) + "` |"
 	if !strings.Contains(string(guide), want) {
 		t.Errorf("the guide has no line %s", want)
 	}

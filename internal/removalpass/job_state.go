@@ -26,11 +26,6 @@ func jobStateFileFor(jobsDir, sessionID string) string {
 	if dir == "" {
 		return ""
 	}
-	return jobEntryFile(dir)
-}
-
-// jobEntryFile is the file of the job entry in the folder dir.
-func jobEntryFile(dir string) string {
 	return filepath.Join(dir, "state.json")
 }
 
