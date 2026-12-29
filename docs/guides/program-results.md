@@ -1458,11 +1458,11 @@ Each unit:
 | `gone` | `true` for a unit whose instance was removed after the pass listed it, before its turn: there was nothing left to judge. Left out otherwise |
 | `removal_answer` | `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held`. A unit the preview didn't reach, or one the deadline cut short, is `could-not-check`: it is never answered removable |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
-| `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
+| `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none. No path is listed when the removal rule wasn't asked: for a lone `lock` check, or a `hold` check for a registered hold or an open session (below) |
 | `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
 | `trim` | The idle build trees an acting pass would trim from a unit that stays, each relative to the instance and ending in `/`, in path order. Empty when there is none, and always empty for a unit the rule lets go or didn't reach |
 | `trim_kept` | The build trees of a unit that stays that the trim would leave, each `tree` and `reason` (human text, such as a process using it, a write within `trim_after`, or a repository inside it with its path). Never `null` |
-| `over` | What the preview found of the unit's over question, an object with the fields below. `null` for a unit the question doesn't apply to: one whose session is gone, one with no session mapping, one reap would never remove, and one the preview didn't reach. It and the over object's `mark` are the two fields this page's rule against `null` doesn't cover |
+| `over` | What the preview found of the unit's over question, an object with the fields below. `null` for a unit the question doesn't apply to: one whose session is gone, one with no session mapping, one reap would never remove, one kept by a `hold` check for a registered hold or an open session (below), and one the preview didn't reach. It and the over object's `mark` are the two fields this page's rule against `null` doesn't cover |
 
 The verdict a unit's `verdict` and `checks` give is the one its over answer
 leads to. A unit the command answered `over` is judged as if it carried the
@@ -1491,7 +1491,7 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another command or program holds the instance's lock) |
+| `check` | The check that keeps the unit: `liveness`, `hold` (a hold on the unit, or a session of it that another program has open or niwa can't tell about, a damaged session record that may name the instance included; the `evidence` for a session begins `open-elsewhere: ` or `open-elsewhere-unknown: `), `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or, when no readable session record names the instance but a launch or staged record gives its session, a damaged session record that may name it), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another command or program holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
@@ -1508,6 +1508,11 @@ or an agent, keeps the unit; its `evidence` names the session id and says
 set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
 two sessions carries one `hold` check for each, ordered by session id.
 
+It also comes from a hold a program registered, and from a session
+[another program has open](held-sessions.md) or niwa can't tell about. Such a
+check comes alone and with empty `paths`, since niwa then asks neither the
+removal rule nor any other check.
+
 The preview answers the same question `niwa destroy` (unforced) and `niwa
 cleanup` answer, with the same checks: the before_remove command (asked once
 for each unit, within the pass's remaining time), the running-session listing,
@@ -1522,11 +1527,13 @@ live session or an unreadable one is held by `liveness` where an unforced
 destroy has no such check. An instance no session is mapped to, or one a
 non-ephemeral mapping names, isn't held for that alone. The exception is an
 instance no readable session record names while the workspace holds a damaged
-one, which may name it: that is `could-not-check` under `session`, as an
-unforced destroy refuses it. In every other case the preview judges it as
+one, which may name it: that is `could-not-check` under `hold`, or under
+`session` when a launch or staged record gives its session, and an unforced
+destroy refuses it too. In every other case the preview judges it as
 destroy does, by the session listing, the process tree and the other checks.
-The one deliberate difference from destroy is the process-tree check: a process
-whose working directory is inside the instance keeps it.
+Two differences from destroy are deliberate: a process whose working directory
+is inside the instance keeps it, and the preview asks who has the session open,
+which destroy doesn't.
 
 It reads the instance's lock and never takes it: an instance another command or
 program holds is a `lock` check, `could-not-check`, "the instance is being

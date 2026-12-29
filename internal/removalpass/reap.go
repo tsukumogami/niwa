@@ -499,9 +499,13 @@ func SelectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, gr
 // is left alone without a word, as selection leaves it. The next reap asks
 // again in every case.
 //
+// A session a program holds or has open, or may, keeps its mapping too, with one
+// "niwa: kept" line. open is the pass's read of Claude Code's records, for the
+// first question. The one right before anything is removed takes a new read.
+//
 // The error is only ever a config directory that can't be read
 // (config.ConfigDirUnread), which goes for every other mapping too.
-func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *OnReapStep, out io.Writer, grace *sessionlist.GraceWarning) error {
+func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *OnReapStep, open *OpenRecords, out io.Writer, grace *sessionlist.GraceWarning) error {
 	if m.InstancePath != "" {
 		release, err := instancelock.Take(m.InstancePath, "reap")
 		if err != nil {
@@ -515,17 +519,6 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 		}
 	}
 	if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), grace); verdict != sessionlist.IsGone {
-		return nil
-	}
-	// The instance is gone, or on a disk that isn't there now. A program that
-	// still holds the session needs its record.
-	if why := ProgramHold(workspaceRoot, "", m.SessionID, time.Now()); why.Reason != "" {
-		name := m.SessionID
-		if m.InstancePath != "" {
-			name = filepath.Base(m.InstancePath)
-		}
-		fmt.Fprintf(out, "niwa: kept the session record of %s: %s: %s\n",
-			removal.ScrubEvidence(name, 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, 400))
 		return nil
 	}
 	current, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)
@@ -547,6 +540,21 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			removal.ScrubEvidence(name, 80), KeptWord(clidoc.AnswerHeld))
 		return nil
 	}
+	// The instance is gone, or on a disk that isn't there now. A program that
+	// still holds the session, or has it open, needs its record.
+	why := storedMappingHold(workspaceRoot, jobsDir, m, open)
+	if why.Reason == "" {
+		why = storedMappingHold(workspaceRoot, jobsDir, m, nil)
+	}
+	if why.Reason != "" {
+		name := m.SessionID
+		if m.InstancePath != "" {
+			name = filepath.Base(m.InstancePath)
+		}
+		fmt.Fprintf(out, "niwa: kept the session record of %s: %s: %s\n",
+			removal.ScrubEvidence(name, 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, 400))
+		return nil
+	}
 	// The record is the last thing that leads to a job directory Claude Code
 	// left behind, so the directory goes first.
 	dirs := &storedJobDirs{root: workspaceRoot, jobsDir: jobsDir}
@@ -556,6 +564,21 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 	}
 	onReap.Settle(current)
 	return nil
+}
+
+// storedMappingHold is why m's session is held by a program or open in one, or
+// an empty reason. records is as in OpenQuestion. ProgramHold is asked first
+// for another agent's session, which a program can hold as well: OpenHold finds
+// that one only through a mapping that names an instance.
+func storedMappingHold(workspaceRoot, jobsDir string, m workspace.SessionMapping, records *OpenRecords) KeepWhy {
+	if why := ProgramHold(workspaceRoot, "", m.SessionID, time.Now()); why.Reason != "" {
+		return why
+	}
+	q := OpenQuestion{Root: workspaceRoot, Instance: m.InstancePath, JobsDir: jobsDir, Now: time.Now(), Records: records}
+	if ObservedAgentMapping(m.Agent) {
+		q.Sessions = []OpenSession{{ID: m.SessionID, ShortID: m.Handle}}
+	}
+	return OpenHold(q)
 }
 
 // SameSessionMapping reports whether a and b record the same mapping, field

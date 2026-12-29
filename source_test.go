@@ -587,7 +587,7 @@ var sharedParts = map[string]parts{
 			CloneURLListFromConfig CloneURLsFromConfig CollapsePaths CombineAnswers ConfigAnswer ConfiguredCommandPATH
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
-			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine GateAnswerOf
+			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine ForceDestroyStep GateAnswerOf
 			GlobalConfigPathUnder GoneInstanceHold GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
@@ -596,10 +596,10 @@ var sharedParts = map[string]parts{
 			LastActivity LastLine LetGoNotIn ListClaudeSessionsFunc ListedRemovals ListJobsRoot ListProcessesFunc
 			LoadReviewHeads LookupStopText MappedSessionRow MappingNamesInstance MappingsByInstance MarkRemovingFunc
 			MissingConfigReason
-			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
+			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep NewOpenRecords
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
-			OrderByReached OrderStoredMappings OverKillWait OwedWakeItems PassDeadline PassReviewKeeps PathWithin PreflightKept
-			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
+			OpenHold OrderByReached OrderStoredMappings OverKillWait OwedWakeItems PassDeadline PassReviewKeeps PathWithin PreflightKept
+			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadOpenRecordsFunc ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays

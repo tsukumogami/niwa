@@ -2401,6 +2401,9 @@ it checks each staged record:
   keeps the instance, nothing is torn down and the next pass asks again. If
   niwa's removal rule keeps it (unpushed work in it, say), the instance
   stays, its Claude trust is withdrawn, and the record is still discarded.
+  Nothing is removed while another program has the session open, or while niwa
+  can't tell, as it can't for a record with no session id. See [Sessions another
+  program has open](held-sessions.md).
 - **niwa can't read whether its session is gone.** Claude Code's jobs
   directory is missing or can't be trusted, or the session's entry in it
   can't be read. The record and the instance are kept, with a line saying

@@ -27,9 +27,10 @@ import (
 //     its working directory in the tree or a file there open, keeps the tree;
 //  3. the gate, [session.before_remove], with step "trim": a refusal keeps
 //     the whole tree;
-//  4. whether a program that hosts Claude Code holds the instance now: a hold
-//     keeps the tree. It is asked again here, although the unit was judged with
-//     it, so that the answer is the last thing read before the removal;
+//  4. whether a program has a session of the instance open now, or may have:
+//     either keeps the tree. It is asked again here with a read of its own,
+//     although the unit was judged with it, so that the answer is the last
+//     thing read before the removal;
 //  5. the removal, through removal.TrimTree's no-follow walk from the
 //     instance's directory descriptor. It stops at a repository or another
 //     filesystem it meets and keeps what's left of the tree.
@@ -113,9 +114,9 @@ func (a *PassActor) trimUnit(name, instance string, v removal.Verdict) int {
 // trimTree takes one build tree through the trim's steps and returns why it
 // was kept with the answer that keep gives, or "" when it was removed: held
 // for something found (a process using the tree, a gate's refusal with a
-// reason, a hold by a program that hosts Claude Code, a stop the walk made on
-// what it found), could-not-check for a lock, a listing, a gate that never
-// answered, a holder record that can't be read or a step that failed.
+// reason, a session a program has open, a stop the walk made on what it found),
+// could-not-check for a lock, a listing, a gate that never answered, records
+// that don't tell whether a session is open, or a step that failed.
 func (a *PassActor) trimTree(instance, tree string) (string, string) {
 	if a.trim.storeUnread != "" {
 		return a.trim.storeUnread, clidoc.AnswerCouldNotCheck
@@ -150,7 +151,7 @@ func (a *PassActor) trimTree(instance, tree string) (string, string) {
 	if allowed, reason := a.trim.gate.Check(abs, a.trim.sessionIDs[instance]); !allowed {
 		return reason, GateAnswerOf(a.trim.gate)
 	}
-	if why := HeldByProgram(a.Root, instance, a.Now); why.Reason != "" {
+	if why := a.openHold(instance, nil); why.Reason != "" {
 		return why.Reason, why.Answer
 	}
 	if err := TrimTreeFunc(instance, tree); err != nil {
@@ -187,9 +188,10 @@ func (a *PassActor) trimStoppedUnits(units []stoppedUnit, taken map[string]bool)
 
 // trimStoppedUnit judges one stopped unit under its instance's lock, taken
 // without blocking, and trims what the verdict names. A held lock, a unit
-// gone, one the dispatch-retain marker or a program that hosts Claude Code
-// holds, one whose sessions aren't all stopped now, and one whose facts can't
-// be read in time are left alone.
+// gone, one the dispatch-retain marker holds, one with a session a program has
+// open or may have (by the pass's shared read, and trimTree asks again), one
+// whose sessions aren't all stopped now, and one whose facts can't be read in
+// time are left alone.
 func (a *PassActor) trimStoppedUnit(u stoppedUnit) int {
 	release, err := instancelock.Take(u.InstancePath, a.LockHolder)
 	if err != nil {
@@ -202,7 +204,7 @@ func (a *PassActor) trimStoppedUnit(u stoppedUnit) int {
 	if held, _ := removal.DispatchRetained(u.InstancePath); held {
 		return 0
 	}
-	if HeldByProgram(a.Root, u.InstancePath, a.Now).Reason != "" {
+	if a.openHold(u.InstancePath, a.open).Reason != "" {
 		return 0
 	}
 	t := ReapTarget{SessionID: u.SessionID, InstancePath: u.InstancePath, Agent: u.Mapping.Agent, Mapping: u.Mapping}

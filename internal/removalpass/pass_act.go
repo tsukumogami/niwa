@@ -218,6 +218,11 @@ type PassActor struct {
 	claude   *ClaudeCalls
 	Sessions *PassSessions
 
+	// open is the pass's one read of who has a session open, shared by every
+	// copy of the actor. Only the first question about a unit uses it. An actor
+	// that Setup didn't prepare has none, and each question then reads afresh.
+	open *OpenRecords
+
 	// trim is the acting pass's trim of kept units' idle build trees
 	// (pass_trim.go); nil when the pass doesn't trim.
 	trim *trimStep
@@ -277,8 +282,23 @@ func (a *PassActor) Setup(ctx context.Context, instances []string) {
 		a.Policy.Processes = ListProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.Root, a.JobsDir)
 		a.Sessions = &PassSessions{}
+		if a.open == nil {
+			a.open = NewOpenRecords(a.Root, a.JobsDir)
+		}
 	}
 	a.Policy.Processes.Attribute(a.attributed, nil)
+}
+
+// openHold is OpenHold about one instance of the pass. records is a.open for
+// the first question about it, and nil, a read of its own, right before
+// something of it is removed. With no jobs root the first question is about
+// registered holds alone: every unit then keeps on liveness, whose reason says
+// why the root can't be resolved.
+func (a *PassActor) openHold(instance string, records *OpenRecords) KeepWhy {
+	return OpenHold(OpenQuestion{
+		Root: a.Root, Instance: instance, JobsDir: a.JobsDir, Now: a.Now, Records: records,
+		RegisteredOnly: records != nil && a.JobsDir == "",
+	})
 }
 
 // close releases the environment.
@@ -416,7 +436,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		}
 		return out
 	}
-	if why := HeldByProgram(a.Root, t.InstancePath, a.Now); why.Reason != "" {
+	if why := a.openHold(t.InstancePath, a.open); why.Reason != "" {
 		// Asked before the prelude, which removes, and before the rule, whose
 		// keep still trims build trees. Nothing of a held instance is removed.
 		out.Outcome.Kind, out.Outcome.Reason, out.Outcome.ReasonClass = OutcomeKept, why.Reason, why.Answer
@@ -797,9 +817,9 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	// purpose), each worktree's configuration, the session store and
 	// listing, whether niwa owes one of its sessions a wake, and last the
 	// instance judged again for a file or a repository that wasn't there when
-	// the rule read it, and whether a program that hosts Claude Code holds it
-	// now. A read that finds a change restores the marker and keeps the unit
-	// with nothing removed.
+	// the rule read it, and whether a program has a session of it open now. A
+	// read that finds a change restores the marker and keeps the unit with
+	// nothing removed.
 	lastCheck := a.LastSessionCheck
 	if marked {
 		lastCheck = func(t PassUnit) KeepWhy {
@@ -837,7 +857,9 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 		}
 		v.Released = append(slices.Clip(v.Released), late.Released...)
 		v.LetGo = append(slices.Clip(v.LetGo), late.LetGo...)
-		if why := HeldByProgram(a.Root, t.InstancePath, a.Now); why.Reason != "" {
+		// The first answer is from the start of the pass, and a program that
+		// opens a session takes no lock, so this one reads for itself.
+		if why := a.openHold(t.InstancePath, nil); why.Reason != "" {
 			postFlip = why
 			return errors.New(why.Reason)
 		}
@@ -1458,19 +1480,19 @@ func recoverTombstones(out io.Writer, workspaceRoot string, res *PassResult) {
 // own instance lock, checked again under it, and removed through the same
 // destroy plan every removal ends with. A directory with nothing in it at
 // all is not a leftover and is left alone, and one whose lock is held (a
-// create or a removal running) is skipped until a later pass. So is one a
-// program that hosts Claude Code holds, for as long as it does.
-func finishLeftovers(out io.Writer, workspaceRoot string, now time.Time, res *PassResult) {
+// create or a removal running) is skipped until a later pass. So is one with a
+// session that a program has open, or may have, for as long as it does.
+func finishLeftovers(out io.Writer, workspaceRoot, jobsDir string, now time.Time, res *PassResult) {
 	dirs, err := workspace.EnumerateLeftovers(workspaceRoot)
 	if err != nil {
 		return
 	}
 	for _, dir := range dirs {
-		finishLeftover(out, workspaceRoot, dir, now, res)
+		finishLeftover(out, workspaceRoot, jobsDir, dir, now, res)
 	}
 }
 
-func finishLeftover(out io.Writer, workspaceRoot, dir string, now time.Time, res *PassResult) {
+func finishLeftover(out io.Writer, workspaceRoot, jobsDir, dir string, now time.Time, res *PassResult) {
 	name := filepath.Base(dir)
 	release, err := instancelock.Take(dir, "reap")
 	if err != nil {
@@ -1490,7 +1512,7 @@ func finishLeftover(out io.Writer, workspaceRoot, dir string, now time.Time, res
 	// directory with a dispatch's name and no session mapped to it is left to the
 	// backstop, which prints the line once the directory is old enough. Any other
 	// is reported here, since no later step would.
-	if why := HeldByProgram(workspaceRoot, dir, now); why.Reason != "" {
+	if why := OpenHold(OpenQuestion{Root: workspaceRoot, Instance: dir, JobsDir: jobsDir, Now: now}); why.Reason != "" {
 		if !IsDispatchInstanceName(name) || BackstopMapped(workspaceRoot, dir) {
 			k := KeptUnit{Name: name, Reason: why.Reason, Class: why.Answer}
 			res.Kept = append(res.Kept, k)

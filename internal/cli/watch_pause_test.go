@@ -138,6 +138,7 @@ func TestRunWatchOnce_PausedPassStillPrunes(t *testing.T) {
 	prs := []stagedPassPR{{number: 1, createdAt: passT0}}
 	e, g := newStagedPassEnv(t, prs)
 	chdir(t, e.root)
+	e.captureLaunches()
 	e.pass(t)
 	if got := e.stagedNumbers(t); !slices.Equal(got, []int{1}) {
 		t.Fatalf("staged %v", got)

@@ -341,6 +341,26 @@ func TestWatchBuildCache_OpenOfAReviewWhoseSessionIsGone(t *testing.T) {
 	}
 }
 
+// A review that holds only the cache folder stays whole while another program
+// has its session open or niwa can't tell, and the next pass after that takes it.
+func TestWatchBuildCache_AReviewOpenElsewhereStays(t *testing.T) {
+	for state, word := range openStates {
+		t.Run(state, func(t *testing.T) {
+			p := newOpenReviews(t)
+			writeTestFile(t, filepath.Join(p.held.InstancePath, cacheEntryRel), "x")
+			holder := openedBy(t, state, p.jobsDir, p.held.SessionID)
+			said := p.prune(t, p.held)
+			p.assertWhole(t, p.held, said)
+			assertKeptOpen(t, said, word)
+			if !exists(filepath.Join(p.held.InstancePath, cacheEntryRel)) {
+				t.Errorf("the cache of a session in use was emptied\n%s", said)
+			}
+			holder.End()
+			p.assertCleared(t, p.held, p.prune(t, p.held))
+		})
+	}
+}
+
 // The same pass keeps a document session whole for its draft, and takes one
 // that holds only the cache folder.
 func TestWatchBuildCache_APassOnADocumentSessionThatIsGone(t *testing.T) {
