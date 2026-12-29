@@ -357,6 +357,26 @@ func TestResumeGoesOnInARecordThatWasThere(t *testing.T) {
 			},
 			want: resumeTestSessionID,
 		},
+		{
+			name: "the old record names a new id, and another session gets a record",
+			wait: time.Hour,
+			at: func(t *testing.T, f *olderRecordFixture) {
+				f.sessions = append(f.sessions, f.row(lifecycleNewID[:8], lifecycleNewID, true))
+				f.putNaming(t, short, resumeTestSessionID, lifecycleNewID)
+				f.putRecord(t, "99999999", olderSessionID, "")
+			},
+		},
+		{
+			name: "the old record names a new id whose record has no id yet",
+			wait: time.Hour,
+			at: func(t *testing.T, f *olderRecordFixture) {
+				f.sessions = append(f.sessions, f.row(lifecycleNewID[:8], lifecycleNewID, true))
+				f.putNaming(t, short, resumeTestSessionID, lifecycleNewID)
+				f.putRecord(t, lifecycleNewID[:8], "", "")
+				later(t, func() { f.putRecord(t, lifecycleNewID[:8], lifecycleNewID, "") })
+			},
+			want: lifecycleNewID,
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newOlderRecordFixture(t)

@@ -147,9 +147,11 @@ func (l resumeLook) match(targetDir string, listing *resumeListing) (removal.Ses
 			if !l.startedSince(rec.ID, rows) {
 				continue
 			}
-			// That new record may still be on its way.
 			if running != rec.ID && !listing.waitedForNamed() {
-				continue
+				// That new record may still be on its way, and one without
+				// an id yet may be it. Any other new one is a second session.
+				other := slices.ContainsFunc(fresh, func(f removal.SessionRecord) bool { return workspace.ValidSessionID(f.ID) })
+				return removal.SessionRecord{}, other, nil
 			}
 			matches = append(matches, rec)
 		}
