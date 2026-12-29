@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -534,7 +533,7 @@ func TestRekeyStopOldRecordThatCannotGo(t *testing.T) {
 // launching.
 func TestRekeyStopFailedCapture(t *testing.T) {
 	f := newRekeyFixture(t)
-	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+	resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 		return "", "", errors.New("no record appeared")
 	}
 	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {

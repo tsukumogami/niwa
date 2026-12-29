@@ -2,8 +2,12 @@ package removal
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,41 +202,70 @@ func RecordActivityLive(r agentplan.SessionRecords, rec SessionRecord, home stri
 // individual record that will not open or will not decode is skipped, so one
 // half-written file cannot hide every other session on the host.
 func ScanSessionRecords(root string, r agentplan.SessionRecords) ([]SessionRecord, error) {
-	if root == "" {
-		return nil, nil
-	}
-	dirs, err := Descend(root, r.Depth)
+	var out []SessionRecord
+	err := WalkRecordFiles(root, r, func(f RecordFile) {
+		if f.Decoded {
+			out = append(out, f.Record)
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
+	return out, nil
+}
 
-	var out []SessionRecord
+// RecordFile is one file found where an agent keeps its session records,
+// whether or not a record could be made of it.
+type RecordFile struct {
+	Path string
+	// Data is what the record is decoded from, and Read is false when it
+	// couldn't be read.
+	Data []byte
+	Read bool
+	// Record is set when Decoded is.
+	Record  SessionRecord
+	Decoded bool
+}
+
+// WalkRecordFiles is ScanSessionRecords for a caller that also has to know of
+// the files no record can be made of: visit gets every record file that is
+// there, the ones that won't open or won't decode included. A file that isn't
+// there, in a session's directory without a record yet, isn't visited.
+func WalkRecordFiles(root string, r agentplan.SessionRecords, visit func(RecordFile)) error {
+	if root == "" {
+		return nil
+	}
+	dirs, err := Descend(root, r.Depth)
+	if err != nil {
+		return err
+	}
 	for _, dir := range dirs {
-		if r.FileName != "" {
-			rec, ok := decodeSessionRecord(filepath.Join(dir, r.FileName), r)
-			if !ok {
+		paths := []string{filepath.Join(dir, r.FileName)}
+		if r.FileName == "" {
+			paths, err = filepath.Glob(filepath.Join(dir, r.FileGlob))
+			if err != nil {
+				// A malformed glob is a defect in the declaration, not a
+				// condition of the store, so it is worth surfacing rather than
+				// skipping.
+				return fmt.Errorf("matching session records under %s: %w", dir, err)
+			}
+		}
+		for _, path := range paths {
+			f := RecordFile{Path: path}
+			f.Data, err = readRecordBytes(path, r.FirstLineOnly)
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			out = append(out, WithHandle(rec, dir, r))
-			continue
-		}
-
-		matches, err := filepath.Glob(filepath.Join(dir, r.FileGlob))
-		if err != nil {
-			// A malformed glob is a defect in the declaration, not a
-			// condition of the store, so it is worth surfacing rather than
-			// skipping.
-			return nil, fmt.Errorf("matching session records under %s: %w", dir, err)
-		}
-		for _, path := range matches {
-			rec, ok := decodeSessionRecord(path, r)
-			if !ok {
-				continue
+			if f.Read = err == nil; f.Read {
+				f.Record, f.Decoded = decodeSessionRecord(path, f.Data, r)
 			}
-			out = append(out, WithHandle(rec, dir, r))
+			if f.Decoded {
+				f.Record = WithHandle(f.Record, dir, r)
+			}
+			visit(f)
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // WithHandle fills in a record's user-facing handle from what the agent
@@ -286,15 +319,11 @@ func Descend(root string, depth int) ([]string, error) {
 	return out, nil
 }
 
-// decodeSessionRecord reads one record file and pulls the two declared fields
-// out of it. ok is false on any read or parse failure, and on a record that
+// decodeSessionRecord pulls the two declared fields out of data, read from the
+// record file at path. ok is false on any parse failure, and on a record that
 // carries no working directory at all -- a record that cannot say where its
 // session started is one no caller here can use.
-func decodeSessionRecord(path string, r agentplan.SessionRecords) (SessionRecord, bool) {
-	data, ok := readRecordBytes(path, r.FirstLineOnly)
-	if !ok {
-		return SessionRecord{}, false
-	}
+func decodeSessionRecord(path string, data []byte, r agentplan.SessionRecords) (SessionRecord, bool) {
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return SessionRecord{}, false
@@ -318,18 +347,14 @@ func decodeSessionRecord(path string, r agentplan.SessionRecords) (SessionRecord
 // first line for a store whose records are one session's transcript with its
 // metadata on line one. Reading the whole of such a file would read an entire
 // conversation to learn two fields.
-func readRecordBytes(path string, firstLineOnly bool) ([]byte, bool) {
+func readRecordBytes(path string, firstLineOnly bool) ([]byte, error) {
 	if !firstLineOnly {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, false
-		}
-		return data, true
+		return os.ReadFile(path)
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	defer f.Close()
 
@@ -339,9 +364,9 @@ func readRecordBytes(path string, firstLineOnly bool) ([]byte, bool) {
 	// bound. A line longer than this is not a record niwa wrote against.
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	if !scanner.Scan() {
-		return nil, false
+		return nil, fmt.Errorf("reading the first line of %s: %w", path, cmp.Or(scanner.Err(), io.EOF))
 	}
-	return scanner.Bytes(), true
+	return scanner.Bytes(), nil
 }
 
 // StringAt walks a decoded document down a field path and returns the string

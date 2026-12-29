@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -162,7 +161,7 @@ func TestResumeJSONReportsANewSessionID(t *testing.T) {
 	c.before = func(*testing.T, *resumeFixture) {
 		// installResumeGoldenSeams has already registered the restore of the
 		// real capture.
-		dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+		resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 			return newID, newShort, nil
 		}
 	}
@@ -211,7 +210,7 @@ func TestResumeJSONLeavesAStaleShortIDOut(t *testing.T) {
 			}
 			// installResumeGoldenSeams has already registered the restore
 			// of the real capture.
-			dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+			resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 				return "", "", fmt.Errorf("no job record appeared")
 			}
 		}

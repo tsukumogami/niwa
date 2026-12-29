@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -145,7 +144,7 @@ type resumeSeams struct {
 
 func installResumeSeams(t *testing.T, f *resumeFixture, s *resumeSeams) {
 	t.Helper()
-	prevList, prevProvision, prevLaunch, prevCapture := removalpass.ListClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture
+	prevList, prevProvision, prevLaunch, prevCapture := removalpass.ListClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, resumeCapture
 	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		s.listed++
 		return f.sessions, f.listErr
@@ -171,7 +170,7 @@ func installResumeSeams(t *testing.T, f *resumeFixture, s *resumeSeams) {
 		}
 		return s.launchErr
 	}
-	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+	resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 		s.captured++
 		if s.onCapture != nil {
 			s.onCapture()
@@ -179,7 +178,7 @@ func installResumeSeams(t *testing.T, f *resumeFixture, s *resumeSeams) {
 		return resumeTestSessionID, "", nil
 	}
 	t.Cleanup(func() {
-		removalpass.ListClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture = prevList, prevProvision, prevLaunch, prevCapture
+		removalpass.ListClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, resumeCapture = prevList, prevProvision, prevLaunch, prevCapture
 	})
 }
 
