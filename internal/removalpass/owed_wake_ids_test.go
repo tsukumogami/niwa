@@ -1146,15 +1146,15 @@ func TestOwedWakes_AStateFileMovedAfterTheListing(t *testing.T) {
 }
 
 // A state file that goes to another id while niwa looks for its instance hasn't
-// been settled.
+// been settled: it is found under that id by reading once more.
 func TestOwedWakes_AStateFileMovedWhileItIsPlaced(t *testing.T) {
 	w := fixturews.New(t)
 	w.Use(t)
 	c := newCut(t, w)
 	// The instance's own session gives no reason to read again.
 	c.state(t, w.Stopped.ID, observe.UnstickState{})
-	c.stray(t)
-	c.inFolder(t, w.Stopped.Dir+"-x", "")
+	c.owe(t, strayID)
+	c.transcript(t, newID)
 	reads := 0
 	removalpass.SetReadState(t, func(home, id string, next func(home, id string) (observe.UnstickState, error)) (observe.UnstickState, error) {
 		if id == strayID {
@@ -1168,8 +1168,12 @@ func TestOwedWakes_AStateFileMovedWhileItIsPlaced(t *testing.T) {
 		return next(home, id)
 	})
 	items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
-	if len(items) != 1 || !strings.Contains(items[0].Reason, unplaced) {
-		t.Errorf("the instance's items are %+v, want one that says %q", items, unplaced)
+	if len(items) != 1 || !strings.Contains(items[0].Reason, owes) || !strings.Contains(items[0].Reason, newID) {
+		t.Errorf("the instance's items are %+v, want one that says niwa %s %s", items, owes, newID)
+	}
+	// The first read finds the wake, the second is of the session it is owed to.
+	if reads != 2 {
+		t.Errorf("the state file was read %d times under its first id, want 2", reads)
 	}
 }
 
