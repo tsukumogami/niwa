@@ -12,13 +12,15 @@ import (
 	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // programLimit is the dispatch whose instance this program's working folder is
 // in, with the permission mode it runs in, read as niwa dispatch reads it. A
 // program anywhere else has none. As for niwa dispatch, an instance counts by the
-// record of its session, so one whose session a program registered is held too.
+// record of its session, so one whose session a program registered is held too:
+// to default, and once its launch was composed, to the mode that was recorded.
 //
 // niwa dispatch refuses where it can't tell which folder it runs in. A program
 // can be kept running after its folder is gone, so here the call goes on with
@@ -47,7 +49,7 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 	if err != nil {
 		return launchplan.ProgramLimit{}, fmt.Errorf("this program runs in the instance %s, whose authority record can't be used, so niwa can't tell which dispatch the session is held to; start the program from a folder outside the instance: %w", name, err)
 	}
-	dispatchID := rec.DispatchID
+	dispatchID, uncomposed := rec.DispatchID, false
 	if !recorded {
 		// An instance that lost its record is still a dispatch's by its
 		// session's.
@@ -67,7 +69,7 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 			}
 			return launchplan.ProgramLimit{}, nil
 		}
-		dispatchID = m.DispatchID
+		dispatchID, uncomposed = m.DispatchID, registeredOnly(root, m)
 	}
 
 	held := &dispatchmode.Held{Dispatchers: []dispatchmode.Dispatcher{dispatchmode.Made(root, dispatchID)}}
@@ -88,7 +90,24 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 		}
 		return workspace.SessionMapping{}, fs.ErrNotExist
 	}, "")
+	if uncomposed {
+		d := &held.Dispatchers[0]
+		d.Unknown = "a program registered its session, and no launch of it was composed"
+		d.Running.Unsure = "niwa keeps no mode for such a session"
+	}
 	return launchplan.ProgramLimit{Instance: name, Held: held}, nil
+}
+
+// registeredOnly reports whether m is of a session a program registered and
+// composed no launch for. Such a session has no launch record, and nothing is
+// wrong with that.
+func registeredOnly(root string, m workspace.SessionMapping) bool {
+	launched, _, err := workspace.AuthorityRecordSession(root, m.DispatchID)
+	if err != nil || launched != "" {
+		return false
+	}
+	h, err := launchreg.ReadHolder(root, m.SessionID)
+	return err == nil && h.DispatchID == m.DispatchID
 }
 
 // midRefresh refuses when dir lies in an instance whose workspace is partway

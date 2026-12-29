@@ -125,6 +125,25 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		t.Chdir(instance)
 		refused(t, "", "permission-mode-unsupported", "plan")
 	})
+	// The launch says why its mode isn't the settings' as the instance did.
+	t.Run("a composed launch", func(t *testing.T) {
+		_, instance := w.dispatched(t, "acceptEdits")
+		t.Chdir(instance)
+		o := opts
+		o.Shell = "/opt/their/shell"
+		inst, err := niwa.PrepareInstance(t.Context(), o)
+		must(t, err)
+		reg, err := niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: "7a7a7a7a-1111-4111-8111-7a7a7a7a7a7a", Holder: registeredHolder})
+		must(t, err)
+		l, err := niwa.ComposeLaunch(t.Context(), reg)
+		must(t, err)
+		if l.PermissionMode != "acceptEdits" || l.PermissionModeFrom != "dispatcher" {
+			t.Errorf("the launch's mode is %q from %q", l.PermissionMode, l.PermissionModeFrom)
+		}
+		if said := limitWarning(t, inst); said == "" || !slices.Contains(l.Warnings, said) {
+			t.Errorf("the launch warns %q, want the instance's %q among them", l.Warnings, said)
+		}
+	})
 	t.Run("another workspace", func(t *testing.T) {
 		_, instance := w.dispatched(t, "acceptEdits")
 		t.Chdir(instance)
@@ -214,12 +233,16 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		must(t, os.WriteFile(state, body, 0o600))
 		held(t, instance, "plan")
 	})
-	// Its session has a mapping as a dispatch's has and no launch record, so its
-	// mode counts as default, whatever mode the program was told to start it in.
+	// Until its launch is composed, its session has a mapping as a dispatch's has
+	// and no launch record, so its mode counts as default, whatever mode the
+	// program was told to start it in. Then the recorded mode counts.
 	t.Run("a session a program registered", func(t *testing.T) {
-		inst, err := prepare(t, "")
+		from := opts.Shell
+		opts.Shell = "/opt/their/shell"
+		defer func() { opts.Shell = from }()
+		inst, err := prepare(t, "acceptEdits")
 		must(t, err)
-		if inst.PermissionMode != "bypassPermissions" {
+		if inst.PermissionMode != "acceptEdits" {
 			t.Fatalf("the instance is prepared for %q", inst.PermissionMode)
 		}
 		t.Chdir(inst.Path)
@@ -230,10 +253,29 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 			t.Errorf("before the session is registered the mode is %q from %q", free.PermissionMode, free.PermissionModeFrom)
 		}
 		asDispatch(t, inst.Path, "bypassPermissions")
-		_, err = niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: registeredSession, Holder: niwa.Holder{Program: "a.program", CopyID: "copy-1"}})
+		reg, err := niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: registeredSession, Holder: registeredHolder})
 		must(t, err)
 		held(t, inst.Path, "default")
 		asDispatch(t, inst.Path, "default")
+		waiting, err := prepare(t, "")
+		must(t, err)
+		said := limitWarning(t, waiting)
+		if !strings.Contains(said, "a program registered its session, and no launch of it was composed") || !strings.Contains(said, "niwa keeps no mode for such a session") {
+			t.Errorf("before the launch is composed the call warned %q", said)
+		}
+
+		_, err = niwa.ComposeLaunch(t.Context(), reg)
+		must(t, err)
+		held(t, inst.Path, "acceptEdits")
+		refused(t, "bypassPermissions", "permission-mode-too-loose", "plan", "default", "acceptEdits")
+		// niwa dispatch refuses there: the session has no right to dispatch.
+		before := w.instances(t)
+		child := run(t, inst.Path, w.env, w.niwa, "dispatch", "--detach", "more work")
+		if child.exit == 0 || !slices.Equal(before, w.instances(t)) || !strings.Contains(child.stderr, "leaves out dispatching") {
+			t.Errorf("niwa dispatch from there exits %d:\n%s%s", child.exit, child.stdout, child.stderr)
+		}
+		must(t, workspace.RecordRunningMode(w.root, registeredSession, "plan", time.Now()))
+		held(t, inst.Path, "plan")
 	})
 	t.Run("an authority record niwa can't use", func(t *testing.T) {
 		_, instance := w.dispatched(t, "default")

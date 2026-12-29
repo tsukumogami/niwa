@@ -644,12 +644,16 @@ folder decides, and not `WorkspaceRoot`, which can name another workspace.
   last seen in one of them, leaves only `plan`. A request has to name it, unless the
   settings already give it. One launched in `auto` or `dontAsk` and last seen in any
   other mode but `bypassPermissions` gives the session `plan` without a request.
+- When the machine's own `dispatch_permission_mode` is `auto` or `dontAsk`, a call
+  without a request is refused in any folder. With `auto` a request can still name
+  what is left; with `dontAsk` none can be used.
 
 A person can start your app from any terminal, one inside such an instance included,
 and the app keeps that folder. Then every session it prepares is held so. Have the app
 set its own working folder to one outside every instance when it starts, such as the
 person's home folder. When `PermissionModeFrom` is `dispatcher` all the same, show the
-person the warning: it names the instance and the mode.
+person the warning: it names the instance and the mode. `ComposeLaunch` gives it
+again among the `Launch`'s own.
 
 When niwa can't find out the working folder, the call goes on without this limit and
 warns; `niwa dispatch` refuses there. The create can still fail: `git` can't clone

@@ -58,7 +58,8 @@ type Launch struct {
 	// NIWA_START_ID.
 	StartID string
 	// Warnings are what this launch does without that a niwa dispatch's could
-	// have. No variable's value is in one.
+	// have, and, when PermissionModeFrom is dispatcher, why the mode isn't the
+	// one the settings give. No variable's value is in one.
 	Warnings []string
 }
 
@@ -307,6 +308,9 @@ func planLaunch(i *PreparedInstance, opts PrepareOptions, of workedOut) *launchi
 		modeFrom: i.PermissionModeFrom,
 	}
 	warn := func(s string) { p.warnings = append(p.warnings, s) }
+	if of.narrowed != "" {
+		warn(of.narrowed)
+	}
 	if on := of.global.Global.AcceptSessionMessagesOnDispatch; on != nil && *on {
 		warn("the machine's accept_session_messages_on_dispatch isn't applied: a program's session can't accept other sessions' messages yet")
 	}
@@ -374,4 +378,5 @@ type workedOut struct {
 	global                *config.GlobalConfig
 	state                 *workspace.InstanceState
 	plugins               []string
+	narrowed              string // why the mode isn't the settings', empty when it is
 }

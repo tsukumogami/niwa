@@ -378,7 +378,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 		return nil, fmt.Errorf("creating the instance: %w", err)
 	}
 	inst := &uncleaned{PreparedInstance: PreparedInstance{Path: res.Path, Name: res.Name}}
-	state, plugins, err := inst.settle(req, gc, spec, limit, warn)
+	state, plugins, narrowed, err := inst.settle(req, gc, spec, limit, warn)
 	if err != nil {
 		return nil, inst.remove(root, keep, err)
 	}
@@ -400,7 +400,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 		spec: spec, root: root, env: env, program: program, model: model,
 		slug: slug, sessionName: provision.SessionName(slug, token),
 		dispatchID: dispatchID, callerKey: callerKey,
-		workspace: cfg, global: gc, state: state, plugins: plugins,
+		workspace: cfg, global: gc, state: state, plugins: plugins, narrowed: narrowed,
 	})
 	return inst, nil
 }
@@ -455,26 +455,28 @@ func refuseInsideAgent(what string) error {
 
 // settle checks the instance as it was created and sets its permission mode. It
 // warns of one that limit changes, or could have with more on record. It returns
-// the instance's state and the plugin folders its session is to be given.
-func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit, warn func(string, ...any)) (state *workspace.InstanceState, plugins []string, err error) {
+// the instance's state, the plugin folders its session is to be given, and the
+// warning about a mode that limit changed, empty for none.
+func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit, warn func(string, ...any)) (state *workspace.InstanceState, plugins []string, narrowed string, err error) {
 	state, err = workspace.LoadState(i.Path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the instance's state: %w", err)
+		return nil, nil, "", fmt.Errorf("reading the instance's state: %w", err)
 	}
 	// The create may have refreshed the workspace's configuration or read a
 	// secret store, and the state holds what it was made with.
 	mode, err := sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec, limit)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	i.PermissionMode, i.PermissionModeFrom = mode.Mode, mode.From
 	if mode.Narrowed != "" {
-		warn("%s. This goes for every session the program prepares while its working folder is in that instance; started from a folder outside the instance, it isn't held so", mode.Narrowed)
+		narrowed = mode.Narrowed + ". This goes for every session the program prepares while its working folder is in that instance; started from a folder outside the instance, it isn't held so"
+		warn("%s", narrowed)
 	} else {
 		warnUnsure(limit, warn)
 	}
 	if !state.LeaveUserConfig {
-		return state, nil, nil
+		return state, nil, narrowed, nil
 	}
 	// The session will have to be given its plugins, so each has to be there.
 	repos := make(map[string]bool, len(state.Repos))
@@ -484,12 +486,12 @@ func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, sp
 	merged, err := launchplan.MergeDeclaredPlugins(nil, i.Path, repos)
 	if err != nil {
 		// The message is one a command prints as it is.
-		return nil, nil, errors.New(strings.TrimPrefix(err.Error(), "niwa: error: "))
+		return nil, nil, "", errors.New(strings.TrimPrefix(err.Error(), "niwa: error: "))
 	}
 	if merged != nil {
 		plugins = merged.PluginDirs
 	}
-	return state, plugins, nil
+	return state, plugins, narrowed, nil
 }
 
 // remove takes back an instance nobody was given, and returns why with what
