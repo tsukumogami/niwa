@@ -670,10 +670,9 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //     processes, the rule, and who has the session open (settleBeforeRm).
 //  6. instance: for a document the decision read on the stopped session, then
 //     the same wait, the whole rule and who has the session open
-//     (settleBeforeDestroy), then the destroy.
+//     (settleBeforeDestroy), then the destroy. For a review whose instance was
+//     gone, only who has the session open is asked once more (openNow).
 //  7. mapping: the review's watch mapping.
-//     For a review whose instance was gone, who has the session open is asked
-//     once more first (openNow).
 //  8. record: the staged record, last, so the review keeps its handle until
 //     nothing else is left.
 //

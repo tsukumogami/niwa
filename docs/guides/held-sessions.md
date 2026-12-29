@@ -116,8 +116,9 @@ niwa destroy <instance name>
 niwa watch discard <handle>
 ```
 
-If discard says to remove the session in `claude agents`, it still has a job entry,
-and the line names it. Remove the session once nobody uses it, and run discard again.
+If discard says to remove the session in Claude Code's agent view, it still has a job
+entry, and the line names it. Remove the session once nobody uses it, and run discard
+again.
 Discard goes on only when all of these hold, and prints that it did:
 
 - The instance is gone, and the folder it was in is there.

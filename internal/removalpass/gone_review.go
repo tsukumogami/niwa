@@ -78,7 +78,7 @@ func jobEntryWhy(jobsDir, id string) string {
 	}
 	switch {
 	case dir != "":
-		return "remove session " + id + " in claude agents once nobody uses it, or clear its job entry " + dir
+		return "remove session " + id + " in Claude Code's agent view once nobody uses it, or clear its job entry " + dir
 	case err != nil || !gone:
 		return "Claude Code's folder " + jobsDir + " can't be listed; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with"
 	case unreadable != "":

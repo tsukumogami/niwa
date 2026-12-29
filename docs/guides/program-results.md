@@ -1993,7 +1993,8 @@ it:
    processes, asks the removal rule and who has the session open, and then
    removes the session.
 6. `instance`: the same wait and questions once more, for the instance, which is
-   then destroyed.
+   then destroyed. Where the instance was already gone, discard only asks once
+   more who has the session open, and a refusal then gives this step too.
 7. `mapping`: the session mapping is deleted. A document session has none, so
    its `left` never names it.
 8. `record`: the staged record is deleted, last, so the review keeps its
