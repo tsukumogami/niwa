@@ -38,12 +38,12 @@ func TestCheckRecordedHooksOfAProgramsLaunch(t *testing.T) {
 		}
 	}
 	for what, raw := range map[string]string{
-		"another instance's link": render(workspace.HookNiwaLink("/home/someone/ws", "ws+b-bbbbbbbb")),
-		"another niwa":            render("/usr/local/bin/niwa"),
-		"another test before it":  strings.Replace(good, "[ -x '", "[ -x '/x' ] || [ -x '", 1),
-		"a first start only":      matcher(good, "startup"),
-		"every start":             matcher(good, ""),
-		"an older record with another instance's link": matcher(render(workspace.HookNiwaLink("/home/someone/ws", "ws+b-bbbbbbbb")), "resume"),
+		"another instance's link":           render(workspace.HookNiwaLink("/home/someone/ws", "ws+b-bbbbbbbb")),
+		"another niwa":                      render("/usr/local/bin/niwa"),
+		"another test before it":            strings.Replace(good, "[ -x '", "[ -x '/x' ] || [ -x '", 1),
+		"a first start only":                matcher(good, "startup"),
+		"every start":                       matcher(good, ""),
+		"an older record with another link": matcher(render(workspace.HookNiwaLink("/home/someone/ws", "ws+b-bbbbbbbb")), "resume"),
 	} {
 		if raw == good {
 			t.Fatalf("%s: the case changes nothing", what)
