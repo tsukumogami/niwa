@@ -274,14 +274,14 @@ func TestWatchBuildCache_OnlyARealFolderIsLetGo(t *testing.T) {
 // A process still running in the cache folder keeps the instance, as one
 // anywhere else in it does.
 func TestWatchBuildCache_ARunningProcessInItKeeps(t *testing.T) {
-	setHookWait(t, 300*time.Millisecond)
+	setDiscardWait(t, 300*time.Millisecond)
 	d, rec := stagedReview(t)
 	writeTestFile(t, filepath.Join(rec.InstancePath, cacheEntryRel), "x")
 	pid := hookIn(t, filepath.Join(rec.InstancePath, buildCacheName), time.Minute)
 
 	out, err := runDiscard(t, "github", true, "")
-	if err == nil || !strings.Contains(out, "the removal rule kept its instance") || !strings.Contains(out, fmt.Sprintf("pid %d", pid)) {
-		t.Errorf("discard: %v; want the instance kept for pid %d\n%s", err, pid, out)
+	if err == nil || !strings.Contains(out, fmt.Sprintf("process %d works in %s of the instance", pid, buildCacheName)) {
+		t.Errorf("discard: %v; want the instance kept for process %d\n%s", err, pid, out)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) || !slices.Equal(d.stagedNumbers(t), []int{1}) {
 		t.Errorf("destroyed %v, staged %v; want the review kept", *d.destroyed, d.stagedNumbers(t))

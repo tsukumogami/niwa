@@ -2,8 +2,8 @@ Feature: niwa watch discard removes one staged review by name
   niwa watch discard names a review by its handle, its session id or its
   short id, checks it, and removes its session, its instance, its session
   mapping and its staged record, in that order. A review that fails a check
-  is kept whole. One whose removal fails part way keeps its record, so the
-  same command finishes it.
+  is kept whole, one another program has open included. One whose removal
+  fails part way keeps its record, so the same command finishes it.
 
   Runs offline: GitHub is a local fake, the pull requests' heads come from
   the local git server's bare repository, and Claude Code is the copy-rule
@@ -56,6 +56,39 @@ Feature: niwa watch discard removes one staged review by name
     And the output does not contain "acme/widget#7"
     When I run "niwa sessions" from the workspace root
     Then the output does not contain "acme/widget#7"
+
+  @critical
+  Scenario: discard keeps a review whose session another program has open until it quits
+    Given another program has the noted review's session open
+    When I discard the staged review of "acme/widget#7" by its handle with "--json"
+    Then the exit code is 1
+    And the discard document lists:
+      | request       | outcome | step   | reason                   |
+      | acme/widget#7 | kept    | checks | open-elsewhere: quit pid |
+    And the noted review is whole
+    When I discard the staged review of "acme/widget#8" by its handle with "--yes"
+    Then the exit code is 0
+    And the output contains "niwa watch: discarded staged review for acme/widget#8"
+    Given the other program quits
+    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    Then the exit code is 0
+    And nothing is left of the noted review
+
+  @critical
+  Scenario: a review can be cleared where Claude Code keeps no process records
+    Given Claude Code keeps no process records
+    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    Then the exit code is 1
+    And the output contains "open-elsewhere-unknown"
+    And the noted review is whole
+    When I run niwa stop on the noted review's instance
+    Then the exit code is 0
+    When I run niwa destroy on the noted review's instance
+    Then the exit code is 0
+    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    Then the exit code is 0
+    And the output contains "because its instance is gone"
+    And nothing is left of the noted review
 
   @critical
   Scenario: an agent session runs neither a pass nor a discard

@@ -100,9 +100,9 @@ var watchDispatchMessageSources = []string{
 	"watch_decide.go",
 	"watch_discard.go",
 	"watch_discard_edited.go",
-	"watch_discard_hooks.go",
 	"watch_discard_one.go",
 	"watch_discard_sessions.go",
+	"watch_discard_settle.go",
 	"watch_discard_unrecorded.go",
 	"watch_document_plugin.go",
 	"watch_documents.go",
@@ -126,6 +126,9 @@ var watchDispatchMessageSources = []string{
 	"../launchplan/settings.go",
 	"../provision/name.go",
 	"../removalpass/dispatch.go",
+	"../removalpass/gone_review.go",
+	"../removalpass/open_hold.go",
+	"../removalpass/settle_session.go",
 	"../shellword/token.go",
 }
 

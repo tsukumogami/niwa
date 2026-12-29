@@ -39,8 +39,10 @@ var holdAskers = map[string]holdAsker{
 	"cleanup.go:cleanupSession":                 {asks: []holdAsk{{"cleanup.go:cleanupSession", "refuseWorkerHold", 1}}},
 	"watch_discard.go:discardWhy": {asks: []holdAsk{
 		{"watch_discard.go:discardWhy", "programHoldFunc", 1},
-		{"watch_discard.go:discardWhy", "openHold", 1},
-	}},
+		{"watch_discard_settle.go:openNow", "openHold", 1},
+		{"watch_discard_settle.go:settle", "settleSession", 1},
+		{"watch_discard_settle.go:goneReviewHold", "goneReviewHold", 1},
+	}, why: "it also asks for an open session in openNow, settleBeforeRm, settleBeforeDestroy and goneReviewHold, steps of it under the same lock"},
 	"reap_worktrees.go:sweepHookWorktreesIn": {asks: []holdAsk{
 		{"reap_worktrees.go:sweepHookWorktreesIn", "programHoldFunc", 1},
 		{"reap_worktrees.go:sweepHookWorktreesIn", "worktreeOpen", 2},

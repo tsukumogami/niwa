@@ -120,7 +120,7 @@ func TestWatchDiscard_WaitsForTheSessionsOwnHookAndRemovesTheInstance(t *testing
 	if took := time.Since(began); took >= 9*time.Second {
 		t.Errorf("discard took %s; it should end soon after the hook does", took)
 	}
-	if strings.Contains(out, "the removal rule kept its instance") || strings.Contains(out, "discard didn't wait") {
+	if strings.Contains(out, "kept staged review") {
 		// The hook's pid tells whether a process named here is the hook
 		// itself or another process in the instance (niwa#1500).
 		t.Fatalf("a hook of the review's own session (pid %d), still running, keeps the instance:\n%s", hook, out)
