@@ -22,9 +22,16 @@ var owedUnderAnotherID = map[string]struct {
 	owe  func(t *testing.T, dir string)
 	want string
 }{
-	"under a later id":               {func(t *testing.T, dir string) { oweWake(t, dir, laterSID) }, owedText},
-	"under a later id, given up on":  {func(t *testing.T, dir string) { dropWake(t, dir, laterSID) }, gaveUpText},
-	"no record says where it worked": {func(t *testing.T, dir string) { oweLost(t, dir) }, "which instance it worked in can't be told"},
+	"under a later id":              {func(t *testing.T, dir string) { oweWake(t, dir, laterSID) }, owedText},
+	"under a later id, given up on": {func(t *testing.T, dir string) { dropWake(t, dir, laterSID) }, gaveUpText},
+	// Without the sessions folder niwa can't tell whether the session is gone. Some
+	// fixtures make it, and with all three folders there it is gone for good.
+	"no record says where it worked": {func(t *testing.T, dir string) {
+		oweLost(t, dir)
+		if err := os.RemoveAll(filepath.Join(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), "sessions")); err != nil {
+			t.Fatal(err)
+		}
+	}, "which instance it worked in can't be told"},
 	"gone for good": {func(t *testing.T, dir string) {
 		oweLost(t, dir)
 		for _, name := range []string{"jobs", "projects", "sessions"} {
