@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -15,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -49,10 +52,16 @@ type RollbackUnit struct {
 	// caller that did may set it, once its create has succeeded, or has failed
 	// after it made the directory itself (CreateOptions.RemoveOnFailure): no
 	// earlier session can be recorded for such an instance, so a damaged
-	// session store (storeDamaged) doesn't keep it, and no program can hold a
-	// session in it, so the holder records aren't asked. Without it, every
-	// error reading the store keeps.
+	// session store (storeDamaged) doesn't keep it, and no program can have a
+	// session of it open, so neither the holder records nor Claude Code's are
+	// asked. Without it, every error reading the store keeps.
 	JustCreated bool
+	// RegisteredOnly asks HeldByProgram in place of OpenHold: only a hold a
+	// program registered on the instance keeps it, not a process that has its
+	// session open. It is for a command a person gives for one instance, and for
+	// a staging that failed and takes back the instance it made itself. The field
+	// of the same name on OpenQuestion asks about holds on the sessions too.
+	RegisteredOnly bool
 }
 
 // Label is the unit's name for the kept line.
@@ -66,11 +75,14 @@ func (u RollbackUnit) Label() string {
 // JudgeByRule asks the removal rule about u and returns its verdict, or in
 // unasked why the rule couldn't be asked, which keeps. An instance that isn't
 // on disk reads as Reap with no check. It writes and removes nothing, so a
-// caller can ask it before its first step. It takes no lock: the answer that no
-// program that hosts Claude Code holds the instance is good only while the
-// caller has the instance's lock (HeldByProgram). jobsRoot resolves Claude
-// Code's jobs root, and warnings of the reads go to warn. Every git call runs
-// under ctx, and an instance is kept when ctx ends first.
+// caller can ask it before its first step. It asks who has a session of the
+// instance open (OpenHold) before the rule and again after it, each time with a
+// read of its own; u's JustCreated and RegisteredOnly change that. It takes no
+// lock: the answer about registered holds is good only while the caller has the
+// instance's lock, and the one about processes only for the moment. jobsRoot
+// resolves Claude Code's jobs root, once, and without one no session can be told
+// to be closed. Warnings of the reads go to warn. Every git call runs under ctx,
+// and an instance is kept when ctx ends first.
 func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobsRoot func() (string, error), warn io.Writer) (verdict removal.Verdict, unasked string) {
 	keep := func(reason string) (removal.Verdict, string) { return removal.Verdict{}, reason }
 
@@ -79,10 +91,24 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	} else if err != nil {
 		return keep("its instance can't be read: " + err.Error())
 	}
-	if !u.JustCreated {
-		if why := HeldByProgram(workspaceRoot, u.InstancePath, time.Now()); why.Reason != "" {
-			return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}, ""
+	jobsRoot = sync.OnceValues(jobsRoot)
+	hold := func() KeepWhy {
+		switch {
+		case u.JustCreated:
+			return KeepWhy{}
+		case u.RegisteredOnly:
+			return HeldByProgram(workspaceRoot, u.InstancePath, time.Now())
 		}
+		jobsDir, err := jobsRoot()
+		if err != nil {
+			jobsDir = ""
+		}
+		return OpenHold(OpenQuestion{Root: workspaceRoot, Instance: u.InstancePath, JobsDir: jobsDir, Now: time.Now()})
+	}
+	// Whether a session is open that can't be told here is asked again after the
+	// rule, so the rule's own reasons, which may say what is wrong, come first.
+	if why := hold(); why.Reason != "" && !strings.HasPrefix(why.Reason, sessionhold.ReasonOpenElsewhereUnknown) {
+		return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}, ""
 	}
 
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
@@ -98,14 +124,16 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	// then keeps, as before. The session facts read it only to tell a deleted
 	// Claude Code session, so with no session named an unresolved root reads
 	// no session as deleted, which can only keep more.
-	jobsDir, jobDir, factsJobsDir := "", "", ""
-	if root, err := jobsRoot(); err == nil {
-		factsJobsDir = root
-	} else if u.SessionID != "" {
-		return keep(JobsRootReason(err))
+	jobsRootDir, jobsErr := jobsRoot()
+	if jobsErr != nil {
+		jobsRootDir = ""
 	}
+	jobsDir, jobDir := "", ""
 	if u.SessionID != "" {
-		jobsDir, jobDir = factsJobsDir, JobDirFor(factsJobsDir, u.SessionID)
+		if jobsErr != nil {
+			return keep(JobsRootReason(jobsErr))
+		}
+		jobsDir, jobDir = jobsRootDir, JobDirFor(jobsRootDir, u.SessionID)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, PassDeadline)
@@ -117,7 +145,7 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	var sessions []removal.SessionFacts
 	if !u.JustCreated || !storeDamaged(workspaceRoot) {
 		var read bool
-		sessions, read = UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, warn)
+		sessions, read = UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, jobsRootDir, now, warn)
 		if !read {
 			return keep("its sessions' facts could not be read")
 		}
@@ -148,12 +176,10 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	// launch rollbacks included.
 	unit.ReviewHeads, unit.ReviewHeadsErr = LoadReviewHeads(workspaceRoot, u.InstancePath)
 	verdict = judgeByRuleFunc(ctx, unit, policy)
-	if !u.JustCreated {
-		// Judging takes a while, and a program that hosts Claude Code can have
-		// begun to hold a session in the instance meanwhile.
-		if why := HeldByProgram(workspaceRoot, u.InstancePath, time.Now()); why.Reason != "" {
-			verdict = keptByHold(verdict, why)
-		}
+	// Judging takes a while, and a program can have opened a session of the
+	// instance meanwhile.
+	if why := hold(); why.Reason != "" {
+		verdict = keptByHold(verdict, why)
 	}
 	return verdict, ""
 }

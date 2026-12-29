@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// readProcCommandOS reads the first two words from /proc/<pid>/cmdline and
+// readProcWordsOS reads the first n words from /proc/<pid>/cmdline and
 // the program from the exe link, read and never followed. A link that can't be
 // read leaves the program out, so the label takes the first word instead.
-func readProcCommandOS(pid int) (exe string, argv []string, err error) {
+func readProcWordsOS(pid, n int) (exe string, argv []string, err error) {
 	if pid <= 0 {
 		return "", nil, ErrNoProcess
 	}
@@ -22,5 +22,5 @@ func readProcCommandOS(pid int) (exe string, argv []string, err error) {
 	if target, err := procReadlink(filepath.Join(dir, "exe")); err == nil {
 		exe = strings.TrimSuffix(target, " (deleted)")
 	}
-	return exe, parseCmdline(cmdline), nil
+	return exe, parseCmdlineWords(cmdline, n), nil
 }

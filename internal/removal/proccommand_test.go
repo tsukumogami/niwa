@@ -210,3 +210,54 @@ func TestProcessCommandIsEmptyWhenTheProcessCantBeRead(t *testing.T) {
 		t.Errorf("label = %q, want %q", got, "tool run")
 	}
 }
+
+// A terminal attached to a job is `claude attach <short>` and nothing else.
+func TestAttachedToWantsTheThreeWords(t *testing.T) {
+	const short = "a1b2c3d4"
+	for name, tc := range map[string]struct {
+		exe  string
+		argv []string
+		err  error
+		want bool
+	}{
+		"attached":                      {"/opt/claude/versions/2.1.0", []string{"claude", "attach", short}, nil, true},
+		"by its full path":              {"", []string{"/home/me/.local/bin/claude", "attach", short}, nil, true},
+		"started under another name":    {"/usr/bin/claude", []string{"cc", "attach", short}, nil, true},
+		"another job":                   {"/usr/bin/claude", []string{"claude", "attach", "ffffffff"}, nil, false},
+		"a longer id":                   {"/usr/bin/claude", []string{"claude", "attach", short + "0"}, nil, false},
+		"a flag before the id":          {"/usr/bin/claude", []string{"claude", "attach", "--x"}, nil, false},
+		"the words as somebody's input": {"/usr/bin/claude", []string{"claude", "claude attach " + short}, nil, false},
+		"another program":               {"/usr/bin/tail", []string{"tail", "attach", short}, nil, false},
+		"cut short":                     {"/usr/bin/claude", []string{"claude", "attach"}, nil, false},
+		"can't be read":                 {"/usr/bin/claude", []string{"claude", "attach", short}, errors.New("no"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			real := readProcWords
+			t.Cleanup(func() { readProcWords = real })
+			readProcWords = func(pid, n int) (string, []string, error) {
+				if pid != 42 || n != 3 {
+					t.Errorf("read %d words of process %d", n, pid)
+				}
+				return tc.exe, tc.argv, tc.err
+			}
+			if got := AttachedTo(42, short); got != tc.want {
+				t.Errorf("AttachedTo = %v, want %v", got, tc.want)
+			}
+			if AttachedTo(42, "") {
+				t.Error("attached to no job")
+			}
+		})
+	}
+}
+
+func TestTheThirdWordOfACommandLine(t *testing.T) {
+	want := []string{"claude", "attach", "a1b2c3d4"}
+	if got := parseCmdlineWords([]byte("claude\x00attach\x00a1b2c3d4\x00more\x00"), 3); !reflect.DeepEqual(got, want) {
+		t.Errorf("from /proc: %q", got)
+	}
+	buf := procArgs2("/usr/bin/claude", append([]string{}, append(want, "more")...), []string{"HOME=/x"}, 0)
+	exe, got, err := parseProcArgs2Words(buf, 3)
+	if err != nil || exe != "/usr/bin/claude" || !reflect.DeepEqual(got, want) {
+		t.Errorf("from the sysctl: %q, %q, %v", exe, got, err)
+	}
+}

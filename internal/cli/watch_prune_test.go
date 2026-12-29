@@ -160,6 +160,7 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 	for _, failing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "succeeds", true: "fails"}[failing], func(t *testing.T) {
 			root := setupDispatchWorkspace(t)
+			lockTestHome(t) // other tests leave job entries in the shared home
 			makeJobsDir(t)
 			command, logPath := onReapLogCommand(t)
 			if failing {
@@ -209,6 +210,7 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 // a failed run keeps it.
 func TestPruneStagedRecords_OnReapUsesMapping(t *testing.T) {
 	root := setupDispatchWorkspace(t)
+	lockTestHome(t) // other tests leave job entries in the shared home
 	makeJobsDir(t)
 	appendOnReapConfig(t, root, `command = "exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: "/inst/gone", DispatchID: onReapDispatchID, Ephemeral: true})

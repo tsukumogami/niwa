@@ -88,6 +88,13 @@ func (c *cut) laterCut(t *testing.T, after time.Duration) string {
 	return c.prompt(t, "prompt-2", at) + c.answer(t, "call-2", at.Add(time.Second), call)
 }
 
+// keepAlive is a scheduled prompt that was answered, eleven hours after the stop.
+func (c *cut) keepAlive(t *testing.T) string {
+	at := c.stopped.Add(11 * time.Hour)
+	return strings.ReplaceAll(c.prompt(t, "prompt-3", at), `"human"`, `"scheduled"`) +
+		c.answer(t, "answer-3", at.Add(time.Minute), map[string]any{"type": "text", "text": "done"})
+}
+
 func (c *cut) pending() *observe.PendingWake {
 	return &observe.PendingWake{StoppedAt: c.stopped, TurnID: "call-1"}
 }
@@ -142,6 +149,8 @@ const (
 	gaveUp   = "gave up on waking it"
 	turnOpen = "whether it has had a turn since can't be told"
 	cutOff   = "whether the turn it has had since ran to its end can't be told"
+	noTurn   = "niwa began to act on it, and no turn since shows that it went on"
+	unsure   = "niwa tried to stop it in the middle of its work, and whether the stop took effect can't be told"
 )
 
 // Each case is one state of the watcher's records and of the transcript. The
@@ -159,6 +168,27 @@ func TestOwedWakes(t *testing.T) {
 	dropped := func(t *testing.T, c *cut, more ...string) {
 		c.transcript(t, c.w.Stopped.ID, more...)
 		c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped()})
+	}
+	unproven := func(t *testing.T, c *cut, turnID string, more ...string) {
+		c.transcript(t, c.w.Stopped.ID, more...)
+		d := c.dropped()
+		d.Why, d.TurnID = "turn-unproven", turnID
+		c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
+	}
+	unconfirmed := func(t *testing.T, c *cut, given bool, more ...string) {
+		c.transcript(t, c.w.Stopped.ID, more...)
+		st := observe.UnstickState{PendingWake: c.pending()}
+		st.PendingWake.UnconfirmedStop = true
+		if given {
+			st = observe.UnstickState{DroppedWake: c.dropped()}
+			st.DroppedWake.UnconfirmedStop = true
+		}
+		c.state(t, c.w.Stopped.ID, st)
+	}
+	// secondTurn is a prompt and its answer, fourteen hours after the stop.
+	secondTurn := func(t *testing.T, c *cut) string {
+		at := c.stopped.Add(14 * time.Hour)
+		return c.prompt(t, "prompt-3", at) + c.answer(t, "answer-3", at.Add(time.Minute), map[string]any{"type": "text", "text": "done"})
 	}
 	noPrompt := func(t *testing.T, c *cut) string {
 		return c.answer(t, "answer-2", c.stopped.Add(time.Hour), map[string]any{"type": "text", "text": "done"})
@@ -206,10 +236,65 @@ func TestOwedWakes(t *testing.T) {
 			d.Why = "brand-new"
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
 		}, gaveUp},
+		// After an act whose outcome was lost, the watcher drops the wake it can't
+		// show to be owed.
+		"a dropped wake whose turn wasn't shown": {func(t *testing.T, c *cut) {
+			unproven(t, c, "call-1")
+		}, noTurn},
+		"a dropped wake whose turn wasn't shown, a turn since": {func(t *testing.T, c *cut) {
+			unproven(t, c, "call-1", c.laterTurn(t))
+		}, ""},
+		"a dropped wake whose turn wasn't shown, an open line since": {func(t *testing.T, c *cut) {
+			unproven(t, c, "call-1", noPrompt(t, c))
+		}, "began to act on it, and " + turnOpen},
+		"a dropped wake whose turn wasn't shown, with no turn id, the turn since cut off": {func(t *testing.T, c *cut) {
+			unproven(t, c, "", c.laterCut(t, 10*time.Hour))
+		}, "began to act on it, and " + cutOff},
+
+		// A stop that wasn't seen to settle.
+		"an owed wake, the stop unconfirmed":                 {func(t *testing.T, c *cut) { unconfirmed(t, c, false) }, unsure},
+		"an owed wake, the stop unconfirmed, a turn since":   {func(t *testing.T, c *cut) { unconfirmed(t, c, false, c.laterTurn(t)) }, ""},
+		"an owed wake, the stop unconfirmed, an open line":   {func(t *testing.T, c *cut) { unconfirmed(t, c, false, noPrompt(t, c)) }, unsure},
+		"a dropped wake, the stop unconfirmed":               {func(t *testing.T, c *cut) { unconfirmed(t, c, true) }, unsure},
+		"a dropped wake, the stop unconfirmed, a turn since": {func(t *testing.T, c *cut) { unconfirmed(t, c, true, c.laterTurn(t)) }, ""},
+		"a dropped wake, the stop unconfirmed, an open line": {func(t *testing.T, c *cut) { unconfirmed(t, c, true, noPrompt(t, c)) }, unsure},
+		"a dropped wake whose turn wasn't shown, the stop unconfirmed": {func(t *testing.T, c *cut) {
+			d := c.dropped()
+			d.Why, d.UnconfirmedStop = "turn-unproven", true
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
+		}, unsure},
 		"a dropped wake of a year ago": {func(t *testing.T, c *cut) {
 			c.stopped = c.stopped.Add(-365 * 24 * time.Hour)
 			dropped(t, c)
 		}, gaveUp},
+		// Both at once: the instance goes only when each is over.
+		"an owed wake over, a dropped one counts": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
+			d := c.dropped()
+			d.StoppedAt, d.TurnID = c.stopped.Add(12*time.Hour), "answer-2"
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending(), DroppedWake: d})
+		}, gaveUp},
+		"an owed wake and a later dropped one, both over": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t), secondTurn(t, c))
+			d := c.dropped()
+			d.StoppedAt, d.TurnID = c.stopped.Add(12*time.Hour), "answer-2"
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending(), DroppedWake: d})
+		}, ""},
+		"a dropped wake and a later owed one, its stop unconfirmed, both over": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t), secondTurn(t, c))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped(),
+				PendingWake: &observe.PendingWake{StoppedAt: c.stopped.Add(12 * time.Hour), TurnID: "answer-2", UnconfirmedStop: true}})
+		}, ""},
+		"a dropped wake counts, an owed one's stop unconfirmed": {func(t *testing.T, c *cut) {
+			p := c.pending()
+			p.StoppedAt, p.UnconfirmedStop = c.stopped.Add(12*time.Hour), true
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: p, DroppedWake: c.dropped()})
+		}, gaveUp},
+		"a dropped wake over, an owed one's stop unconfirmed": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped(),
+				PendingWake: &observe.PendingWake{StoppedAt: c.stopped.Add(12 * time.Hour), TurnID: "answer-2", UnconfirmedStop: true}})
+		}, unsure},
 		"a dropped wake over, an owed one counts": {func(t *testing.T, c *cut) {
 			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped(),
@@ -338,7 +423,7 @@ func TestOwedWakes(t *testing.T) {
 				return
 			}
 			class := removal.KeepHeld
-			if k.want != owes && k.want != gaveUp {
+			if k.want != owes && k.want != gaveUp && k.want != noTurn {
 				class = removal.KeepCouldNotCheck
 			}
 			if len(keeps) != 1 || keeps[0].Class != class || !strings.Contains(keeps[0].Evidence, k.want) {

@@ -274,14 +274,14 @@ func TestWatchBuildCache_OnlyARealFolderIsLetGo(t *testing.T) {
 // A process still running in the cache folder keeps the instance, as one
 // anywhere else in it does.
 func TestWatchBuildCache_ARunningProcessInItKeeps(t *testing.T) {
-	setHookWait(t, 300*time.Millisecond)
+	setDiscardWait(t, 300*time.Millisecond)
 	d, rec := stagedReview(t)
 	writeTestFile(t, filepath.Join(rec.InstancePath, cacheEntryRel), "x")
 	pid := hookIn(t, filepath.Join(rec.InstancePath, buildCacheName), time.Minute)
 
 	out, err := runDiscard(t, "github", true, "")
-	if err == nil || !strings.Contains(out, "the removal rule kept its instance") || !strings.Contains(out, fmt.Sprintf("pid %d", pid)) {
-		t.Errorf("discard: %v; want the instance kept for pid %d\n%s", err, pid, out)
+	if err == nil || !strings.Contains(out, fmt.Sprintf("process %d works in %s of the instance", pid, buildCacheName)) {
+		t.Errorf("discard: %v; want the instance kept for process %d\n%s", err, pid, out)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) || !slices.Equal(d.stagedNumbers(t), []int{1}) {
 		t.Errorf("destroyed %v, staged %v; want the review kept", *d.destroyed, d.stagedNumbers(t))
@@ -338,6 +338,26 @@ func TestWatchBuildCache_OpenOfAReviewWhoseSessionIsGone(t *testing.T) {
 	}
 	if !pathGone(rec.InstancePath) || len(d.stagedNumbers(t)) != 0 {
 		t.Errorf("instance gone %v, staged %v; want both gone\n%s", pathGone(rec.InstancePath), d.stagedNumbers(t), out.String())
+	}
+}
+
+// A review that holds only the cache folder stays whole while another program
+// has its session open or niwa can't tell, and the next pass after that takes it.
+func TestWatchBuildCache_AReviewOpenElsewhereStays(t *testing.T) {
+	for state, word := range openStates {
+		t.Run(state, func(t *testing.T) {
+			p := newOpenReviews(t)
+			writeTestFile(t, filepath.Join(p.held.InstancePath, cacheEntryRel), "x")
+			holder := openedBy(t, state, p.jobsDir, p.held.SessionID)
+			said := p.prune(t, p.held)
+			p.assertWhole(t, p.held, said)
+			assertKeptOpen(t, said, word)
+			if !exists(filepath.Join(p.held.InstancePath, cacheEntryRel)) {
+				t.Errorf("the cache of a session in use was emptied\n%s", said)
+			}
+			holder.End()
+			p.assertCleared(t, p.held, p.prune(t, p.held))
+		})
 	}
 }
 

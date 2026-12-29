@@ -299,8 +299,9 @@ registers itself later adds a source and changes nothing else (Decision 3).
   `force_overrides` on `Refusal` and `Blocker`. `WatchDiscardReview` gets both members.
 - **`internal/sessionlist`** and the exported `Session`: the listing's member and
   the library's fields.
-- **`internal/removal`**: one new fact on `Unit`, read by `checkLiveness` and by the
-  trim.
+- **`internal/removalpass`**: `OpenHold`, which every pass calls before its first step
+  and again right before the delete. `internal/removal` gets no new fact on `Unit`: a
+  fact is read once, and the second question needs a fresh read.
 - **`internal/testutil`**: a holder stand-in, a process that writes its own record
   with a given session, kind and entry point and works in a given folder.
   `claudestub` learns to list a second row, in either order.
@@ -402,7 +403,8 @@ A command that acts on a folder has to know its sessions. Most have a session ma
 session `niwa watch` staged for a document has none, and only its staged record names it.
 So a function in `internal/removalpass`, beside `ReadReviewKeeps` and comparing paths as
 it does, returns the Claude Code sessions of every mapping and every staged record that
-name the folder. The removals and decide use it. The listing, the library and commands
+name the folder. It reads launch records too: a dispatched instance whose mapping is lost
+still has one, and it names the session. The removals and decide use it. The listing, the library and commands
 that take one session ask about that session.
 
 Some staged records don't give an id:
@@ -416,8 +418,8 @@ Some staged records don't give an id:
   session in its folder and no process works there, as it does today. A person
   names the review, so discard goes on. Before it removes anything or asks its question, it
   prints on standard error that niwa can't tell whether a program working elsewhere has the
-  session open. It sets the new fact on its removal `Unit` to not held for this case only,
-  since `checkLiveness` would otherwise keep the review. For a document's record the way
+  session open. It asks the removal rule about registered holds only for this case, since
+  the question about processes would otherwise keep the review. For a document's record the way
   out is `niwa destroy --force`.
 
   Only the review's own missing id is excused. Discard still refuses when a session mapping
@@ -425,6 +427,13 @@ Some staged records don't give an id:
   `otherSessionsWhy` does today. It also asks `ForRemoval` about each session that the
   function above returns for the folder, listed or not, at both of its reads. When one of
   them is held or undecided, the review is kept, with that session's id and its reason word.
+- Where Claude Code keeps no `sessions` folder, every answer is can't tell, and a review's
+  record could never be cleared. So a person's `niwa watch discard` goes on for a record
+  whose instance is gone, when the job folder could be read, no entry in it is the
+  session's, every entry in it can be used, the `sessions` folder is absent, and no hold,
+  no record of another session and no wake owed keeps it. It asks before the first change
+  and again before the record goes, and says that it went on. While the instance is there
+  it refuses, and a pass never does this. The way out is `niwa stop`, `niwa destroy`, then discard.
 - A record that can't be read or decoded, or whose instance path is missing, relative or
   can't be resolved, may name any folder. So may one in a record folder that can't be
   listed. Each folder is then can't tell when no mapping and no good record names it, and
@@ -532,7 +541,8 @@ that a reader decides on `state` alone. It gives readers four more rules:
 For an entry whose name isn't a process id, the cause is `record-unusable` and
 `record_pid` is left out. The text then says that a file in Claude Code's `sessions` folder
 has a name niwa doesn't know, and that moving any `.json` file whose name isn't a number out
-of that folder clears it. It doesn't print the name.
+of that folder clears it. The line a pass prints when it keeps something names the file,
+made safe to print, so that a person knows which one to move.
 
 On a refusal, and in the documents of `niwa stop` and `niwa watch discard`, the member also
 has `session_id`, the id of the session it's about. A folder can have several sessions, and
@@ -638,11 +648,11 @@ destroy, reset, cleanup, retire, watch discard, review discard and worktree swee
 | Path | First asks | Asks again |
 |---|---|---|
 | `niwa sessions`, library | building the rows, once a call | no change to guard |
-| reap, pass before a launch, `--verdict-only` | once a pass; `checkLiveness` and the trim read it from `Unit` | last in `actReap`'s `BeginRemoval` callback, beside `lastCheck`; in `trimTree`, after its gate and right before `TrimTreeFunc` |
+| reap, pass before a launch, `--verdict-only` | once a pass, before the removal rule and before the trim | last in `actReap`'s `BeginRemoval` callback, beside `lastCheck`; in `trimTree`, after its gate and right before `TrimTreeFunc` |
 | destroy, `--workspace`, reset | a step of its own ahead of `RemovalPrelude`, `refuseStillNeeded` and `endResetSessions` | before the first delete |
 | cleanup | a step of its own ahead of `RemovalPrelude` | in its `BeginRemoval` callback, and before `claude rm` when there is a job entry |
 | retire | before the mark is written | the removal's own reads; a refusal there takes the mark back |
-| watch discard | ahead of `RemovalPrelude` and `removeSession` | before the delete |
+| watch discard | ahead of `RemovalPrelude` and `removeSession` | right before `claude rm`, and right before the instance goes |
 | `niwa watch decide` (changed separately) | in `run()`, before it clears an unfinished `decided/` or exports anything, and so before `stop()` | once niwa's worker has exited after `claude stop`, before each round of kills, and once more when no process is left, before anything is copied or recorded |
 | `niwa watch open` (changed separately) | with its other checks, under the lock, for a document and for a pull request | right before `watchOpenAttachFunc`, at both calls |
 | `niwa watch` pass: a decision its record doesn't have yet (changed separately) | in `pruneStagedDocument`, once the job entry is found gone | right before `removeDocumentLive` |
@@ -658,6 +668,11 @@ destroy, reset, cleanup, retire, watch discard, review discard and worktree swee
 
 Some of these need care.
 
+- **`niwa watch discard` waits before it asks again.** The session it stopped can have
+  processes that still write. Before each of its two deletes it waits for them, up to ten
+  seconds for both together, then asks the removal rule, and last who has the session
+  open. A process it can't tie to the session keeps the review without a wait.
+  `SettleSession` in `internal/removalpass` is that wait and both questions.
 - **Retask, resume and watch discard** keep the calls the fix for
   tsukumogami/niwa#1696 made. `sessionOpenElsewhere` stops reading rows. It returns
   this design's three-way answer in place of its boolean, from a fresh read at each
@@ -744,17 +759,19 @@ Some of these need care.
   retask's second read, so one more read follows that command. It comes before
   `takeSlot` and the claim, so a refusal has neither to undo. The two other hooks that
   clear a review's wait before a turn ask at the same point.
-- **Every builder of a removal `Unit`** sets the new fact, those that go through
-  `rollbackUnit` included. Its zero value is can't tell, so a missed one would keep a
-  failed dispatch's folder.
+- **The rollback rule** asks unless its caller says that it made the instance in this same
+  run. Such an instance has no other session, and asking could keep a failed dispatch's
+  folder.
 - **`niwa discard`** removes nothing itself. It writes a record that a later reap
   reads, and that reap asks.
+- **A record whose folder is already gone** is still asked about before a pass settles it:
+  its session can be open, and the folder may only be on a disk that isn't mounted. The
+  record goes once nobody has the session open.
 - **What doesn't ask, and why.** The cleanup of dispatch leftovers
   (`SelectBackstopTargets`) takes instances no session mapping names. When a staged record
   names one, or one that can't be used may, the pass's read decides as for any other.
   Otherwise there is no session to ask about, and it keeps its own checks. Destroying a workspace that has no
-  instance has no session either. Settling a mapping whose folder is already gone deletes
-  no folder. When `niwa resume` can't finish restoring a destroyed instance, it removes only
+  instance has no session either. When `niwa resume` can't finish restoring a destroyed instance, it removes only
   what it had just restored. `niwa worktree attach` would resume a conversation, but nothing in niwa
   records one for it, so it refuses before it starts.
 - **`niwa workspace retry` doesn't ask.** It clones one missing repository into a folder that
@@ -842,8 +859,9 @@ that `cleanup` and `reset` already use.
 **Cost.** A trial of these steps over 50 live and 500 ended records took 1.6 ms
 median and 27 ms at worst in 200 runs on a Mac. It listed the folder, checked 550
 processes and opened 50 files. A pass or command makes one such read for all its
-sessions. A reap makes one more for each removal, and any other removal or a trim at
-most two. A wake makes at most four more for each attempt, so waking eight sessions
+sessions. A reap makes one more for each removal, and a trim or a removal a person asks for at
+most two. A `niwa watch` pass makes one for each staged record it looks at, and up to four
+for a review it discards. A wake makes at most four more for each attempt, so waking eight sessions
 adds 32 reads, or about 50 ms at that median. The package's own benchmark, which also
 reads 50 job entries and more about each process, has a median of about 14 ms on a busy
 Linux machine. On macOS an unusable record that names
@@ -1040,9 +1058,6 @@ Deliverables:
   `authority_change.go` and the unasked paths in `internal/cli`
 - `internal/removalpass`, `internal/removal`, `internal/observe`
 - a new guide, `docs/guides/held-sessions.md`
-
-The new fact on `Unit` and every builder that sets it land in one change. Read before
-the builders set it, its zero value would keep every unit.
 
 Between this phase and the next, `niwa retire` on a held session keeps the folder,
 because the removal it starts now asks, but it leaves its mark and runs the workspace's on-reap

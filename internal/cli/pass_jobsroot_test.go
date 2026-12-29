@@ -24,6 +24,7 @@ func configDirHome(t *testing.T) (home, cfg string) {
 	if err := os.Mkdir(filepath.Join(cfg, "jobs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	makeSessionsDir(t, filepath.Join(cfg, "jobs"))
 	return home, cfg
 }
 

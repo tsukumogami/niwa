@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -634,6 +635,67 @@ func TestAMarkedSessionGoesWhenItsInstanceIsRetaken(t *testing.T) {
 			}
 			if len(asked) != 1 || asked[0].SessionID != sessA || asked[0].Instance != instance {
 				t.Fatalf("asked about %+v, want sessA once", asked)
+			}
+		})
+	}
+}
+
+// With the marker's own instance gone or retaken, another one of the session's
+// decides, and one nobody can tell about counts as there. It is asked about
+// only when the state holds something open or can't be read. A state that can't
+// be read is reported only when the session is kept.
+func TestAnotherInstanceKeepsTheSession(t *testing.T) {
+	const unreadState, untold = "the unstick state of session", "couldn't look at it"
+	for name, c := range map[string]struct {
+		retaken bool
+		state   string
+		there   bool
+		err     error
+		kept    bool
+		logs    []string
+	}{
+		"gone, another there":                      {there: true, kept: true},
+		"retaken, another there":                   {retaken: true, there: true, kept: true},
+		"gone, no other":                           {},
+		"retaken, no other":                        {retaken: true},
+		"gone, nobody can tell":                    {err: errors.New(untold), kept: true, logs: []string{untold}},
+		"an unreadable state, another there":       {state: "{", there: true, kept: true, logs: []string{unreadState}},
+		"an unreadable state, no other":            {state: "{"},
+		"an unreadable state, and nobody can tell": {state: "{", err: errors.New(untold), kept: true, logs: []string{untold, unreadState}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, instance := newMarkHarness(t, delivered)
+			var log strings.Builder
+			asked := 0
+			h.w.cfg.Log = &log
+			h.w.cfg.InstanceRetaken = func(Marker) bool { return c.retaken }
+			h.w.cfg.OtherInstance = func(Marker) (bool, error) { asked++; return c.there, c.err }
+			m := Marker{SessionID: sessA, Instance: instance}
+			if !c.retaken {
+				if err := os.Remove(instance); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.seed(t, UnstickState{Attempts: 1})
+			if h.w.keepsWatching(m) || asked != 0 {
+				t.Fatalf("a session with nothing open was kept or asked about (%d times)", asked)
+			}
+			h.seed(t, UnstickState{PendingWake: owed()})
+			if c.state != "" {
+				seedFile(t, h.home, sessA+".json", c.state)
+			}
+			for range 2 {
+				if got := h.w.keepsWatching(m); got != c.kept {
+					t.Fatalf("kept %v, want %v", got, c.kept)
+				}
+			}
+			if got := strings.Count(log.String(), "\n"); got != len(c.logs) {
+				t.Errorf("%d log lines, want %d: %q", got, len(c.logs), log.String())
+			}
+			for _, want := range c.logs {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("log = %q, want %q in it", log.String(), want)
+				}
 			}
 		})
 	}
