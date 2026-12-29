@@ -704,6 +704,20 @@ func Pending(rec Record) int {
 	return 0
 }
 
+// UntoldChanges is Pending for a reader that has to tell none from not known.
+// known is false when rec can't say: its change member can't be read, it is of
+// a later schema version, or it has more changes marked as told than it has
+// changes. rec has to be a record that was read: a zero one reads as none.
+func UntoldChanges(rec Record) (n int, known bool) {
+	if rec.NewerVersion != "" || rec.ChangeUnreadable {
+		return 0, false
+	}
+	if rec.Change != nil && rec.Change.Noticed > NoticeTotal(rec) {
+		return 0, false
+	}
+	return Pending(rec), true
+}
+
 // Notice is the text that tells the session of every pending change, or ""
 // when none is pending. It is rebuilt from the record each time and never
 // stored: the roles, the authorities held now, the level, and each change

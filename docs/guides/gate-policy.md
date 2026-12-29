@@ -2665,7 +2665,10 @@ It must be present, a string and not empty. The other key may appear only
 with the same value; present with a different one, or as anything but a
 string, it's a payload failure, so a decoy can't be checked in place of the
 path the tool writes. Other keys Claude Code adds (`transcript_path`,
-`hook_event_name` and the like) are ignored.
+`hook_event_name` and the like) are ignored, except `agent_id`. It decides
+whether the call's permission mode is kept (below), and whether the call's entry
+in the [step record](#the-step-record) says that it came from an agent inside the
+session. It never changes the verdict.
 
 `-C` names a directory in the instance the hook is installed in. Pass the
 hook script's own directory: the instance comes from there, never from the
@@ -2689,6 +2692,27 @@ in charge. A `deny` should become exit 2, which blocks even under
 `bypassPermissions`. Exit 0 with a document is the only success; exit 2 with
 nothing on stdout is a usage error or a bad `-C`. Fields may be added later
 without changing the schema string.
+
+In a dispatched instance the hook also keeps the session's `permission_mode`,
+which `niwa dispatch` holds the session's workers to (see [A mode switched while
+the session
+runs](dispatch-permission-mode.md#a-mode-switched-while-the-session-runs)). It
+does so after the verdict is printed, writes only when the mode has changed or an
+earlier change was missed, and waits at most 100 ms for this and the call's entry
+in the [step record](#the-step-record) together. A write that fails or takes
+longer changes nothing about the verdict. A payload that names no mode isn't
+counted, and neither is one that carries `agent_id`, as a subagent's does. The mode
+is recorded in `.niwa-launch/running-mode/` under the workspace root. The file for
+the id niwa has on record for the session goes when the instance is removed. One
+that no launch record names is removed by `niwa reap` 30 days after its last
+change, unless a program holds the session. That is, for example, the file for the
+new id when Claude Code alone resumed the session under one, and for the old id
+when `niwa resume` moved the session to a new one. None is removed that way while
+niwa can't read one of the launch records, while one names no valid session, or while a file
+beside them has a name that is no dispatch's. Folders there, and files whose names
+end in `.tmp`, don't count. Nor is any removed while niwa can't list the records of
+the programs that hold sessions, or can't read one of those records whose file name
+is no session id.
 
 ### The path a refusal shows
 

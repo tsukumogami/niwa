@@ -239,6 +239,12 @@ func TestOwedWakes(t *testing.T) {
 				return sources.TurnEndUnreadable, errors.New("made up")
 			})
 		}, cutOff},
+		// The interrupted turn began before the act, so nothing says one ran since.
+		"an act left open, the turn before it interrupted since": {func(t *testing.T, c *cut) {
+			marker := strings.Replace(c.prompt(t, "marker-1", c.stopped.Add(time.Second)), "do the task", "[Request interrupted by user for tool use]", 1)
+			c.transcript(t, c.w.Stopped.ID, marker)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{InFlight: c.stopped})
+		}, "began to act on it, and " + turnOpen},
 
 		// An act left open beside the wake or the mark of an earlier stop.
 		"an act left open beside an owed wake, the turn since cut off": {func(t *testing.T, c *cut) {
