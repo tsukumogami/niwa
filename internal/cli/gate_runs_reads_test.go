@@ -239,12 +239,13 @@ func TestGateHookLatePayloadShortensTheLookup(t *testing.T) {
 	wantVerdict(t, rerunJobCmd, doc, gate.VerdictDeny, "unresolved (run-time-limit)")
 }
 
-// A run's re-run and a dispatch take one round trip: with 600 ms per read,
-// two reads made one after the other are past the budget. A command that ran
-// out of time on a busy machine has three tries.
+// A run's re-run and a dispatch take one round trip: each of their reads is
+// answered only once all of them have started, so two made one after the other
+// get no answer (see TestGateHookJobRerunReadsInTwoRoundTrips).
 func TestGateHookRunAndDispatchReadInOneRoundTrip(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
+	setRunLookup(t, roundTripBudget, gateRunLookupMax)
 	for _, tc := range []struct {
 		name string
 		want []string
@@ -252,16 +253,24 @@ func TestGateHookRunAndDispatchReadInOneRoundTrip(t *testing.T) {
 		{"CI", []string{gate.VerdictNone}},
 		{"Prepare Release", []string{gate.VerdictDeny, "release-workflow", "cut-release"}},
 	} {
-		stubGHReplies(t, workflowReplies(ciFile, tc.name).slowed("0.6"))
 		for _, f := range lookupForms {
 			if slices.Contains(f.reads, "job") {
 				continue
 			}
-			doc := bash(t, inst, showSessionA, f.cmd, "bypassPermissions")
-			for try := 1; try < 3 && strings.Contains(doc.Reason, "(run-time-limit)"); try++ {
-				doc = bash(t, inst, showSessionA, f.cmd, "bypassPermissions")
+			reads := []string{"workflow", "file"}
+			if slices.Contains(f.reads, "run") {
+				reads = []string{"run", "run-jobs", "list"}
 			}
-			wantVerdict(t, tc.name+": "+f.cmd, doc, tc.want[0], tc.want[1:]...)
+			stubGHReplies(t, workflowReplies(ciFile, tc.name).together(reads...))
+			resetGHCalls(t)
+			wantVerdict(t, tc.name+": "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"), tc.want[0], tc.want[1:]...)
+			if calls := ghCalls(t); len(calls) != len(reads) {
+				t.Errorf("%s: %s: gh calls %q, want one each for %q", tc.name, f.cmd, calls, reads)
+			}
+			if t.Failed() {
+				// The other commands would each wait out the budget too.
+				return
+			}
 		}
 	}
 }

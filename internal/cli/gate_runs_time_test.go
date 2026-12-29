@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -21,6 +22,8 @@ type ghReply struct {
 	// missing answers as gh does for a 404: GitHub's error on stdout, gh's
 	// own on stderr, and exit 1.
 	missing bool
+	// after holds the answer back until each of these reads has started.
+	after []string
 }
 
 // ghReplies is a stand-in's answer to each read the lookup can make, by the
@@ -81,6 +84,19 @@ func (r ghReplies) slowed(delay string) ghReplies {
 	return out
 }
 
+// together is r with each of reads answered only once all of them have
+// started, so a lookup that waits for one before it starts another gets no
+// answer.
+func (r ghReplies) together(reads ...string) ghReplies {
+	out := r
+	for _, read := range reads {
+		v := r[read]
+		v.after = reads
+		out = out.with(read, v)
+	}
+	return out
+}
+
 // with is r with one read answered by v.
 func (r ghReplies) with(read string, v ghReply) ghReplies {
 	out := ghReplies{read: v}
@@ -93,8 +109,9 @@ func (r ghReplies) with(read string, v ghReply) ghReplies {
 }
 
 // stubGHReplies writes a gh that answers with r into the stub-bin directory
-// gateTestEnv puts on PATH. It logs its arguments to $HOME/gh-calls, and
-// exits 1 on a read r doesn't name.
+// gateTestEnv puts on PATH. It logs its arguments to $HOME/gh-calls, marks the
+// read as started with $HOME/started-<read>, and exits 1 on a read r doesn't
+// name. Marks an earlier stand-in left are removed.
 func stubGHReplies(t *testing.T, r ghReplies) {
 	t.Helper()
 	var b strings.Builder
@@ -105,7 +122,13 @@ func stubGHReplies(t *testing.T, r ghReplies) {
 			// A later, wider pattern would match it.
 			v.fail = true
 		}
-		b.WriteString(read.pattern + ")\n")
+		if err := os.Remove(filepath.Join(os.Getenv("HOME"), "started-"+read.name)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		b.WriteString(read.pattern + ")\n: > \"$HOME/started-" + read.name + "\"\n")
+		for _, other := range v.after {
+			b.WriteString("while [ ! -e \"$HOME/started-" + other + "\" ]; do /bin/sleep 0.02; done\n")
+		}
 		if v.hang {
 			b.WriteString("while :; do /bin/sleep 5; done ;;\n")
 			continue
@@ -136,27 +159,58 @@ var jobRerunForms = []string{
 	"gh api -X POST repos/o/r/actions/jobs/77/rerun",
 }
 
-// A job's re-run is decided by its workflow when GitHub takes 400 ms to
-// answer each read, as a re-run by run id is: a CI workflow's is let
-// through, and a release workflow's needs cut-release. The reads leave about
-// 200 ms of the budget, which a busy machine can use up, so a command that ran
-// out of time has three tries. Reads made one after another never fit.
-func TestGateHookJobRerunDecidedAt400msPerRead(t *testing.T) {
+// roundTripBudget is the lookup's budget in a test that counts round trips. A
+// lookup that reads as it should is done long before, on a busy machine too;
+// one that makes its reads one after another waits it out and is refused.
+const roundTripBudget = 30 * time.Second
+
+// A job's re-run is decided by its workflow in two round trips, which the
+// production budget of 1 s fits at 400 ms each: a CI workflow's is let
+// through, and a release workflow's needs cut-release. The job has to be read
+// before its run is known, so the workflow list has to be read beside one of
+// them. The list and the run are each answered only once the other has been
+// asked for, so no order that reads them one after the other gets an answer,
+// and a fourth read would be a third round trip. No machine's speed counts.
+func TestGateHookJobRerunReadsInTwoRoundTrips(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	decide := func(c string) gate.HookDoc {
-		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
-		for try := 1; try < 3 && strings.Contains(doc.Reason, "(run-time-limit)"); try++ {
-			doc = bash(t, inst, showSessionA, c, "bypassPermissions")
+	setRunLookup(t, roundTripBudget, gateRunLookupMax)
+	for _, tc := range []struct {
+		path, name string
+		want       []string
+	}{
+		{".github/workflows/ci.yml", "CI", []string{gate.VerdictNone}},
+		{".github/workflows/cut.yml", "Prepare Release", []string{gate.VerdictDeny, "release-workflow", "cut-release"}},
+	} {
+		for _, c := range jobRerunForms {
+			stubGHReplies(t, workflowReplies(tc.path, tc.name).together("list", "run"))
+			resetGHCalls(t)
+			wantVerdict(t, tc.name+": "+c, bash(t, inst, showSessionA, c, "bypassPermissions"), tc.want[0], tc.want[1:]...)
+			if calls := ghCalls(t); len(calls) != 3 {
+				t.Errorf("%s: %s: gh calls %q, want the job, its run and the list alone", tc.name, c, calls)
+			}
+			if t.Failed() {
+				// The other commands would each wait out the budget too.
+				return
+			}
 		}
-		return doc
 	}
-	stubGHReplies(t, workflowReplies(".github/workflows/ci.yml", "CI").slowed("0.4"))
-	for _, c := range jobRerunForms {
-		wantVerdict(t, "CI: "+c, decide(c), gate.VerdictNone)
+}
+
+// productionRunLookupBudget and productionRunLookupReserve are what the binary
+// runs with, read before any test replaces them (see productionGateWatchdog).
+var (
+	productionRunLookupBudget  = gateRunLookupBudget
+	productionRunLookupReserve = gateRunLookupReserve
+)
+
+// The lookup's production limits, which docs/guides/gate-policy.md gives as
+// numbers. TestGateHookProductionWatchdog pins the watchdog's 1.5 s.
+func TestGateRunLookupProductionLimits(t *testing.T) {
+	if want := time.Second; productionRunLookupBudget != want {
+		t.Errorf("the production lookup budget is %v, want %v", productionRunLookupBudget, want)
 	}
-	stubGHReplies(t, workflowReplies(".github/workflows/cut.yml", "Prepare Release").slowed("0.4"))
-	for _, c := range jobRerunForms {
-		wantVerdict(t, "release: "+c, decide(c), gate.VerdictDeny, "release-workflow", "cut-release")
+	if want := 200 * time.Millisecond; productionRunLookupReserve != want {
+		t.Errorf("the production lookup reserve is %v, want %v", productionRunLookupReserve, want)
 	}
 }

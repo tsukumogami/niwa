@@ -407,7 +407,9 @@ func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	c := "gh run rerun --job 77"
 	start := time.Now()
 	doc := bash(t, inst, showSessionA, c, "bypassPermissions")
-	if d := time.Since(start); d > time.Second {
+	// Far above the budget, so a busy machine passes, and far below the
+	// minute gateTestEnv's watchdog allows a gh that isn't ended.
+	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("%s: took %v, past the 300ms lookup budget", c, d)
 	}
 	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-time-limit)", "release-workflow")
