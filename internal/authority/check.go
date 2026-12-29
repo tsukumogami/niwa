@@ -302,6 +302,12 @@ type CheckDoc struct {
 	// settle. PermissionMode is left out when no launch record was read.
 	PermissionMode       string `json:"permission_mode,omitempty"`
 	PermissionModeSource string `json:"permission_mode_source,omitempty"`
+	// UntoldChanges is how many changes made with niwa authority change the
+	// session hasn't been told about, and UntoldChangesState whether niwa
+	// knows (SetUntoldChanges). UntoldChanges is nil, and left out, unless
+	// the state is UntoldCounted.
+	UntoldChangesState string `json:"untold_changes_state,omitempty"`
+	UntoldChanges      *int   `json:"untold_changes,omitempty"`
 	// RoleEntries are the roles the session holds, each with where it holds
 	// it from and the command entries it gets (SetRoleCommands,
 	// SetMachineRoles). Left out when the session holds no role.
@@ -350,6 +356,41 @@ type CheckDoc struct {
 	// withheld says the record's change withholds at least one authority,
 	// which takes the roles' commands away (RoleCommandRoles).
 	withheld bool
+	// untold is the bound record's UntoldChanges, nil when the record can't
+	// say. Only CheckBound sets it, and only SetUntoldChanges publishes it.
+	untold *int
+}
+
+// The values of CheckDoc.UntoldChangesState.
+const (
+	UntoldCounted = "counted" // UntoldChanges holds the number, 0 included
+	UntoldUnknown = "unknown" // niwa doesn't know the number
+)
+
+// SetUntoldChanges records how many changes the session hasn't been told
+// about, from the record a bound answer was decided from, or that niwa
+// doesn't know. Every answer without a usable record is unknown: a session
+// that isn't dispatched here may be one dispatched to another instance.
+func (d *CheckDoc) SetUntoldChanges() {
+	d.UntoldChangesState, d.UntoldChanges = UntoldUnknown, nil
+	if d.untold != nil {
+		n := *d.untold
+		d.UntoldChangesState, d.UntoldChanges = UntoldCounted, &n
+	}
+}
+
+// untoldLine is the plain answer's line for the changes a dispatched session
+// hasn't been told about, "" when there are none and for any other session.
+func (d CheckDoc) untoldLine() string {
+	switch {
+	case d.State == StateNotDispatched:
+		return ""
+	case d.UntoldChangesState == UntoldUnknown:
+		return "untold changes: unknown\n"
+	case d.UntoldChanges != nil && *d.UntoldChanges > 0:
+		return fmt.Sprintf("untold changes: %d\n", *d.UntoldChanges)
+	}
+	return ""
 }
 
 // CheckRole is one role a check answer's session holds: its name, where the
@@ -675,6 +716,9 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		servers := append([]string{}, rec.MCPServers...)
 		d.MCPServers = &servers
 	}
+	if n, known := UntoldChanges(rec); known {
+		d.untold = &n
+	}
 	d.changed = rec.Change != nil
 	d.passOnMember = rec.PassOn != nil
 	d.LevelSince, d.LevelSinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return e.Level != nil })
@@ -839,7 +883,9 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 // A bound answer prints one reason line per grant entry after its grant
 // line (ReasonLine), the reason quoted with Go escaping.
 //
-// After the state's own lines come the Roles, Machine and Root session
+// After the state's own lines, a dispatched session's answer says how many
+// changes it hasn't been told about, when there are any or niwa doesn't know
+// (untoldLine). Then come the Roles, Machine and Root session
 // lines, each only when the answer carries the fact. A command entry is
 // always quoted, and a role name, identity or session id outside its
 // pattern is quoted, each with Go escaping.
@@ -868,6 +914,7 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: not dispatched (%s)\n", d.Reason)
 		b.WriteString("grant: none\n")
 	}
+	b.WriteString(d.untoldLine())
 	b.WriteString(d.rolesLine())
 	b.WriteString(d.machineLine())
 	b.WriteString(d.rootSessionLine())

@@ -140,6 +140,15 @@ Ask and deny verdicts are appended to ~/.niwa/gate.log. A call with a guarded
 step, one that passed included, also leaves an entry in the session's record,
 which niwa gate record shows.
 
+In a dispatched instance the hook also keeps the permission mode the session
+is in, for niwa dispatch to hold the session's workers to. It writes only when
+the mode has changed or an earlier change was missed. A call whose payload
+carries agent_id, which a subagent's does, isn't counted.
+
+The mode and the entry are written side by side after the verdict is printed.
+The hook waits at most 100 ms for the two together, and a failed write changes
+nothing about the verdict.
+
 Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -147,14 +156,17 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				return err
 			}
 			stdin := cmd.InOrStdin()
-			return runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
-				doc, entry, step := gateHook(dir, stdin)
+			seen := make(chan seenMode, 1)
+			step, err := runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
+				doc, entry, step := gateHook(dir, stdin, seen)
 				b, err := json.Marshal(doc)
 				if err != nil {
 					return nil, entry, nil, err
 				}
 				return append(b, '\n'), entry, step, nil
 			})
+			keepAfterVerdict(seen, step)
+			return err
 		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "C", "", "an absolute directory in the instance the hook is installed in")
@@ -216,7 +228,7 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				}
 			}
 			diags := make(chan []authority.RoleDiagnostic, 1)
-			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
+			_, err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
 				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput)
 				diags <- d
 				b, err := json.Marshal(doc)
@@ -262,14 +274,14 @@ func gateAnchor(cmd *cobra.Command, dir string) error {
 }
 
 // runGateUnderWatchdog runs work under the gate's watchdog. work's document
-// is printed, and logged when gate.ShouldLog says so, and its step, if any,
-// goes to the session's record. A stall past
+// is printed, and logged when gate.ShouldLog says so, and its step, if any, is
+// returned for the session's record once the document is out. A stall past
 // gateWatchdog or a panic prints the failure document instead and still
 // exits 0: the hook's caller reads a document, never a missing answer. A
 // panic's value is never printed; stderr gets a fixed line. Work the
 // watchdog gave up on keeps running; a test waits for it through
 // watchdogWorkStarted.
-func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, *gaterecord.Entry, error)) error {
+func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, *gaterecord.Entry, error)) (*gaterecord.Entry, error) {
 	type result struct {
 		out      []byte
 		entry    gate.LogEntry
@@ -300,20 +312,17 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		switch {
 		case r.panicked:
 			fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
-			return printGateFailure(cmd, call, gate.FailurePanic, "")
+			return nil, printGateFailure(cmd, call, gate.FailurePanic, "")
 		case r.err != nil:
-			return printGateFailure(cmd, call, gate.FailureInternal, "")
+			return nil, printGateFailure(cmd, call, gate.FailureInternal, "")
 		}
 		if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
-			return readError("writing the verdict: %v", err)
+			return nil, readError("writing the verdict: %v", err)
 		}
 		gateLog(r.entry)
-		if r.step != nil {
-			appendGateRecord(*r.step)
-		}
-		return nil
+		return r.step, nil
 	case <-timer.C:
-		return printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(time.Since(start), gateWatchdog))
+		return nil, printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(time.Since(start), gateWatchdog))
 	}
 }
 
@@ -368,6 +377,9 @@ type gatePayload struct {
 	ToolInput      json.RawMessage `json:"tool_input"`
 	PermissionMode string          `json:"permission_mode"`
 	Cwd            string          `json:"cwd"`
+	// HasAgentID says the call may be a subagent's (hasAgentID). It decides
+	// nothing about the call, only that the call's mode isn't kept.
+	HasAgentID bool `json:"-"`
 	// Subagent is set when the call names an agent inside the session, for
 	// the step record: a subagent's calls carry the session's own id, so
 	// nothing else tells the two apart. It is read apart from the fields
@@ -376,7 +388,11 @@ type gatePayload struct {
 	Subagent bool `json:"-"`
 }
 
-// gatePayloadFields are the top-level keys the gate reads.
+// gatePayloadFields are the top-level keys the gate reads by their exact name.
+// A payload with one of them in another case, or with any key twice, can't be
+// read and is denied. agent_id is left out on purpose: it is read too, for
+// HasAgentID and Subagent, but neither its case nor its value may change a
+// verdict.
 var gatePayloadFields = []string{"session_id", "tool_name", "tool_input", "permission_mode", "cwd"}
 
 // gateInputFields are the tool_input keys the gate reads for a command tool
@@ -418,6 +434,7 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 		return gatePayload{}, nil, false
 	}
 	p.ToolInput = top["tool_input"]
+	p.HasAgentID = hasAgentID(top)
 	var agent string
 	p.Subagent = json.Unmarshal(top["agent_id"], &agent) == nil && agent != ""
 	var read []string
@@ -520,13 +537,18 @@ func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
 
 // gateHook decides one payload and returns the hook document, its log entry
 // and, for a call with a guarded step, the entry for the session's record.
-func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry, *gaterecord.Entry) {
+// What the call shows of its session's permission mode goes to seen, which has
+// room for it.
+func gateHook(dir string, stdin io.Reader, seen chan<- seenMode) (gate.HookDoc, gate.LogEntry, *gaterecord.Entry) {
 	p, input, ok := readGatePayload(stdin)
 	if !ok {
 		doc := gate.FailureDoc(gate.FailurePayload)
 		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}, nil
 	}
 	g := newGateContext(dir, p.SessionID)
+	if s, ok := g.seenMode(p); ok {
+		seen <- s
+	}
 	cwd := ""
 	if filepath.IsAbs(p.Cwd) {
 		cwd = filepath.Clean(p.Cwd)
@@ -614,7 +636,8 @@ func gateRank(v string) int {
 // policies from one config load, the dispatch marker and the binding, read
 // at most once.
 type gateContext struct {
-	// started is when the call's work began, for lineDirLimit.
+	// started is when the call's work began, for lineDirLimit and to order the
+	// modes that calls of one session keep (seenMode).
 	started   time.Time
 	sessionID string
 	found     workspace.FoundInstance

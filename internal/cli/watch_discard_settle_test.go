@@ -320,6 +320,29 @@ func TestWatchDiscard_AsksTheRuleAfterTheWait(t *testing.T) {
 	}
 }
 
+// A filled build cache alone keeps no review: not when the rule is asked before
+// the stop, nor after either wait, when the session's processes added to it.
+func TestWatchDiscard_ABuildCacheAloneKeepsNoReview(t *testing.T) {
+	s := newSettleReview(t)
+	fill := func(name string) {
+		writeTestFile(t, filepath.Join(watch.BuildCacheDir(s.rec.InstancePath), "c9", name), "built\n")
+	}
+	fill("before-d")
+	s.looks = func(look int) []removal.Process {
+		// Each wait looks twice, and finds a process the first time. The rule
+		// looks once more after the second wait.
+		if look != 0 && look != 2 {
+			return nil
+		}
+		fill(fmt.Sprintf("look-%d-d", look))
+		return worksIn(s.rec.InstancePath)
+	}
+	s.assertDiscarded(t, s.rec)
+	if len(s.looked) != 5 {
+		t.Errorf("discard looked at the processes %d times, want 5", len(s.looked))
+	}
+}
+
 // The two waits share one limit, and only the time spent waiting counts: a claude
 // rm that takes longer than the limit leaves the second wait what the first left.
 func TestWatchDiscard_TheTwoWaitsShareOneLimit(t *testing.T) {

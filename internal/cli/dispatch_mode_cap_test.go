@@ -323,6 +323,45 @@ func TestDispatchModeCap_TwoDispatchers(t *testing.T) {
 	}
 }
 
+// An instance's dispatch niwa can't name isn't the calling session, which is
+// a named dispatcher here. The narrowing line and the refusal say which of the
+// two has no mode on record.
+func TestDispatchModeCap_NamesTheInstancesDispatch(t *testing.T) {
+	const maker = ": the dispatch that made the instance has no permission mode on record (niwa can't tell which dispatch made the instance this runs in), so it counts as default"
+	for name, flag := range map[string]string{"narrowed": "", "refused": "bypassPermissions"} {
+		t.Run(name, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
+			own := installedInstance(t, root, "test-ws-own", strings.ReplaceAll(parentRecord(t), parentDispatchID, otherDispatchID))
+			old := installedInstance(t, root, "test-ws-old", "")
+			recordLaunchMode(t, root, otherDispatchID, "bypassPermissions")
+			plainTerminalEnv(t)
+			checkMapping(t, root, callerSessionID, own, workspace.MappingOriginDispatch, otherDispatchID)
+			checkMapping(t, root, resumedSessionID, old, workspace.MappingOriginDispatch, "")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			dispatchParentFrom, dispatchParentFromSet = old, true
+			dispatchPermissionMode = flag
+			var pass []string
+			captureLaunchPassthrough(f, &pass)
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if flag != "" {
+				if err == nil {
+					t.Fatalf("a worker in %s wasn't refused\n%s", flag, stderr)
+				}
+				requireAll(t, err.Error(), maker)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v\n%s", err, stderr)
+			}
+			if got := argvMode(t, pass); got != "default" {
+				t.Errorf("mode %q, want default\n%s", got, stderr)
+			}
+			requireAll(t, stderr, maker)
+		})
+	}
+}
+
 // A Codex worker has a sandbox, not a permission mode, so only a dispatcher
 // that may do anything starts one.
 func TestDispatchModeCap_CodexWorkerNeedsABypassDispatcher(t *testing.T) {

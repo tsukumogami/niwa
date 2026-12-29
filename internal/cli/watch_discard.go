@@ -1043,11 +1043,18 @@ func (d *discarder) keptAfterSession(rec watch.StagedRecord) removalpass.KeepWhy
 
 // ruleKeeps asks the removal rule about the review with the liveness given,
 // the draft and the edited settings files the person discards left out, and
-// returns why the rule keeps it or couldn't be asked. The rule's liveness
-// check counts only when countLiveness is set. Who has the session open is asked
-// apart, last (settle), so here only a registered hold counts.
+// the session's build cache with them, and returns why the rule keeps it or
+// couldn't be asked. The rule's liveness check counts only when countLiveness
+// is set. Who has the session open is asked apart, last (settle), so here only
+// a registered hold counts.
 func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, countLiveness bool) removalpass.KeepWhy {
-	u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: live, Discarded: append(discardedDraft(rec), d.edited...), RegisteredOnly: true}
+	u := rollbackUnit{
+		InstancePath:   rec.InstancePath,
+		Liveness:       live,
+		Discarded:      append(discardedDraft(rec), d.edited...),
+		DiscardedDirs:  []string{watch.BuildCacheRelDir},
+		RegisteredOnly: true,
+	}
 	if ids := recordSessionIDs(rec); len(ids) == 1 {
 		u.SessionID = ids[0]
 	}

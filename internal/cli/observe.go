@@ -493,8 +493,11 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		DaemonLog:    runner.DaemonLog(home, os.Getenv),
 		BootTime:     removal.BootTime,
 		CurrentID:    observerCurrentID(home),
-		FillIn:       observerFillIn(home),
-		Facts:        observerFacts,
+		// Whether the session's instance was removed and another made at its
+		// path since.
+		InstanceRetaken: observerInstanceRetaken,
+		FillIn:          observerFillIn(home),
+		Facts:           observerFacts,
 		// The same facts by the same rule, for a stopped or stalled session.
 		// They and StopFacts share one memory of the transcripts they read;
 		// Facts and StopStanding, asked about a dialog, scan the transcript
@@ -708,6 +711,21 @@ func currentIDs(home string, m observe.Marker) observe.CurrentIDs {
 	}
 	running, certain := removalpass.ObservedRunningID(recorded, m.Instance, m.WorkspaceRoot, observerRecordsRoot(home))
 	return observe.CurrentIDs{Running: running, Recorded: recorded, Certain: certain}
+}
+
+// observerInstanceRetaken is observe.Config's InstanceRetaken. It compares the
+// dispatch m names with the one the instance's authority record names, never
+// session ids: a dispatch keeps its id when Claude Code or niwa resume gives
+// its session a new one, resume and reset put the same dispatch's record back,
+// and a dispatch writes its own into the new instance it makes. A record that is
+// missing, can't be read or names no dispatch says nothing, and neither does a
+// marker that names none.
+func observerInstanceRetaken(m observe.Marker) bool {
+	if !authority.ValidDispatchID(m.DispatchID) {
+		return false
+	}
+	rec, found, err := workspace.ReadAuthorityRecord(m.Instance)
+	return err == nil && found && rec.DispatchID != m.DispatchID
 }
 
 // movedRecordedID is the id niwa's records have m's session by when they don't

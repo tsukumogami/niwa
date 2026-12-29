@@ -159,7 +159,10 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 	if !st.InFlight.IsZero() && unknown == "" {
 		// The turn since may be the act's own wake, cut off by a second stop
 		// whose outcome nobody recorded, so it has to have ended by itself.
-		if observe.InFlightStanding(sources.ReadTurnAfter(path, "", st.InFlight)) != observe.WakeOver {
+		after, err := sources.ReadTurnAfter(path, "", st.InFlight)
+		if err == nil && after == sources.TurnCutAfter {
+			unknown = wakeActCutOff
+		} else if observe.InFlightStanding(after, err) != observe.WakeOver {
 			unknown = wakeActUnknown
 		} else if end, err := readTurnEndFunc(path, m.Instance); err != nil || end != sources.TurnEndClean {
 			unknown = wakeActCutOff
