@@ -116,8 +116,8 @@ func TryMark(root, sessionID, startID string) error {
 		_ = os.Remove(markPath(root, sessionID, startID, try))
 		return nil
 	}
-	// The system's own words are enough beside the folder: the rest of the error
-	// names the folder again, or a temporary file.
+	// The system's own words are enough beside the folder. The rest of the error
+	// names the folder again, a temporary file, or the store the folder is in.
 	var cause syscall.Errno
 	if errors.As(err, &cause) {
 		err = cause

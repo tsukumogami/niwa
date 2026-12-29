@@ -874,8 +874,8 @@ Call it right after every start and before you send the session anything. Keep t
 session's standard input open meanwhile. The call waits up to 30 seconds, or until
 its context ends.
 
-On any error, end the process and show the person the message. It says which hook
-didn't report and what to look at. When the process ends by itself before the call
+On any error, end the process and show the person the message. It says what is
+wrong and what to look at. When the process ends by itself before the call
 returns, cancel the call's context and show what the process printed, since the
 hooks may not be at fault.
 
