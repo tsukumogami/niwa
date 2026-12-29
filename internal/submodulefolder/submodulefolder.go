@@ -31,8 +31,9 @@ func ShownName(name string) string {
 // UnseenInSubmodules is what the working tree at treeDir has where the index
 // records a submodule and no repository is checked out: a folder that isn't
 // empty, with a trailing slash, or a file or link in the folder's place. git's
-// status, asked to leave submodules out as every check here asks it, says nothing
-// of either, nor which files there are ignored: any entry counts. submodules is
+// status says nothing of what is in such a folder, nor which files there are
+// ignored, so any entry counts. Run with --ignore-submodules=all, as the checks of
+// an instance run it, it says nothing of a file or link in its place either. submodules is
 // each path the index records as one. A folder with a .git entry is left to the
 // search for repositories, which judges what it leads to or keeps the instance
 // when it leads nowhere.

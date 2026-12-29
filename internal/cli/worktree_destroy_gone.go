@@ -62,16 +62,18 @@ var goneLoadConfigFunc = sessionlist.LoadWorkspaceConfig
 // judged against the proof remotes through the removal pass's environment,
 // after the repository's configuration and identity checks. So are the
 // repositories of its submodules, which git keeps in the clone and the removal
-// deletes; one that keeps is named with the way on (printKeptSubmodules).
+// deletes; one that keeps is printed with the commands to go on
+// (printKeptSubmodules).
 //
 // gone is set when the destroy goes on through the gone-worktree path, in
-// one of three cases. The branch is fully held, and is deleted. git
-// positively answers that the branch doesn't exist (branchAbsent), and no
+// one of three cases. The branch is fully held and no submodule's repository
+// keeps, and the branch is deleted. git positively answers that the branch
+// doesn't exist (branchAbsent) and no submodule's repository keeps, and no
 // branch delete runs. Or the session's repository is positively absent from
 // the instance (repoAbsent), so DestroySession runs no git call and deletes
 // nothing. A branch that isn't fully held, or any read that fails or gives
 // anything short of a positive absence, keeps: a line on stderr names the
-// gone worktree and the reason, the record stays Active, no git worktree or
+// gone worktree and the reason, the record stays as it was, no git worktree or
 // branch call runs, and the error is exit 1. A worktree path that can't be
 // read keeps the same way. In every other case gone is false and the destroy
 // runs as before.
@@ -153,7 +155,11 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	}
 	absent, released, submodules, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalpass.RemovalPolicy(cfg, env))
 	if why == "" && len(submodules) > 0 {
-		why = keptSubmodulesReason(len(submodules))
+		// The branch may not exist, so this line doesn't say it is kept.
+		fmt.Fprintf(stderr, "worktree %s for session %s is already gone; nothing was removed: %s\n",
+			path, id, keptSubmodulesReason(len(submodules)))
+		printKeptSubmodules(stderr, instanceRoot, st.WorktreePath, submodules)
+		return goneJudgement{}, &sessionattach.ExitCodeError{Code: 1}
 	}
 	if why != "" {
 		err := keep(why)

@@ -77,8 +77,9 @@ func newVerdictFixture(t *testing.T, removal string) *verdictFixture {
 }
 
 // newVerdictFixtureAt is newVerdictFixture with its workspace root at ws, for a
-// test that reads a printed command: niwa prints none when a path has a part as
-// long as a test's own folder name, which reads as a token.
+// test that reads a printed command: a path with a part as long as a test's own
+// folder name reads as a token, and niwa then prints the command to run from the
+// instance's root, or none.
 func newVerdictFixtureAt(t *testing.T, ws, removal string) *verdictFixture {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {

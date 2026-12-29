@@ -546,7 +546,7 @@ type repoResult struct {
 	// unheld are the refs and worktree HEADs that keep for want of a proof
 	// remote shown to hold them. pushTo names the first of the repository's
 	// remotes that is a proof remote and names no other URL to push to, and is
-	// empty when a proof remote couldn't be read.
+	// empty when a proof remote that was asked about a ref couldn't be read.
 	unheld []ref
 	pushTo string
 	// refKeeps is how many of keeps are about commits no proof remote holds.
@@ -747,7 +747,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 			}
 		}
 		if len(res.unheld) == 0 && len(held.errs)+len(held.keeps) > 0 {
-			// No proof remote answered for any of them.
+			// There is no proof remote, or a read failed, and checkHeld lists no refs.
 			for _, rf := range judged {
 				if len(ps.remotes) == 0 || held.unheld[rf.Name] {
 					res.unheld = append(res.unheld, rf)

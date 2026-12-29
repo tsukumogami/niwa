@@ -435,6 +435,8 @@ only when it holds nothing beyond what it was created with:
 - `git status` shows nothing, untracked files included;
 - no tracked file is marked assume-unchanged or skip-worktree, since either
   mark hides edits from `git status`;
+- the folder of a submodule that has no repository checked out is empty, since
+  `git status` doesn't show what is in it;
 - its git-ignored files are exactly the ones there when niwa finished setting
   it up, with the same contents and permissions. niwa records a sha256 of each
   at create time.
@@ -527,22 +529,26 @@ for example `niwa: kept .niwa/worktrees/myrepo-ab12cd34: the workspace
 configuration can't be read: <error>`. File names come from whatever wrote them,
 so niwa removes terminal control characters and credentials from the line and
 cuts it to a bounded length. Another repository in the worktree, a checked-out
-submodule's among them, stops `niwa worktree destroy` with `niwa: error: destroying
-session <id>: a repository at <path>` in place of that line.
+submodule's among them, is judged by the same rule. When it is clean and pushed it
+still stops `niwa worktree destroy`, with `niwa: error: destroying session <id>:
+removing worktree <worktree>: a repository at <path>` in place of that line.
 
 `niwa worktree destroy` exits 1 when it keeps a worktree, with the record still
 active, and goes on to remove the other worktrees it was asked about. The hooks
-print the same line and exit 0. `--force` skips the rule and removes; it also
-deletes commits in the worktree's submodules that weren't pushed. Read the
+print the same line and exit 0. While the worktree's folder is there, `--force`
+skips the rule and removes; it also deletes commits in the worktree's submodules
+that weren't pushed. Read the
 kept line, then either deal with what it names or reclaim the worktree with
 `niwa worktree destroy <id> --force`.
 
-When the worktree's folder is already gone, `--force` still keeps it, exiting 1,
-while a submodule's repository in the clone's `.git/worktrees/<name>/modules/` holds
-a commit that wasn't pushed, or can't be read. The message names the repository and
-the commits, and gives the command that puts the repository aside, and the one that
-pushes the commits when a push is enough. Run one of them, then the same `niwa
-worktree destroy` again.
+When the worktree's folder is already gone, `--force` still refuses, exiting 1,
+while its branch, or a submodule's repository in the clone's
+`.git/worktrees/<name>/modules/`, holds work that isn't pushed, such as a commit, or
+can't be read. In a submodule's repository a stash or staged changes count too. For
+each such repository the message says why it is kept and how to go on: the command
+that pushes the commits, when a push is enough, and the one that puts the repository
+aside, or that makes it readable first. Do what it says, then run the same `niwa
+worktree destroy` again. It may name more.
 
 ### Fallback on an older harness
 
@@ -1179,7 +1185,8 @@ warning naming where.
 
 To remove the branch regardless of merge status, pass `--force`, which
 deletes it with `git branch -D`, or delete it by hand with the command the
-warning prints. Neither needs any authority:
+warning prints. Neither needs any authority. Once the worktree's folder is gone,
+`--force` refuses while the branch or a submodule's repository holds unpushed work:
 
 ```bash
 niwa worktree destroy <id> --force
@@ -1289,7 +1296,8 @@ and every worktree in one pass, run `niwa apply` in the instance instead, or
 ### `niwa worktree destroy <target> [--force]`
 
 Marks the worktree ended, removes the working directory, and deletes the branch
-when it's already merged (use `--force` to delete regardless). Without `--force`
+when it's already merged (use `--force` to delete regardless; when the folder is
+already gone, `--force` refuses for unpushed work). Without `--force`
 it first asks the removal rule and keeps the worktree, exiting 1, when the rule
 keeps it (see [What keeps a worktree](#what-keeps-a-worktree)). A worktree whose
 directory is confirmed gone has its record ended without `--force` and without a
@@ -1372,7 +1380,9 @@ Two guards protect uncommitted or in-use work:
 
 - **Uncommitted work.** If the worktree has uncommitted changes, destroy refuses
   unless `--force` is passed. The error names the worktree path and the
-  commit / stash / `--force` recovery options. This is the worktree analog of
+  commit / stash / `--force` recovery options. It refuses the same way for
+  anything in the folder of a submodule that has no repository checked out, and
+  that error says to move it out. This is the worktree analog of
   the instance-level uncommitted-work guard.
 - **Active attach.** If an attach lock is held (see
   [Attaching](#attaching-to-a-worktree)), destroy refuses unless `--force` is

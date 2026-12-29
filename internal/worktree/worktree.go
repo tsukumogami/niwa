@@ -95,7 +95,8 @@ var ErrSessionUnknownRole = errors.New("unknown role")
 var ErrSessionAttached = errors.New("session attached")
 
 // ErrWorktreeDirty is returned by DestroySession when the session's worktree
-// holds uncommitted changes and force is false. It is the worktree analog of
+// holds uncommitted changes, or anything in the folder of a submodule with no
+// repository checked out, and force is false. It is the worktree analog of
 // the dirty-tree part of destroy and reset's check: removing a worktree with
 // uncommitted work would discard that work irrecoverably (the worktree dir is
 // deleted by `git worktree remove --force`). Callers map this to an
@@ -475,7 +476,8 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 // so the preserved attach primitive is not clobbered. force=true bypasses
 // this guard.
 //
-// When the worktree holds uncommitted changes and force is false,
+// When the worktree holds uncommitted changes, or anything in the folder of a
+// submodule with no repository checked out, and force is false,
 // DestroySession performs no teardown and returns ErrWorktreeDirty (the
 // worktree analog of the dirty-tree part of destroy and reset's check) so unsaved
 // work is not discarded. force=true bypasses this guard. The guard order for
@@ -923,7 +925,8 @@ func (r DiscardingGitWorktreeRemover) RemoveWorktree(instance, workTree, adminDi
 // GoneWorktreeRemover is the WorktreeRemover for a forced destroy of a
 // session whose worktree directory is already gone, once the caller has
 // judged the session branch held, or the branch or the repository
-// positively absent. It keeps git's exit code: a work tree
+// positively absent, and has found no submodule's repository that must stay.
+// It keeps git's exit code: a work tree
 // that is there again stops the removal, an admin directory that is already
 // gone too leaves nothing for git worktree remove to clear and is skipped,
 // and otherwise `git -C <repo> worktree remove --force <workTree>` runs

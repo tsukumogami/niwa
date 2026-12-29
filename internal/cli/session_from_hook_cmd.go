@@ -444,9 +444,9 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //  2. A record that can't be read keeps the worktree: the hook names the
 //     read error, runs no git call and no DestroySession, and leaves the
 //     record, the branch and the directory as they were.
-//  3. For an active record, settle a worktree directory confirmed gone (the
+//  3. For a record that isn't terminal, settle a worktree directory confirmed gone (the
 //     record ends, no git call), then ask the removal rule about the worktree
-//     (worktreeVerdict). A kept worktree stays with its record active and a
+//     (worktreeVerdict). A kept worktree stays with its record as it was and a
 //     kept line on stderr. The removal itself goes through the swept
 //     worktree, so what the rule read is read again right before the delete.
 //  4. Destroy without force. The dirty guard stays armed, and the branch is

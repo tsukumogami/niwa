@@ -8,7 +8,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/submodulefolder"
 )
 
-// maxUnseenNamed is how many of them unseenSubmoduleFiles names.
+// maxUnseenNamed is how many paths unseenSubmoduleFiles names.
 const maxUnseenNamed = 5
 
 // unseenSubmoduleFiles says what submodulefolder.UnseenInSubmodules finds in the

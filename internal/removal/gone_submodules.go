@@ -16,13 +16,15 @@ type KeptSubmodule struct {
 	// Path is the repository's directory, and Evidence why it keeps.
 	Path     string
 	Evidence []string
-	// Commits are the ids, in full, of the commits and tags in it that no proof
-	// remote was shown to hold.
+	// Commits are the ids, in full, of the tips in it that no proof remote was
+	// shown to hold: branches, tags, HEADs and commits only its logs hold. The
+	// commits under a tip aren't listed.
 	Commits []string
 	// Push are the refspecs that push those to the remote PushTo, one of the
 	// repository's own that is a proof remote and is pushed to where it is read.
-	// Both are empty when there is none, when a proof remote couldn't be read, and when something else keeps the
-	// repository too, so that a push wouldn't be enough.
+	// Both are empty when there is none, when a proof remote that was asked about a
+	// ref couldn't be read, and when something else keeps the repository too, so
+	// that a push wouldn't be enough.
 	Push   []string
 	PushTo string
 	// more is set when something a push doesn't settle keeps the repository.
@@ -33,7 +35,7 @@ type KeptSubmodule struct {
 // that was at workTree, nested submodules' included, each as the removal pass
 // judges it. own is the clone, f the walk that found them all, and walked the
 // walk's own keeps. It returns the repositories that keep, what the releases rs
-// let go, and the ones of walked that are about something else.
+// let go, and the entries of walked that don't concern these repositories.
 func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, workTree string, rs release.Set, proof proofPolicy, walked []Check) (kept []KeptSubmodule, released []release.Release, other []Check) {
 	var stores []string
 	for _, r := range f.repos {
@@ -130,9 +132,9 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 	return kept, released, other
 }
 
-// unpushedIn is every commit and tag res found that no proof remote was shown to
-// hold, and the refspecs that push them: a tag under its own name, and a commit to
-// a branch named after it.
+// unpushedIn is every tip res found that no proof remote was shown to hold, and the
+// refspecs that push them: a tag under its own name, and a commit to a branch named
+// after it.
 func unpushedIn(res repoResult) (ids, specs []string) {
 	add := func(id, spec string) {
 		ids = appendNew(ids, id)

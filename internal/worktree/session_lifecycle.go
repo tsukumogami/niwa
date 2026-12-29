@@ -267,7 +267,7 @@ func NewSessionLifecycleState(sessionID, repo, purpose, parentSessionID, worktre
 	}
 }
 
-// Terminal reports whether the record says its worktree is done with. Nothing
+// Terminal reports whether the record says the session is ended or abandoned. Nothing
 // checks the status when a record is read, and one that is no known word isn't
 // terminal: its worktree is judged as an active one's before it is removed.
 func (s SessionLifecycleState) Terminal() bool {

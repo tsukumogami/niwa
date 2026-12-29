@@ -41,8 +41,8 @@ import (
 // deletes anything.
 //
 // The repositories of the gone worktree's submodules are judged too, whether the
-// branch is there or not, since the removal deletes them. Each that keeps is in
-// submodules, whatever keep says.
+// branch is there or not, since the removal deletes them. submodules lists every
+// one that must stay, also when keep is set for the branch.
 func (e *Env) BranchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy) (absent bool, released []release.Release, submodules []KeptSubmodule, keep string) {
 	switch {
 	case e == nil:

@@ -88,7 +88,9 @@ the repositories cloned inside it, and it resolves from anywhere in the
 workspace. A worktree id only means something inside the instance that owns it.
 
 Refuses to destroy a worktree that holds uncommitted changes, or one with a
-live attach lock, unless --force is passed. --force applies to one worktree, so
+live attach lock, unless --force is passed. When the worktree's folder is
+already gone, --force still refuses while the branch or a submodule's
+repository holds unpushed work. --force applies to one worktree, so
 it is a usage error with a session id or handle: pass a worktree id or
 --by-path to force one at a time.
 
@@ -737,10 +739,11 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 // runs with the SweptWorktree the rule returned as git invoker and remover.
 //
 // The forced path passes the discarding remover, as before, except on a
-// forced destroy of an Active session whose worktree directory is already
-// gone. There judgeGoneWorktree first judges the session branch against the proof
-// remotes and keeps it, with the record Active, unless it is fully held,
-// git positively answers that it doesn't exist, or the session's repository
+// forced destroy of a session that isn't terminal and whose worktree directory is
+// already gone. There judgeGoneWorktree first judges the session branch and the
+// repositories of the worktree's submodules against the proof remotes. It keeps
+// everything, the record as it was, unless the branch is fully held or positively
+// absent and no submodule's repository keeps, or the session's repository
 // is positively absent from the instance. Those go on with
 // GoneWorktreeRemover, which keeps git's exit code and, for the two
 // absences, has DestroySession run no branch delete; a failing branch -D on

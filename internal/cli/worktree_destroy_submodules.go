@@ -16,8 +16,8 @@ import (
 // commits a line names.
 const maxPushed = 10
 
-// keptSubmodulesReason is the reason on the kept line of a gone worktree whose
-// branch would let it go.
+// keptSubmodulesReason is the reason printed when only submodules keep a gone
+// worktree.
 func keptSubmodulesReason(n int) string {
 	if n == 1 {
 		return "the removal would delete the repository of one of its submodules, listed below"
@@ -25,10 +25,11 @@ func keptSubmodulesReason(n int) string {
 	return fmt.Sprintf("the removal would delete the repositories of %d of its submodules, listed below", n)
 }
 
-// printKeptSubmodules names each repository that keeps the gone worktree at
-// workTree, and how to go on by hand, since no flag is stronger than --force: the
-// command that pushes what no remote holds, when that is all that keeps it, and the
-// one that moves the repository out of what the removal deletes. The repository's
+// printKeptSubmodules prints, for each repository that keeps the gone worktree at
+// workTree, why it does and the commands that let the same destroy go through, since
+// no flag is stronger than --force: the one that pushes what no remote holds, when
+// that is all that keeps it, and the one that moves the repository out of what the
+// removal deletes. The repository's
 // configuration names the folder that is gone, and git doesn't start there unless
 // --work-tree names another. A folder this user can't write to can't be moved, so its
 // line gives access first.
@@ -48,7 +49,7 @@ func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []remo
 			words := append([]string{k.Path, k.Path, k.PushTo}, specs...)
 			pushed = printGoOn(w, instanceRoot, "to push the commits", "git --git-dir=%s --work-tree=%s push -- %s"+strings.Repeat(" %s", len(specs)), words...)
 			if more := len(k.Push) - len(specs); pushed && more > 0 {
-				fmt.Fprintf(w, "  %d more to push aren't in that command; the next run of this one names them\n", more)
+				fmt.Fprintf(w, "  %d more to push aren't in that command; after it, run the destroy again to get the next one\n", more)
 			}
 		}
 		if n := len(k.Commits); n > 0 && !pushed {
@@ -65,7 +66,7 @@ func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []remo
 		}
 		lead, format, words := "to put it aside", "mv -- %s %s", []string{k.Path, ""}
 		if syscall.Access(k.Path, 2) != nil {
-			lead, format, words = "to have it read and judged", "chmod -R u+rwX -- %s", words[:1]
+			lead, format, words = "to let niwa read it", "chmod -R u+rwX -- %s", words[:1]
 		} else {
 			words[1] = asidePath(instanceRoot, workTree, k.Path, taken)
 		}

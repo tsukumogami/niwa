@@ -2079,7 +2079,7 @@ workspace with no instance, it is a usage refusal.
 |---|---|
 | `schema` | `niwa.worktree.destroy/v1` |
 | `session_id` | The worktree session destroyed |
-| `released` | When a forced destroy of a worktree whose directory was already gone let its branch go on a release, that item, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out otherwise |
+| `released` | When a forced destroy of a worktree whose directory was already gone let its branch, or a branch in the repository of one of its submodules, go on a release, each such item, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out otherwise |
 
 `--json` covers one worktree, named by its id or `--by-path`. With a session
 id or handle, which can name several, it is a usage refusal.

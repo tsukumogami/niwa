@@ -117,7 +117,7 @@ func (w *submoduleWorktree) reap(t *testing.T) string {
 	return errOut.String()
 }
 
-// submoduleRoutes are the ways an unforced removal takes one worktree.
+// submoduleRoutes are four of the ways an unforced removal takes one worktree.
 var submoduleRoutes = []struct {
 	name string
 	run  func(t *testing.T, w *submoduleWorktree) string
@@ -177,7 +177,8 @@ func TestWorktreeSubmodule_AnUnknownStatusIsJudged(t *testing.T) {
 	}
 }
 
-// The same for a commit on no branch, which only the check of an active one looks for.
+// The same for a commit on no branch. Only the removal rule notices one, and it runs
+// only for a record that isn't ended or abandoned.
 func TestWorktreeSubmodule_AnUnknownStatusKeepsACommitOnNoBranch(t *testing.T) {
 	for name, remove := range map[string]func(t *testing.T, w *submoduleWorktree) string{
 		"hook": func(t *testing.T, w *submoduleWorktree) string { return w.hookRemove(t, w.st.WorktreePath) },
@@ -334,7 +335,7 @@ func followIn(t *testing.T, dir, stderr, lead string) int {
 const (
 	leadPush  = "to push the commits"
 	leadAside = "to put it aside"
-	leadRead  = "to have it read and judged"
+	leadRead  = "to let niwa read it"
 )
 
 // holds checks that the repository at gitDir has the commit.
