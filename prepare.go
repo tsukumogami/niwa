@@ -111,9 +111,12 @@ type PreparedInstance struct {
 	// one it is empty: pass no mode, and Claude Code takes its own settings'
 	// default.
 	PermissionMode string
-	// PermissionModeFrom is what set PermissionMode: request, machine or
-	// workspace. It's empty when nothing did. With it a program can tell the
-	// person where to change the mode.
+	// PermissionModeFrom is what set PermissionMode: request, machine,
+	// workspace, or dispatcher when the program runs in an instance a dispatch
+	// made and that dispatch's mode made this one stricter; a warning then says
+	// why. It's empty when nothing did. With it a program can tell the person
+	// where to change the mode. A later release may add a value, so show one you
+	// don't know as it is.
 	PermissionModeFrom string
 	// Warnings are what the matching command would print to standard error, and
 	// what only this call has to say. A long name in one can be cut or taken for
@@ -302,7 +305,12 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if err != nil {
 		return nil, fmt.Errorf("reading the workspace's permissions setting: %w", err)
 	}
-	if _, _, err := sessionMode(req.PermissionMode, gc, posture, spec); err != nil {
+	// Read once, so that the create doesn't change what the launch is held to.
+	limit, err := programLimit(warn)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := sessionMode(req.PermissionMode, gc, posture, spec, limit); err != nil {
 		return nil, err
 	}
 
@@ -347,7 +355,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 		return nil, fmt.Errorf("creating the instance: %w", err)
 	}
 	inst := &uncleaned{PreparedInstance: PreparedInstance{Path: res.Path, Name: res.Name}}
-	if err := inst.settle(req, gc, spec); err != nil {
+	if err := inst.settle(req, gc, spec, limit, warn); err != nil {
 		return nil, inst.remove(root, keep, err)
 	}
 	// Last, so that a call that was given up leaves no instance.
@@ -385,13 +393,14 @@ func usableModel(spec agentplan.LaunchSpec, asked string, warn func(string, ...a
 }
 
 // sessionMode is the permission mode a session gets on this machine, in a
-// workspace whose permissions setting is posture, and what set it.
-func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec) (mode, from string, err error) {
+// workspace whose permissions setting is posture, and what set it. limit is the
+// dispatch the program runs under.
+func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit) (launchplan.ProgramMode, error) {
 	host, err := gc.DispatchPermissionMode()
 	if err != nil {
-		return "", "", enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
+		return launchplan.ProgramMode{}, enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
 	}
-	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags)
+	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags, limit)
 }
 
 // refuseInsideAgent refuses a program an agent's session is found behind, by
@@ -414,17 +423,24 @@ func refuseInsideAgent(what string) error {
 	return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s only outside an agent's session", sign, what)
 }
 
-// settle checks the instance as it was created and sets its permission mode.
-func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec) error {
+// settle checks the instance as it was created and sets its permission mode. It
+// warns of one that limit makes stricter, or could have with more on record.
+func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit, warn func(string, ...any)) error {
 	state, err := workspace.LoadState(i.Path)
 	if err != nil {
 		return fmt.Errorf("reading the instance's state: %w", err)
 	}
 	// The create may have refreshed the workspace's configuration or read a
 	// secret store, and the state holds what it was made with.
-	i.PermissionMode, i.PermissionModeFrom, err = sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec)
+	mode, err := sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec, limit)
 	if err != nil {
 		return err
+	}
+	i.PermissionMode, i.PermissionModeFrom = mode.Mode, mode.From
+	if mode.Narrowed != "" {
+		warn("%s. This goes for every session the program prepares while its working folder is in that instance; started from a folder outside the instance, it isn't held so", mode.Narrowed)
+	} else {
+		warnUnsure(limit, warn)
 	}
 	if !state.LeaveUserConfig {
 		return nil
