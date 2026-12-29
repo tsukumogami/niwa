@@ -543,7 +543,7 @@ type claudeRecords struct {
 
 	jobs    *listed[jobEntry]
 	folders *listed[string]
-	running *listed[runningSession]
+	running *listed[runningProcess]
 }
 
 // listed is one folder's reading. why is empty when all of it was read.
@@ -560,7 +560,7 @@ type jobEntry struct {
 
 func (j jobEntry) names(id string) bool { return id != "" && (j.id == id || j.resumed == id) }
 
-type runningSession struct {
+type runningProcess struct {
 	pid int
 	id  string
 }
@@ -661,11 +661,11 @@ func (c *claudeRecords) transcripts(id string) (paths []string, why obstacle) {
 // sessions is the sessions live processes run, from the record Claude Code keeps
 // for each process. why names the folder or the first record of a live process
 // that can't be read.
-func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
+func (c *claudeRecords) sessions() ([]runningProcess, obstacle) {
 	if c.running != nil {
 		return c.running.items, c.running.why
 	}
-	c.running = &listed[runningSession]{}
+	c.running = &listed[runningProcess]{}
 	dir := filepath.Join(c.dir, "sessions")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -688,7 +688,7 @@ func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 			continue
 		}
 		if id != "" {
-			c.running.items = append(c.running.items, runningSession{pid: pid, id: id})
+			c.running.items = append(c.running.items, runningProcess{pid: pid, id: id})
 		}
 	}
 	return c.running.items, c.running.why

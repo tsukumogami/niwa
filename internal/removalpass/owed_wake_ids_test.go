@@ -1225,10 +1225,10 @@ func TestRun_KeepsAnInstanceOwedAWakeWithoutAMarker(t *testing.T) {
 			d.UnconfirmedStop = true
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
 		}, unsure},
-		{"no record says where", func(t *testing.T, c *cut) {
+		{"no record says where, the projects folder is missing", func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
-			remove(t, claudePath(c, "sessions"))
+			remove(t, claudePath(c, "projects"))
 		}, unplaced},
 		{"a launch record can't be read, nothing owed", func(t *testing.T, c *cut) { breakLaunch(t, c.w.Running) }, ""},
 		{"another instance's launch record can't be read", func(t *testing.T, c *cut) {
@@ -1265,6 +1265,42 @@ func TestRun_KeepsAnInstanceOwedAWakeWithoutAMarker(t *testing.T) {
 			}
 		})
 	}
+
+	// Without the sessions folder the pass can't tell whether a program has the
+	// session open. It asks that before the wake and prints nothing for it, so the
+	// reason is only in its result.
+	t.Run("no record says where, the sessions folder is missing", func(t *testing.T) {
+		w := inOwnFolder(t)
+		c := newCut(t, w)
+		c.folders(t)
+		c.stray(t)
+		remove(t, claudePath(c, "sessions"))
+		c.removable(t)
+		jobs, err := removal.ResolveJobsRoot(os.LookupEnv, w.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		res, err := removalpass.Run(context.Background(), w.Root, removalpass.PassActAll, removalpass.PassScope{
+			JobsDir: jobs, Now: time.Now(), Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
+		})
+		if err != nil {
+			t.Fatalf("the pass failed: %v\n%s", err, &out)
+		}
+		if _, err := os.Stat(w.Stopped.Dir); err != nil || res.Reaped != 0 {
+			t.Errorf("want the instance kept and none removed, got %v and %d removed\n%s", err, res.Reaped, &out)
+		}
+		var skipped []string
+		for _, o := range res.Over {
+			if o.InstancePath == w.Stopped.Dir {
+				skipped = append(skipped, o.Skipped)
+			}
+		}
+		if len(skipped) != 1 || !strings.HasPrefix(skipped[0], "open-elsewhere-unknown: ") ||
+			!strings.Contains(skipped[0], filepath.Join(".claude", "sessions")+" is missing") {
+			t.Errorf("the pass's result doesn't say that the sessions folder is missing: %q", skipped)
+		}
+	})
 }
 
 // removable has the fixture's claude take the finished session away when asked,
