@@ -343,6 +343,13 @@ func (w *submoduleWorktree) goes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("destroy --force = %v\n%s", err, stderr)
 	}
+	w.went(t)
+}
+
+// went checks that the worktree is gone, with its folder in .git, where the
+// repositories of its submodules were.
+func (w *submoduleWorktree) went(t *testing.T) {
+	t.Helper()
 	assertRemoved(t, w.createFlowFixture, w.st)
 	if _, err := os.Lstat(filepath.Join(w.repoPath, ".git", "worktrees", filepath.Base(w.st.WorktreePath))); !os.IsNotExist(err) {
 		t.Errorf("the worktree's folder in .git is still there: %v", err)
@@ -789,7 +796,7 @@ func TestWorktreeSubmodule_AReleasedBranchGoes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("destroy --force = %v\n%s", err, stderr)
 			}
-			assertRemoved(t, w.createFlowFixture, w.st)
+			w.went(t)
 			var doc worktreeDestroyDoc
 			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
 				t.Fatalf("%v\n%s", err, stdout)
