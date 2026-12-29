@@ -76,6 +76,8 @@ func mappedInstanceThere(m observe.Marker, ids []string) (there bool, unread err
 			}
 			continue
 		}
+		// A mapping without a dispatch doesn't say whose the instance at its
+		// path is. At the marker's own path, the marker does.
 		dispatchID := mapping.DispatchID
 		if !authority.ValidDispatchID(dispatchID) && sameInstanceDir(mapping.InstancePath, m.Instance) {
 			dispatchID = m.DispatchID
