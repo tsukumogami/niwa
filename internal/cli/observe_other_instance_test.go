@@ -15,9 +15,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// thirdDispatch made the instance third, which only a launch record names. The
-// tests write that record by hand, since niwa itself doesn't normally leave a
-// registered session one: RegisterSession writes no launch record.
+// thirdDispatch made the instance third. Only a launch record leads the watcher
+// there. The tests write that record by hand, since RegisterSession writes none.
 const thirdDispatch = "00000000-0000-4000-8000-000000000004"
 
 func (p twoPlaces) third() string { return filepath.Join(p.root, "third") }

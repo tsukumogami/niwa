@@ -1767,16 +1767,18 @@ instances.
 A session's instances are the one its marker names, the one its session mapping
 names, and the one of each launch record that holds its id. A program can
 register a session in a second instance, and the marker goes on naming the
-first. An instance in which a session was only registered has no launch record.
-If the session is registered in another instance later, niwa finds the earlier
-one only while the watcher's marker names it.
+first. Registering a session in an instance writes no launch record. The watcher
+finds an instance without one only while its marker or the session mapping names
+it, and the mapping names the last instance the session was registered in.
 
 Another instance made at the same path doesn't count: when its
 `.niwa/authority.json` names another dispatch than the record that led there,
-the session's own instance is gone. A session that goes on under a new id keeps
-its dispatch, so it isn't taken for another one. When all of a session's
-instances are gone, or the whole workspace root is, the marker and the state
-file go.
+the session's own instance is gone. When that file is missing or can't be read,
+niwa can't tell, and the instance there counts as the session's, so the marker
+and the state file can stay longer than they need to. A session that goes on
+under a new id keeps its dispatch, so it isn't taken for another one. When all
+of a session's instances are gone, or the whole workspace root is, the marker
+and the state file go.
 
 Both also stay while niwa can't tell, because the session mapping or a launch
 record that may be the session's can't be read. So one broken record can keep

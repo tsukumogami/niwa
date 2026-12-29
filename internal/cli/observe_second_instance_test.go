@@ -264,9 +264,9 @@ func removeDir(t *testing.T, dir string) {
 	}
 }
 
-// TestNoActStopsASessionWithoutALaunchRecord: a registration writes no launch
-// record, and the watcher's act needs one before it stops anything. So no stop
-// of its own leaves such a session owed a wake.
+// TestNoActStopsASessionWithoutALaunchRecord: RegisterSession writes no launch
+// record, and the watcher's act needs one before it stops anything. So while a
+// session has none, no stop of the watcher's own leaves it owed a wake.
 func TestNoActStopsASessionWithoutALaunchRecord(t *testing.T) {
 	p := registeredOnce(t)
 	writeShowRecord(t, p.first, showRecord(firstPlaceDispatch, authority.Autonomous, authority.LayerWorkspace))
