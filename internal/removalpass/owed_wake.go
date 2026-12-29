@@ -108,10 +108,13 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // file gone, or two markers for one session, may have met a move half way, so
 // it is made once more. The second one stands, unless a file vanished during it:
 // one that was there and was gone when niwa opened it, or a state file an earlier
-// reading had found. A session with no state file at all isn't that. A marker
-// goes last in a move, and otherwise only when nothing is owed or the instance is
-// gone, one made again at the same path included. So a reading that begins after a
-// file vanished tells the two apart. When files still vanish during the last
+// reading had found. A session with no state file at all isn't that.
+//
+// One more reading tells a move from a session that is over. In a move the old
+// marker goes last (finishMove in internal/observe), so a reading that begins
+// after that finds the new one. Otherwise the watcher removes a marker only when
+// nothing is owed, when the instance is gone, or when another instance has been
+// made at its path (keepsWatching). When files still vanish during the last
 // reading, niwa can't tell, whether a mapping names the instance or not.
 func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath, at string, gone bool) map[string]removal.OwedWake {
 	r := wakeReading{home: home, root: root, gone: gone, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
@@ -175,24 +178,27 @@ func (r wakeReading) cantTell(wakes map[string]removal.OwedWake) map[string]remo
 }
 
 // stateFiles is what the readings of one owedWakes know of the watcher's state
-// files. found is the ones that were there, and missed the ones that have
-// counted as vanished since they were last read with something in them. vanished
-// is whether a file vanished during the reading under way.
+// files. found is the ones that were there. missed is the ones that were found and
+// then weren't there, which has counted as vanished: that counts once until the
+// file is read again with something in it, or can't be read (gone). vanished is
+// whether a state file vanished during the reading under way.
 type stateFiles struct {
 	found, missed map[string]bool
 	vanished      bool
 }
 
-// read reads the state file of session id. absent is whether there is none.
+// read reads the state file of session id. absent is whether there is none, or one
+// that doesn't say when it was written.
 func (f *stateFiles) read(home, id string) (st observe.UnstickState, absent bool, err error) {
 	st, err = readStateFunc(home, id)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		// It was there when niwa looked and gone when niwa opened it.
+		// It was there when niwa looked and gone when niwa opened it. No file
+		// somebody made does that by itself, so it counts every time.
 		f.vanished = true
 		delete(f.found, id)
 	case err == nil && owesNothing(st) && st.Updated.IsZero():
-		// Every state the watcher writes says when, so this one isn't there.
+		// Every state the watcher writes says when, so it has none here.
 		f.gone(id)
 		return st, true, nil
 	default:
@@ -372,9 +378,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again, vanished 
 			wakes[id], whys[id] = wake, also
 		}
 	}
-	for _, err := range bad {
-		r.files.vanished = r.files.vanished || errors.Is(err, fs.ErrNotExist)
-	}
+	vanished = r.files.vanished || slices.ContainsFunc(bad, func(err error) bool { return errors.Is(err, fs.ErrNotExist) })
 	if len(bad) > 0 {
 		ids := make([]string, 0, len(r.mapped))
 		for id := range r.mapped {
@@ -394,7 +398,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again, vanished 
 	for id, w := range wakes {
 		wakes[id] = worded(id, w, whys[id])
 	}
-	return wakes, again, r.files.vanished
+	return wakes, again, vanished
 }
 
 // session is the wake m's session is owed, and also what else niwa couldn't read
