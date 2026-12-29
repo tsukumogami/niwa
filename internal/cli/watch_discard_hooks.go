@@ -21,10 +21,6 @@ var (
 	sessionHookPoll = 250 * time.Millisecond
 )
 
-// sessionOwnsProcessFunc reads whether a listed process is one of the named
-// sessions' own. A variable so a test can stand in for the read.
-var sessionOwnsProcessFunc = removal.SessionOwnsProcess
-
 // waitSessionProcesses waits, for at most sessionHookWait, until no process
 // that the sessions ids own has its working directory in instance, so a hook
 // the stopped session started and that is still finishing doesn't keep the
@@ -53,7 +49,7 @@ func waitSessionProcesses(ctx context.Context, env *removal.Env, instance string
 		var notes []string
 		pending := false
 		for _, p := range l.CwdWithin(instance) {
-			switch o, why := sessionOwnsProcessFunc(p, ids); o {
+			switch o, why := removalpass.SessionOwnsProcessFunc(p, ids); o {
 			case removal.OwnedBySession:
 				owned = append(owned, p)
 			case removal.ProcessGone:

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // Like the reproduction beside them, these tests start real processes in a
@@ -89,11 +90,11 @@ func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *t
 // so the read is stood in for.
 func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing.T) {
 	setHookWait(t, 30*time.Second)
-	prev := sessionOwnsProcessFunc
-	sessionOwnsProcessFunc = func(removal.Process, []string) (removal.Ownership, string) {
+	prev := removalpass.SessionOwnsProcessFunc
+	removalpass.SessionOwnsProcessFunc = func(removal.Process, []string) (removal.Ownership, string) {
 		return removal.NotOwned, "its environment can't be read: permission denied"
 	}
-	t.Cleanup(func() { sessionOwnsProcessFunc = prev })
+	t.Cleanup(func() { removalpass.SessionOwnsProcessFunc = prev })
 	d, rec := stagedReview(t)
 	pid := hookIn(t, rec.InstancePath, time.Minute, removal.SessionEnvVar+"="+rec.SessionID)
 

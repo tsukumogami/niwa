@@ -609,8 +609,8 @@ var sharedParts = map[string]parts{
 			ResumedTie Run
 			RunDestroyScan RunningHereWhy RunningSessionReason RunningSessionsIn SameSessionMapping SanitizeOnReapText
 			SanitizeRemovalGateText ScrubDisagreement ScrubGateText ScrubOnReapText SelectBackstopTargets SelectReapTargets
-			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionsEnded
-			SessionsRootedAtInstance SettleStoredMapping SettleStoredMappings StagedRemainsReason StagedReviewLabel
+			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionOwnsProcessFunc SessionsEnded
+			SessionsRootedAtInstance SettleSession SettleStoredMapping SettleStoredMappings StagedRemainsReason StagedReviewLabel
 			StoppedActivity StoppedLiveness StoppedLivenessOf StoppedSessionRow StringAt SweepLaunchRecords TrimTreeFunc
 			TryApplyLockFunc UnitSessionFacts UnitSessionFactsFunc UnownedWhy UnplacedDirectory UnplacedMapping
 			UnplacedRunningSession UnreadMayName ValidReapKey ValidSessionIDs VerbDestroy VerdictAnswer VerdictMarkJSON
@@ -618,7 +618,7 @@ var sharedParts = map[string]parts{
 			VetRemedy WithAnswer WithClaudeCalls WithContinuedRemovalSession WithheldReason WithRemovalSession WithStagedRemains WorkspaceKeptSet
 			WorktreeRemover WriteRemovalRecord WriteRemovalRecordFunc .Act .Ask .askQuestion .Backstop .Candidate .Check
 			.ConfirmsSession
-			.CheckEnded .Declared .DeleteMapping .FinalSayMode .Flush .HeadPR .Keeps .Label .LastMarkedSessionCheck
+			.CheckEnded .Declared .DeleteMapping .FinalSayMode .Flush .HeadPR .Keeps .KnownAs .Label .LastMarkedSessionCheck
 			.LastSessionCheck .Load .MarkedSessions .NotReached .Open .PlaceJobDirs .Recheck .RecheckJobDirs .RecordUnit
 			.Remaining .RemoveChecked .RepoForkInfo .RoundTrip .SessionMode .SessionStep .Setup .Stopped .TakeUnit .ToRemove
 			.TurnedAway .VerdictLabel .Vet .Waits .WaitsConnected .Warn .WithJobDirs AnsweredRefusal.Error

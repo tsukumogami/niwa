@@ -47,6 +47,10 @@ type OpenQuestion struct {
 	// one session's worktree sets it: another session of the same instance may
 	// well be open, and that keeps the instance, not the worktree.
 	NamedOnly bool
+	// Unnamed is the handle of a staged review whose record the caller knows to
+	// hold no session id. That record alone is then no reason not to be able to
+	// tell. One that holds an id niwa can't use, or can't be read, still is.
+	Unnamed string
 	// RegisteredOnly asks about registered holds and not about processes, nor
 	// about records of niwa's that can't be read. Job entries are still read, for
 	// the ids a session runs under, and two that disagree can't be told.
@@ -91,6 +95,20 @@ func (r *OpenRecords) read() *sessionhold.Snapshot {
 		})
 	})
 	return r.snap
+}
+
+// KnownAs is s under every id it is known by, s first: a session Claude Code
+// resumed runs under a second one, which its job entry gives. claude rm deletes
+// that entry, so a caller that asks again afterwards has to look before.
+func (r *OpenRecords) KnownAs(s OpenSession) []OpenSession {
+	all := []OpenSession{s}
+	ids, _ := r.read().IDs([]string{s.ID})
+	for _, id := range ids {
+		if id != s.ID {
+			all = append(all, OpenSession{ID: id, ShortID: s.ShortID})
+		}
+	}
+	return all
 }
 
 // sessionsDirOf is Claude Code's folder of process records, which is beside the
@@ -398,6 +416,7 @@ func (r *recordReader) staged() {
 		case r.gone():
 			// Nothing of the review is left to remove but its records, and
 			// nobody could ever tell about its session.
+		case handle == r.q.Unnamed && rec.SessionID == "" && rec.Kind != watch.RecordKindDocument:
 		default:
 			way := "niwa watch discard " + removal.ScrubEvidence(handle, 400)
 			if rec.Kind == watch.RecordKindDocument {
