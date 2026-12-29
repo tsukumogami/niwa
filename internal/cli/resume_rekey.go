@@ -94,7 +94,7 @@ func launchRecordPath(root string, rec workspace.LaunchRecord) string {
 // the state file, which moves first. When neither runs, and both or neither
 // hold a state file, it refuses, unless the launch record's own id has no
 // session record any more: then the move was past that step, and is finished.
-func settleRekey(ctx context.Context, root, arg, instancePath string, rec workspace.LaunchRecord) (workspace.LaunchRecord, bool, error) {
+func settleRekey(ctx context.Context, locks *sessionLocks, root, arg, instancePath string, rec workspace.LaunchRecord) (workspace.LaunchRecord, bool, error) {
 	unknown := func(format string, args ...any) (workspace.LaunchRecord, bool, error) {
 		return rec, false, workerRefuse(verbResume, arg, retaskStateUnknown, format, args...)
 	}
@@ -160,7 +160,7 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 	}
 
 	// Resume asks about the id it settles on before the move writes.
-	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, id, removalpass.ResumedRunningID(id, instancePath, root)); err != nil {
+	if _, err := locks.refuseStart(verbResume, arg, root, instancePath, rec.DispatchID, id); err != nil {
 		return rec, false, err
 	}
 	moved, err := finishRekey(ctx, root, now, id)

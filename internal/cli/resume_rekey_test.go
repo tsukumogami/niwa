@@ -724,7 +724,7 @@ func TestRekeyRecordChangedBeforeTheLock(t *testing.T) {
 	now := stale
 	now.SessionID = lifecycleNewID
 	f.writeRecord(t, now)
-	_, settled, err := settleRekey(t.Context(), f.root, resumeTestInstance, f.instancePath(), stale)
+	_, settled, err := settleRekey(t.Context(), &sessionLocks{}, f.root, resumeTestInstance, f.instancePath(), stale)
 	if settled {
 		t.Error("the move was made again")
 	}

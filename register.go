@@ -7,6 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // Holder says which program holds a session. Both names are 1 to 64 ASCII
@@ -61,16 +62,18 @@ type Registration struct {
 // a session has and no longer. The same holder can register the session again
 // after it, in another instance too.
 //
-// It takes the instance's lock, and the one of the instance the session was
-// registered in before, and waits for neither: ErrLockHeld matches the error,
-// and the call can be made again. ErrLockUnsupported matches it on a platform
-// without locks. Any other error is an *Error. The reasons are
-// instance-not-prepared, request-invalid, session-id-invalid,
+// It takes the instance's lock, the one of the instance the session was
+// registered in before, and the lock on the session id, which a niwa command
+// has while it wakes the session. It waits for none: ErrLockHeld matches the
+// error, and the call can be made again. After such a wake it gives
+// session-in-use. ErrLockUnsupported matches it on a platform without locks. Any
+// other error is an *Error. The reasons are instance-not-prepared, request-invalid, session-id-invalid,
 // inside-agent-session, caller-unplaced, instance-gone (it isn't there, or
 // another instance is at its path), instance-removing (its removal has begun),
 // held-by-program (the session is another holder's, or is held in another
 // instance, or the instance holds another session), session-in-use (niwa started
-// a session with the id), hold-unreadable, hold-unsettled and failed.
+// a session with the id, or one that runs under it now), hold-unreadable,
+// hold-unsettled and failed.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.
@@ -91,6 +94,8 @@ func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterO
 		Agent:      string(agent.AgentClaude),
 		Program:    opts.Holder.Program,
 		CopyID:     opts.Holder.CopyID,
+
+		AgentRecords: removalpass.AgentRecordsNaming,
 	}); err != nil {
 		return nil, lockError(err)
 	}

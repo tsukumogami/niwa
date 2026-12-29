@@ -526,6 +526,9 @@ func TestRegister_AfterADeathBetweenWrites(t *testing.T) {
 // the first write is made only where no record is. So the winner's hold stays,
 // also when that first write fails for another reason. One that looks only now
 // finds the instance of the record locked.
+//
+// The lock on the session's id rules this out between two registrations that take
+// it. A program built with an older niwa doesn't, so here it is always free.
 func TestRegister_TwoInstancesAtOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		before bool
@@ -537,6 +540,7 @@ func TestRegister_TwoInstancesAtOnce(t *testing.T) {
 		"after it, and the late one's own fails":  {fails: errDisk},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sessionLock(t, func(string, string) (func(), error) { return func() {}, nil })
 			root := newRoot(t)
 			late := newRegistering(t, root, "ws+a", holderDispatch)
 			winner := newRegistering(t, root, "ws+b", secondDispatch)

@@ -494,9 +494,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
-	// The hold comes before settleRekey, which writes. No flag waives it.
-	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, rec.SessionID,
-		removalpass.ResumedRunningID(rec.SessionID, instancePath, root)); err != nil {
+	// The locks on the session's ids and the hold come before settleRekey, which
+	// writes. No flag waives them. The locks are held until resume returns, as
+	// the instance's is, so no program can register the session in between.
+	locks := sessionLocks{holder: instancelock.Holder("resume")}
+	defer locks.release()
+	if _, err := locks.refuseStart(verbResume, arg, root, instancePath, rec.DispatchID, rec.SessionID); err != nil {
 		return refuse(err)
 	}
 
@@ -508,7 +511,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		settleCtx = context.Background()
 	}
 	settledFrom := rec.SessionID
-	rec, settled, err := settleRekey(settleCtx, root, arg, instancePath, rec)
+	rec, settled, err := settleRekey(settleCtx, &locks, root, arg, instancePath, rec)
 	if err != nil {
 		return refuse(err)
 	}
@@ -874,8 +877,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// stale.
 	shortID := ""
 	recordsRoot := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
+	// An id a program holds by now, or is registering, is the program's: the
+	// session runs on and niwa's records stay as they are.
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
+	} else if err := locks.refuseNewID(arg, root, instancePath, id); err != nil {
+		fmt.Fprintf(stderr, "niwa: warning: session %s runs under %s now, which niwa leaves alone, so it stays mapped as %s: %v\n", rec.SessionID, id, rec.SessionID, err)
 	} else {
 		if id != rec.SessionID {
 			// The session's state file follows it to the new id before

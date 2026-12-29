@@ -15,16 +15,17 @@ import (
 )
 
 // ErrLockHeld matches, with errors.Is, the error LockInstance, RegisterSession
-// and EndHold return while another holder has the instance's lock. That error is
-// a *LockHeldError.
-var ErrLockHeld = errors.New("niwa: the instance's lock is held")
+// and EndHold return while another holder has the instance's lock, and the one
+// RegisterSession returns while another has the lock on the session's id. That
+// error is a *LockHeldError, and its Holder says who has the lock.
+var ErrLockHeld = errors.New("niwa: the lock on the instance or the session is held")
 
 // ErrLockUnsupported matches the error the same calls return on a platform niwa
 // has no lock for. niwa's commands run unlocked there.
 var ErrLockUnsupported = errors.New("niwa: locking an instance isn't supported on this platform")
 
-// LockHeldError is the error of a call that needs an instance's lock while
-// another holder has it.
+// LockHeldError is the error of a call that needs the lock on an instance or a
+// session while another holder has it.
 type LockHeldError struct {
 	// Holder is the line the holder wrote in the lock file: for a niwa
 	// command, "niwa resume (pid 123)". It is at most 256 bytes, with any

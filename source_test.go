@@ -581,7 +581,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/removalpass": {
 		names: `
-			AddJobVerdict AnswerActBudget AnswerNow AnyProgramHold AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
+			AddJobVerdict AgentRecordsNaming AnswerActBudget AnswerNow AnyProgramHold AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
 			BudgetedClient BuildUnitRecord CallerRecordOwnerUID CallerRecordsHome CallerRecordsRoot CallerRunningID ChangeKeep
 			CheckEvidenceMax ClassifyHeadPulls ClaudeCallsFrom ClaudeOwners ClaudeRemovalCause ClaudeRmNeverRan CleanupGitDir CleanupScanWalk
 			CloneURLListFromConfig CloneURLsFromConfig CollapsePaths CombineAnswers ConfigAnswer ConfiguredCommandPATH

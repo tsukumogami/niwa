@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -40,6 +42,19 @@ type Registering struct {
 	Agent      string
 	Program    string
 	CopyID     string
+
+	// AgentRecords gives the agent's own records that name a session id
+	// (removalpass.AgentRecordsNaming, which this package can't import). The
+	// agent can give a session an id that no record of niwa's has yet.
+	// Without the function only niwa's records are asked.
+	AgentRecords func(sessionID string) ([]AgentRecord, error)
+}
+
+// AgentRecord is one of the agent's session records: the id the session started
+// under and the folder it works in, symlinks resolved.
+type AgentRecord struct {
+	SessionID string
+	Cwd       string
 }
 
 // holderNamePattern is what each of a holder's two names may be.
@@ -68,8 +83,9 @@ func CheckHolder(program, copyID string) error {
 // hold-unsettled.
 //
 // The instance's lock is held throughout, and so is that of the instance the
-// session was registered in before. Neither is waited for: a taken one is an
-// error that wraps instancelock's.
+// session was registered in before, and the one on the session's id, which a wake
+// of the session holds too. None is waited for: a taken one is an error that
+// wraps instancelock's.
 func Register(ctx context.Context, r Registering) error {
 	began := time.Now().UTC()
 	if !workspace.ValidSessionID(r.SessionID) {
@@ -91,6 +107,11 @@ func Register(ctx context.Context, r Registering) error {
 		return err
 	}
 	defer unlockOld()
+	unlockSession, err := instancelock.TrySessionFunc(r.SessionID, instancelock.Holder("register"))
+	if err != nil {
+		return err
+	}
+	defer unlockSession()
 	// The same launch again: its hold stands already. That the instance is still
 	// the one it was made for can't be told when the folder was deleted and
 	// another ready instance without an id of its own was put at its path. The
@@ -262,6 +283,9 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 			return nil, inUse("niwa started a session with it")
 		}
 	}
+	if err := r.checkAgentRecords(holders, records, ours, inUse); err != nil {
+		return nil, err
+	}
 	m, err := workspace.ReadSessionMapping(r.Root, r.SessionID)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -273,6 +297,46 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 		return nil, inUse("niwa has a record of a session with it")
 	}
 	return &m, nil
+}
+
+// checkAgentRecords refuses a session id the agent's records give to a session
+// niwa has another record of: one that started under an id niwa knows and
+// continues under this one, or one that works in an instance niwa started a
+// session in. A session this holder registered itself is its own to go on with.
+func (r Registering) checkAgentRecords(holders []HolderRecord, launches []workspace.LaunchRecordEntry, ours func(string) bool, inUse func(string) error) error {
+	if r.AgentRecords == nil {
+		return nil
+	}
+	named, err := r.AgentRecords(r.SessionID)
+	if err != nil {
+		return fmt.Errorf("reading the agent's session records: %w", err)
+	}
+	for _, a := range named {
+		for _, l := range launches {
+			if l.Err != nil || ours(l.Record.DispatchID) {
+				continue
+			}
+			if l.Record.SessionID == a.SessionID ||
+				l.Record.InstanceName != "" && removal.PathWithin(a.Cwd, filepath.Join(workspace.CanonicalPath(r.Root), l.Record.InstanceName)) {
+				return inUse("a session niwa started runs under it")
+			}
+		}
+		if a.SessionID == r.SessionID || !workspace.ValidSessionID(a.SessionID) ||
+			slices.ContainsFunc(holders, func(h HolderRecord) bool {
+				return h.SessionID == a.SessionID && h.Program == r.Program && h.CopyID == r.CopyID
+			}) {
+			continue
+		}
+		m, err := workspace.ReadSessionMapping(r.Root, a.SessionID)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("reading the record of session %s, which runs under this id: %w; repair it, then register again", a.SessionID, err)
+		case !ours(m.DispatchID):
+			return inUse("a session niwa has a record of runs under it")
+		}
+	}
+	return nil
 }
 
 // dropUnfinished removes what registrations of other sessions left in this

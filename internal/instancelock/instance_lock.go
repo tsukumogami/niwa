@@ -1,5 +1,5 @@
 // Package instancelock is the lock niwa's commands take on one instance before
-// they act on it.
+// they act on it, and the one a wake and a registration take on a session's id.
 //
 // It imports internal/filelock and nothing else of niwa's, so any package can
 // use it.
@@ -104,7 +104,11 @@ func HolderLine(name string) string {
 // did before the lock existed. Any other error, a held lock included, is
 // returned for the caller to refuse or spare on; Reason words it.
 func Take(instancePath, command string) (func(), error) {
-	release, err := TryFunc(instancePath, Holder(command))
+	return orUnlocked(TryFunc(instancePath, Holder(command)))
+}
+
+// orUnlocked is a try's result with a platform that has no lock read as free.
+func orUnlocked(release func(), err error) (func(), error) {
 	if errors.Is(err, filelock.ErrLockUnsupported) {
 		return func() {}, nil
 	}
@@ -122,13 +126,62 @@ func Take(instancePath, command string) (func(), error) {
 // program that uses the niwa library. A held lock names it when the error does.
 // A holder that hasn't written its line yet goes unnamed, since filelock then
 // calls it "another niwa command", which it may not be.
-func Reason(err error) string {
+func Reason(err error) string { return reason(err, "it", "instance") }
+
+// SessionReason is Reason for the lock on session id's id.
+func SessionReason(id string, err error) string { return reason(err, "session "+id, "session") }
+
+func reason(err error, what, lock string) string {
 	var held *filelock.HeldError
 	if errors.As(err, &held) && held.Line == "" {
 		err = filelock.ErrLockHeld
 	}
 	if errors.Is(err, filelock.ErrLockHeld) {
-		return fmt.Sprintf("another command or program is acting on it (instance %v)", err)
+		return fmt.Sprintf("another command or program is acting on %s (%s %v)", what, lock, err)
+	}
+	if lock == "session" {
+		return fmt.Sprintf("could not take the lock on %s: %v", what, err)
 	}
 	return fmt.Sprintf("could not take its instance lock: %v", err)
+}
+
+// The lock on a session's id.
+//
+// An instance's lock doesn't keep a session from being started twice: a program
+// can register it (launchreg.Register) in an instance of its own while a wake
+// (niwa retask and everything else that goes through its core, and niwa resume)
+// acts on it in another. So both take the lock on the id too: the registration
+// before it looks whether the id is free, until its record is written, and the
+// wake before it asks whether a program holds the session, until the session
+// runs again or the wake has failed. A wake takes it for every id the session
+// goes by. It comes after the instance's lock, and like that one it is a single
+// try, so two takers can refuse each other's caller but never wait for one
+// another.
+
+// SessionPath is the lock file for the session with this id, a valid session
+// id, beside the instances' under home. Like theirs, the file stays when the
+// lock is released and nothing removes it: a taker might otherwise lock a file
+// that is no longer the one the next taker opens. The lock itself ends with the
+// process that holds it.
+func SessionPath(home, sessionID string) string {
+	return filepath.Join(home, ".niwa", "locks", "s-"+sessionID+".lock")
+}
+
+// TrySessionFunc takes the lock on a session's id for holder, returning the
+// release. A seam, like TryFunc.
+var TrySessionFunc = TrySession
+
+// TrySession is the production lock on a session's id.
+func TrySession(sessionID, holder string) (func(), error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil, errors.New("the home directory can't be resolved, so the session's lock can't be taken")
+	}
+	return filelock.TryFileLock(SessionPath(home, sessionID), holder)
+}
+
+// TakeSession is Take for the lock on a session's id, with holder the whole line
+// (Holder, HolderLine).
+func TakeSession(sessionID, holder string) (func(), error) {
+	return orUnlocked(TrySessionFunc(sessionID, holder))
 }
