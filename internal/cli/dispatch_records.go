@@ -144,10 +144,10 @@ func (r *dispatchRecords) record(sessionID string) (workspace.SessionMapping, bo
 	return workspace.SessionMapping{}, false, nil
 }
 
-// lookup is the session's own record for authcheck.GrantResolver and
-// authcheck.BindReader, which have their own answer for one they can't read, so
-// this ends no dispatch and warns of nothing. See list for the
-// storeUnread it may need after it.
+// lookup is the session's own record for authcheck.GrantResolver,
+// authcheck.BindReader and removalpass.CallerRunningID, which have their own
+// answer for one they can't read, so this ends no dispatch and warns of
+// nothing. See list for the storeUnread it may need after it.
 func (r *dispatchRecords) lookup(sessionID string) (workspace.SessionMapping, error) {
 	stored, err := r.readOnce()
 	if err != nil {

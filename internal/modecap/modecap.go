@@ -61,9 +61,11 @@ func within(child, dispatcher string) bool {
 	return c >= 0 && d >= 0 && c <= d
 }
 
-// Dispatcher is the permission mode of one dispatcher a worker is held to.
+// Dispatcher is one permission mode of a dispatcher a worker is held to. A
+// dispatcher with more than one, such as the mode it was launched with and the
+// one it was last seen in, is passed once for each.
 type Dispatcher struct {
-	// Mode is the mode it was last launched with, "" when none was passed.
+	// Mode is the mode, "" for a launch that passed none.
 	Mode string
 	// Unknown says the caller has no mode for it. It then counts as Default,
 	// whatever Mode holds.

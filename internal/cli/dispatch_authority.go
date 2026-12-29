@@ -524,8 +524,8 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	}
 	auth.modes = dispatcherModes(records, caller, auth.cap, anchored)
 	// The first read may have been one that gives no error itself: the grant
-	// resolver's, or the one for the modes, which looks for a Codex chat with
-	// no caller key.
+	// resolver's, or one for the modes, which look for a Codex chat with no
+	// caller key and for a dispatcher's session resumed under a new id.
 	if err := records.storeUnread(); err != nil {
 		return nil, err
 	}

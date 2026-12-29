@@ -18,7 +18,8 @@ import (
 )
 
 // gateRecordLimit is how long the hook and niwa authority check wait for
-// their entry to be written, after the verdict or the answer is printed. A
+// their entry to be written, after the verdict or the answer is printed. The
+// hook waits for the mode it keeps in the same time (writeAfterVerdict). A
 // write takes well under a millisecond, and a wait this long isn't noticed
 // beside the start of the process.
 const gateRecordLimit = 100 * time.Millisecond
