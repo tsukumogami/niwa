@@ -24,6 +24,8 @@ func TestWakeStanding(t *testing.T) {
 		"no line since":            {sources.NoLineAfter, nil, WakeCounts, WakeCantTell},
 		"a turn since":             {sources.TurnRanAfter, nil, WakeOver, WakeOver},
 		"unsettled":                {sources.TurnAfterUnknown, nil, WakeCantTell, WakeCantTell},
+		"a turn cut off since":     {sources.TurnCutAfter, nil, WakeCantTell, WakeCantTell},
+		"one interrupted since":    {sources.TurnInterruptedAfter, nil, WakeCantTell, WakeCantTell},
 		"an unreadable transcript": {sources.TurnRanAfter, unread, WakeCantTell, WakeCantTell},
 	} {
 		t.Run(name, func(t *testing.T) {

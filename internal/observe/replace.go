@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
@@ -98,19 +97,21 @@ func removeWatcherVersion(home string, pid int) {
 // drained yet (in_flight). Every watcher that can act (0.49.0 on) writes that
 // before it starts an act. A state file that can't be read counts as an act
 // in flight, since it can't be told apart from one; the error names it.
+//
+// A state whose session has no marker is passed over: an act starts only on a
+// watched session, whose marker this version's watcher keeps until the act is
+// settled, so such a state is what an ended watcher left, and no watcher will
+// ever drain it. An older watcher may remove the marker of a session that ended
+// under an act, but it removes the state right after, so there is no in_flight
+// to read then either way. A marker that can't be read, or looked for, counts
+// as there.
 func ActInFlight(home string) (bool, error) {
-	dir := UnstickDir(home)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+	ids, err := unstickSessions(home)
 	if err != nil {
-		return true, fmt.Errorf("listing %s: %w", dir, err)
+		return true, err
 	}
-	for _, e := range entries {
-		name := e.Name()
-		id, ok := strings.CutSuffix(name, ".json")
-		if !ok || strings.HasPrefix(name, ".") || id == unstickHostName {
+	for _, id := range ids {
+		if unmarked(home, id) {
 			continue
 		}
 		st, err := ReadUnstickState(home, id)

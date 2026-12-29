@@ -42,6 +42,9 @@ type RollbackUnit struct {
 	// Discarded are the instance-relative paths of files a person asked to
 	// discard with the instance (removal.Unit.Discarded).
 	Discarded []string
+	// DiscardedDirs are the instance-relative paths of folders that hold
+	// nothing to save (removal.Unit.DiscardedDirs).
+	DiscardedDirs []string
 	// JustCreated says the caller made the instance in this same run. Only a
 	// caller that did may set it, once its create has succeeded, or has failed
 	// after it made the directory itself (CreateOptions.RemoveOnFailure): no
@@ -136,6 +139,7 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 		SessionID:      u.SessionID,
 		Sessions:       sessions,
 		Discarded:      u.Discarded,
+		DiscardedDirs:  u.DiscardedDirs,
 	}
 	// A review instance's pull-request clone is judged against the heads
 	// niwa watch recorded for it, never skipped: the pull request's own

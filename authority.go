@@ -56,6 +56,13 @@ type Authority struct {
 	PermissionMode       string
 	PermissionModeSource string
 
+	// UntoldChanges is how many changes made with niwa authority change the
+	// session hasn't been told about: those whose notice niwa hasn't marked as
+	// told. Nil means niwa doesn't know, never 0. It is nil when State isn't
+	// AuthorityBound, and when the session's record is one a later niwa wrote,
+	// its changes can't be read, or it marks more of them as told than it has.
+	UntoldChanges *int
+
 	doc authority.CheckDoc
 }
 
@@ -181,6 +188,11 @@ func projectAuthority(doc authority.CheckDoc) *Authority {
 		PermissionMode:       doc.PermissionMode,
 		PermissionModeSource: doc.PermissionModeSource,
 		doc:                  doc,
+	}
+	if doc.UntoldChanges != nil {
+		// A copy: setting the field doesn't change what WriteJSON writes.
+		n := *doc.UntoldChanges
+		a.UntoldChanges = &n
 	}
 	for _, g := range doc.Grant {
 		sources := make([]string, len(g.Sources))
