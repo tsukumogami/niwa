@@ -61,7 +61,7 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		silent(t, func() { inst, err = niwa.PrepareInstance(t.Context(), o) })
 		return inst, err
 	}
-	held := func(t *testing.T, want string) {
+	held := func(t *testing.T, instance, want string) {
 		t.Helper()
 		inst, err := prepare(t, "")
 		must(t, err)
@@ -69,10 +69,26 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 			t.Errorf("the mode is %q from %q, want %q from dispatcher", inst.PermissionMode, inst.PermissionModeFrom, want)
 		}
 		said := limitWarning(t, inst)
-		for _, part := range []string{want, "bypassPermissions", "dispatch ", "a folder outside the instance"} {
+		for _, part := range []string{filepath.Base(instance), want, "bypassPermissions", "dispatch ", "a folder outside the instance"} {
 			if !strings.Contains(said, part) {
 				t.Errorf("the warning %q doesn't say %q", said, part)
 			}
+		}
+	}
+	// asDispatch checks that a worker niwa dispatch starts from instance, with no
+	// mode asked for, is launched in want too.
+	asDispatch := func(t *testing.T, instance, want string) {
+		t.Helper()
+		from := w.dir
+		w.dir = instance
+		defer func() { w.dir = from }()
+		session, _ := w.dispatched(t, "")
+		m, err := workspace.ReadSessionMapping(w.root, session)
+		must(t, err)
+		rec, err := workspace.ReadLaunchRecordChecked(w.root, m.DispatchID)
+		must(t, err)
+		if rec.PermissionMode != want {
+			t.Errorf("niwa dispatch starts a worker from there in %q, want %q", rec.PermissionMode, want)
 		}
 	}
 	refused := func(t *testing.T, request, reason string, allowed ...string) {
@@ -95,7 +111,7 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		_, instance := w.dispatched(t, "default")
 		t.Chdir(filepath.Join(instance, "all", "app"))
-		held(t, "default")
+		held(t, instance, "default")
 		refused(t, "acceptEdits", "permission-mode-too-loose", "plan", "default")
 		inst, err := prepare(t, "plan")
 		must(t, err)
@@ -115,7 +131,7 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		first := opts.WorkspaceRoot
 		opts.WorkspaceRoot = filepath.Join(w.base, "second")
 		defer func() { opts.WorkspaceRoot = first }()
-		held(t, "acceptEdits")
+		held(t, instance, "acceptEdits")
 	})
 	t.Run("bypassPermissions, then switched", func(t *testing.T) {
 		session, instance := w.dispatched(t, "bypassPermissions")
@@ -129,13 +145,35 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 			t.Errorf("with no mode seen since the launch the call warned %q", inst.Warnings)
 		}
 		must(t, workspace.RecordRunningMode(w.root, session, "acceptEdits", time.Now()))
-		held(t, "acceptEdits")
+		held(t, instance, "acceptEdits")
 	})
 	t.Run("no authority record", func(t *testing.T) {
 		_, instance := w.dispatched(t, "default")
 		t.Chdir(instance)
 		must(t, os.Remove(workspace.AuthorityRecordPath(instance)))
-		held(t, "default")
+		held(t, instance, "default")
+		asDispatch(t, instance, "default")
+	})
+	// Its session has a mapping as a dispatch's has and no launch record, so its
+	// mode counts as default, whatever mode the program was told to start it in.
+	t.Run("a session a program registered", func(t *testing.T) {
+		inst, err := prepare(t, "")
+		must(t, err)
+		if inst.PermissionMode != "bypassPermissions" {
+			t.Fatalf("the instance is prepared for %q", inst.PermissionMode)
+		}
+		t.Chdir(inst.Path)
+		// With no session there yet, nothing limits it.
+		free, err := prepare(t, "")
+		must(t, err)
+		if free.PermissionMode != "bypassPermissions" || free.PermissionModeFrom != "workspace" {
+			t.Errorf("before the session is registered the mode is %q from %q", free.PermissionMode, free.PermissionModeFrom)
+		}
+		asDispatch(t, inst.Path, "bypassPermissions")
+		_, err = niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: registeredSession, Holder: niwa.Holder{Program: "a.program", CopyID: "copy-1"}})
+		must(t, err)
+		held(t, inst.Path, "default")
+		asDispatch(t, inst.Path, "default")
 	})
 	t.Run("an authority record niwa can't use", func(t *testing.T) {
 		_, instance := w.dispatched(t, "default")
