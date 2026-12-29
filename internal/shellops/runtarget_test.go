@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,13 @@ func TestRunTargets(t *testing.T) {
 		{"gh workflow run test.yml", &RunTarget{Workflow: "test.yml", Dir: "/w/repo"}},
 		{"gh workflow run test.yml -R o/r", &RunTarget{Workflow: "test.yml", Repo: "o/r"}},
 		{"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches", &RunTarget{Workflow: "test.yml", Repo: "o/r"}},
+		// Flags before the subcommand, joined, or that take no value.
+		{"gh run rerun -d 123", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh run rerun -dj7", &RunTarget{ID: "7", Job: true, Dir: "/w/repo"}},
+		{"gh workflow -r dev run test.yml -R o/r", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
+		{"gh workflow run test.yml -R o/r --json --ref dev", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
+		{"gh workflow run test.yml -R o/r --ref dev --help=false", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
+		{"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -if ref=dev", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
 		{"gh workflow run Nightly", nil},
 		{"gh workflow run 4242", nil},
 		{"gh workflow run 'te*.yml'", nil},
@@ -175,5 +183,98 @@ func TestOptionsIsReleaseWorkflow(t *testing.T) {
 	}
 	if got := summary(Classify("gh workflow run release.yml", o)); got != "release-workflow" {
 		t.Errorf("gh workflow run release.yml with a path entry: %q, want release-workflow", got)
+	}
+}
+
+// The ref a dispatch names rides on its target. A dispatch whose ref can't be
+// told for certain has no target, so it isn't looked up.
+func TestDispatchTargetRef(t *testing.T) {
+	run := func(ref string) *RunTarget { return &RunTarget{Workflow: "test.yml", Ref: ref, Repo: "o/r"} }
+	const wf = "gh workflow run test.yml -R o/r"
+	const api = "gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches"
+	for _, tc := range []struct {
+		cmd  string
+		want *RunTarget
+	}{
+		{wf, run("")},
+		{wf + " --ref dev", run("dev")},
+		{wf + " --ref=dev", run("dev")},
+		{wf + " -r dev", run("dev")},
+		{wf + " -rdev", run("dev")},
+		{wf + " -r=dev", run("dev")},
+		{"gh workflow run -r dev test.yml -R o/r", run("dev")},
+		{wf + " --ref 'rel/1.x'", run("rel/1.x")},
+		{wf + " --ref dev -f ref=main", run("dev")},
+		{wf + " --ref refs/heads/dev", run("refs/heads/dev")},
+		{api, run("")},
+		{api + " -f ref=dev", run("dev")},
+		{api + " -F ref=dev", run("dev")},
+		{api + " --raw-field ref=dev -f 'inputs[a]=b'", run("dev")},
+		{"gh api -X POST repos/o/r/actions/workflows/Test.yml/dispatches -f ref=dev", &RunTarget{Workflow: "Test.yml", Ref: "dev", Repo: "o/r"}},
+
+		{wf + " --ref dev --ref main", nil},
+		{wf + " -r dev --ref main", nil},
+		{wf + " --ref", nil},
+		{wf + " --ref ''", nil},
+		{wf + ` --ref "$B"`, nil},
+		{wf + " --ref 'dev:x'", nil},
+		{wf + " --ref 'dev^'", nil},
+		{wf + " --ref 'dev~1'", nil},
+		{wf + " --ref 'dev@{1}'", nil},
+		{wf + " --ref 'a b'", nil},
+		{wf + " --ref main..dev", nil},
+		{wf + " --ref /dev", nil},
+		{wf + " --ref dev/", nil},
+		{wf + " --ref dev.", nil},
+		{wf + " --ref=-dev", nil},
+		{wf + " --ref .dev", nil},
+		{wf + " --ref '=dev'", nil},
+		{wf + " --ref @dev", nil},
+		{wf + " --ref a//b", nil},
+		{wf + " --ref " + strings.Repeat("a", 250), run(strings.Repeat("a", 250))},
+		{wf + " --ref " + strings.Repeat("a", 251), nil},
+		{wf + " --unknown", nil},
+		{wf + " --json", run("")},
+		{wf + " --json=true", nil},
+		{api + " -f ref=dev -f ref=main", nil},
+		{api + " -f Ref=dev", nil},
+		{api + " -f 'ref[]=dev'", nil},
+		{api + " -f ref=", nil},
+		{api + " -F ref=123", nil},
+		{api + " -F ref=true", nil},
+		{api + " -F ref=@name.txt", nil},
+		{api + ` -f "ref=$B"`, nil},
+		{api + " --input body.json", nil},
+		{api + " -F ref=null", nil},
+		{"gh api -X POST 'repos/o/r/actions/workflows/test.yml/dispatches?ref=dev'", nil},
+		{"gh api -X POST repos/%6F/r/actions/workflows/test.yml/dispatches -f ref=dev", nil},
+		{"gh api -X POST 'repos/o/r/actions/workflows/test.yml/dispatches#x' -f ref=dev", nil},
+	} {
+		found := false
+		for _, o := range Classify(tc.cmd, Options{Cwd: "/w/repo"}).Operations {
+			if o.Kind != Unresolved {
+				continue
+			}
+			found = true
+			if g := o.Run; (g == nil) != (tc.want == nil) || g != nil && *g != *tc.want {
+				t.Errorf("%s: target %+v, want %+v", tc.cmd, g, tc.want)
+			}
+		}
+		if !found {
+			t.Errorf("%s: no unresolved operation", tc.cmd)
+		}
+	}
+}
+
+// -r is --ref under gh workflow run: under gh pr merge it's --rebase and takes
+// no value.
+func TestShortRefFlagOnlyUnderWorkflowRun(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"gh pr merge -r 12": "pr-merge",
+		"gh pr merge 12 -r": "pr-merge",
+	} {
+		if got := summary(Classify(cmd, Options{})); got != want {
+			t.Errorf("%s: %q, want %q", cmd, got, want)
+		}
 	}
 }

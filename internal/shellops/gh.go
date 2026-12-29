@@ -583,9 +583,9 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 // workflows. Anything else is unresolved: only the repository knows which
 // workflow a number or a display name is, and a file the list doesn't name
 // may still be a release workflow by its display name. gh reads a word
-// ending .yml or .yaml as a file name, so when the line names its
-// repository a file carries a target, for a caller that can read the
-// workflow's name.
+// ending .yml or .yaml as a file name, so when the line settles its
+// repository and its ref a file carries a target, for a caller that can read
+// the workflow's name.
 func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope, via string) {
 	if !w.literal || w.glob {
 		c.unresolved(ReasonNonLiteralWord, []Kind{ReleaseWorkflow}, argvW, sc, via)
@@ -597,12 +597,76 @@ func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope,
 	}
 	var t *RunTarget
 	if isWorkflowFile(w.val) && repoSegment(w.val) && !r.unknown && len(r.pos) == 3 {
-		if t = c.repoTarget(sc, r, ""); t != nil {
-			t.Workflow = w.val
+		if ref, ok := workflowRunRef(r); ok {
+			if t = c.repoTarget(sc, r, ""); t != nil {
+				t.Workflow, t.Ref = w.val, ref
+			}
 		}
 	}
 	c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
 		Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
+}
+
+// workflowRunRef is the ref a gh workflow run names, "" when it names none.
+// ok is false when the line doesn't settle it: --ref twice, a value that
+// isn't a literal ref name (see refName), one that may be another flag's
+// value, or --json with a value.
+func workflowRunRef(r ghReading) (ref string, ok bool) {
+	for _, f := range r.flagsNamed("--json") {
+		// It takes no value: the inputs come on stdin.
+		if f.has {
+			return "", false
+		}
+	}
+	refs := r.flagsNamed("--ref")
+	if len(refs) == 0 {
+		return "", true
+	}
+	f := refs[0]
+	if len(refs) > 1 || !f.has || f.unsure || !f.value.literal || f.value.glob || !refName(f.value.val) {
+		return "", false
+	}
+	return f.value.val, true
+}
+
+// dispatchRef is the ref a REST dispatch of a workflow names in its fields,
+// "" when it names none. ok is false when the call doesn't settle it: fields
+// that aren't all known, ref twice or in another shape, a value gh or
+// GitHub could read as something other than that ref name, or a query string.
+func dispatchRef(ep string, fields []apiField, fieldsKnown bool) (ref string, ok bool) {
+	if !fieldsKnown || strings.ContainsAny(ep, "?#%") {
+		return "", false
+	}
+	named := false
+	for _, f := range fields {
+		if !strings.EqualFold(strings.TrimSpace(f.key), "ref") {
+			continue
+		}
+		if f.key != "ref" || named || f.again || !f.literal || !refName(f.val) || f.typed && typedField(f.val) {
+			return "", false
+		}
+		named, ref = true, f.val
+	}
+	return ref, true
+}
+
+// typedField reports a -F value gh sends as something other than a string.
+func typedField(v string) bool {
+	return v == "true" || v == "false" || v == "null" || allDigits(strings.TrimLeft(v, "+-"), len(v))
+}
+
+// refName reports whether s is a branch or tag name made only of characters
+// that mean nothing else to gh or in a git revision.
+func refName(s string) bool {
+	if s == "" || len(s) > 250 || strings.Contains(s, "..") || strings.Contains(s, "//") || strings.ContainsAny(s[:1], "-/.=@") || strings.ContainsAny(s[len(s)-1:], "/.") {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._/+-#@=,", r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // rerunTarget is the run or the job a gh run rerun names, or nil when the
@@ -746,10 +810,10 @@ func (c *classifier) repoTarget(sc *scope, r ghReading, repo string) *RunTarget 
 // apiTarget is the run, job or workflow file a REST path names
 // (repos/O/R/actions/runs/ID/rerun, .../rerun-failed-jobs,
 // .../actions/jobs/ID/rerun, .../actions/workflows/FILE/dispatches), or nil.
-// {owner}/{repo} is the directory's repository, as gh fills it in. A full
-// URL names its host in a way the path no longer shows, so it gets no
-// target.
-func (c *classifier) apiTarget(r ghReading, ep arg, segs []string, sc *scope) *RunTarget {
+// ref is the one a dispatch names. {owner}/{repo} is the directory's
+// repository, as gh fills it in. A full URL names its host in a way the path
+// no longer shows, so it gets no target.
+func (c *classifier) apiTarget(r ghReading, ep arg, segs []string, ref string, sc *scope) *RunTarget {
 	if strings.Contains(ep.val, "://") {
 		return nil
 	}
@@ -765,11 +829,13 @@ func (c *classifier) apiTarget(r ghReading, ep arg, segs []string, sc *scope) *R
 	}
 	var t *RunTarget
 	if segs[4] == "workflows" {
-		if !isWorkflowFile(segs[5]) || !repoSegment(segs[5]) {
+		// segs is lower-cased, and a file's name keeps its case.
+		file := path.Base(path.Dir(path.Clean(ep.val)))
+		if !isWorkflowFile(file) || !repoSegment(file) || !strings.EqualFold(file, segs[5]) {
 			return nil
 		}
 		if t = c.repoTarget(sc, r, repo); t != nil {
-			t.Workflow = segs[5]
+			t.Workflow, t.Ref = file, ref
 		}
 	} else {
 		t = c.runTarget(sc, arg{val: segs[5], literal: true}, segs[4] == "jobs", r, repo)
@@ -866,6 +932,8 @@ type apiField struct {
 	key     string
 	val     string
 	literal bool
+	// typed: given with -F, which sends some values as other than strings.
+	typed bool
 	// filled: gh fills in a name in val, so it isn't literal, but the rest of
 	// it is written out.
 	filled bool
@@ -976,7 +1044,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 				fields[i].again, again = true, true
 			}
 		}
-		fields = append(fields, apiField{key: k, val: v, literal: !nested && !file && !filled, filled: filled, again: again})
+		fields = append(fields, apiField{key: k, val: v, literal: !nested && !file && !filled, typed: f.name == "--field", filled: filled, again: again})
 	}
 	if len(r.flagsNamed("--input")) > 0 {
 		fieldsKnown = false
@@ -1138,8 +1206,12 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		if c.isReleaseWorkflow(segs[5]) {
 			op(ReleaseWorkflow)
 		} else {
+			var t *RunTarget
+			if ref, ok := dispatchRef(ep.val, fields, fieldsKnown); ok {
+				t = c.apiTarget(r, ep, segs, ref, sc)
+			}
 			c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
-				Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: c.apiTarget(r, ep, segs, sc)})
+				Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
 		}
 	case isRepo && n == 4 && at(3, "dispatches"):
 		unres(ReasonUnlistedWorkflow, ReleaseWorkflow)
@@ -1147,7 +1219,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		isRepo && n == 7 && at(3, "actions") && at(4, "jobs") && at(6, "rerun"):
 		var t *RunTarget
 		if n == 7 {
-			t = c.apiTarget(r, ep, segs, sc)
+			t = c.apiTarget(r, ep, segs, "", sc)
 		}
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
 			Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})

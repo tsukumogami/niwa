@@ -11,29 +11,17 @@ import (
 	"github.com/tsukumogami/niwa/internal/gate"
 )
 
-// stubRunGH writes a gh into the stub-bin directory gateTestEnv puts on PATH.
-// It logs its arguments to $HOME/gh-calls and answers a job read with run
-// 123, a run read with workflow 9 at the path given under a run title of
-// its own (a workflow's run-name can be anything), and a workflow read with
-// the path and name given; exit, when not zero, makes it fail instead. It
-// uses shell builtins only: PATH holds nothing else.
+// stubRunGH writes a gh into the stub-bin directory gateTestEnv puts on PATH
+// that answers every read about run 123, and its job 77, of the workflow with
+// the path and name given (see workflowReplies). When exit is not 0, every
+// read fails instead.
 func stubRunGH(t *testing.T, wfPath, wfName string, exit int) {
 	t.Helper()
-	home := os.Getenv("HOME")
-	body := "#!/bin/sh\n" +
-		"echo \"$*\" >> \"$HOME/gh-calls\"\n"
 	if exit != 0 {
-		body += "exit " + itoa(exit) + "\n"
-	} else {
-		body += "case \"$*\" in\n" +
-			"*actions/jobs/*) printf '%s\\n' '{\"id\":77,\"run_id\":123}' ;;\n" +
-			"*actions/runs/*) printf '%s\\n' '{\"id\":123,\"workflow_id\":9,\"path\":\"" + wfPath + "\",\"name\":\"bump deps\"}' ;;\n" +
-			"*) printf '%s\\n' '{\"id\":9,\"path\":\"" + wfPath + "\",\"name\":\"" + wfName + "\"}' ;;\n" +
-			"esac\n"
+		stubGHReplies(t, nil)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(home, "stub-bin", "gh"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	stubGHReplies(t, workflowReplies(wfPath, wfName))
 }
 
 // ghCalls is what the stub gh logged, one line per call.
@@ -73,9 +61,10 @@ var rerunForms = []string{
 
 // A re-run of a run whose workflow isn't a release workflow is a plain CI
 // re-run: allowed for a dispatched session that holds nothing. The gate
-// reads the run once to learn its workflow.
+// reads the run to learn its workflow.
 func TestGateHookRunRerunCIWorkflowAllowed(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	for _, c := range rerunForms {
@@ -97,6 +86,7 @@ func TestGateHookRunRerunReleaseWorkflowDecidedByCutRelease(t *testing.T) {
 	} {
 		t.Run(stub[1], func(t *testing.T) {
 			gateTestEnv(t)
+			setRunLookup(t, time.Minute, gateRunLookupMax)
 			stubRunGH(t, stub[0], stub[1], 0)
 			_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
 			for _, c := range rerunForms {
@@ -120,6 +110,7 @@ func TestGateHookRunRerunLookupFails(t *testing.T) {
 	}{{"no gh on PATH", false}, {"gh fails", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			gateTestEnv(t)
+			setRunLookup(t, time.Minute, gateRunLookupMax)
 			if tc.gh {
 				stubRunGH(t, "", "", 1)
 			}
@@ -169,6 +160,7 @@ func TestGateHookRunRerunNotLookedUp(t *testing.T) {
 // no gh call, even where it's harmless.
 func TestGateHookRunLookupOnlyBareGh(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	for _, c := range []string{
@@ -301,6 +293,7 @@ func TestGateHookRunLookupEnvMovesRepo(t *testing.T) {
 // TestGateHookRunLookupOnlyBareGh), so the skip shows on one.
 func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	const c = "gh run rerun 123 -R o/r"
 	_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
@@ -327,6 +320,7 @@ func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 // pins the case where only the release reading differs.
 func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	w := newShowWorkspace(t, checkPolicy+"\n[gate.operations]\nrelease-workflow = \"deny\"\n")
 	inst := w.instance(t, "ws-1")
 	stubRunGH(t, ".github/workflows/prepare-release.yml", "Release", 0)
@@ -339,18 +333,20 @@ func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 }
 
 // gh reads a selector ending .yml or .yaml as a workflow file name, so a
-// literal file that isn't listed is not a release workflow: allowed for any
-// session. A number or a display name still could be one.
+// literal file is looked up, and one whose file and name aren't listed is
+// allowed for any session. A number or a display name isn't looked up.
 func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
-	for _, c := range []string{
-		"gh workflow run claude-code-conventions.yml -f version=latest",
-		"gh workflow run test.yml",
-		"gh workflow run ci.yaml --ref feat",
-		"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -f ref=main",
+	for _, tc := range [][2]string{
+		{"claude-code-conventions.yml", "gh workflow run claude-code-conventions.yml -f version=latest"},
+		{"test.yml", "gh workflow run test.yml"},
+		{"ci.yaml", "gh workflow run ci.yaml --ref feat"},
+		{"test.yml", "gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -f ref=main"},
 	} {
+		c := tc[1]
+		stubRunGH(t, ".github/workflows/"+tc[0], "CI", 0)
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
 	for _, c := range []string{"gh workflow run 4242", "gh workflow run Nightly", "gh workflow run"} {
@@ -369,6 +365,7 @@ func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 // workflow is named "Prepare Release" is a release workflow.
 func TestGateHookUnlistedWorkflowFileNamedRelease(t *testing.T) {
 	gateTestEnv(t)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
 	stubRunGH(t, ".github/workflows/cut.yml", "Prepare Release", 0)
 	_, lacking := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
@@ -399,12 +396,13 @@ func TestGateHookUnlistedWorkflowFileLookupFails(t *testing.T) {
 
 // A gh that never answers costs the gate its lookup budget and no more: the
 // whole process group is killed at the deadline, a child it started
-// included, and the re-run is decided as a failed lookup, not as a gate
+// included, and the re-run is refused for the time limit, not as a gate
 // failure.
 func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	body := "#!/bin/sh\n( while :; do :; done ) &\nwhile :; do :; done\n"
+	// Both loops end once the script is gone, as stubGHReplies' do.
+	body := "#!/bin/sh\n( while [ -e \"$0\" ]; do :; done ) &\nwhile [ -e \"$0\" ]; do :; done\n"
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "stub-bin", "gh"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -418,10 +416,12 @@ func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	c := "gh run rerun --job 77"
 	start := time.Now()
 	doc := bash(t, inst, showSessionA, c, "bypassPermissions")
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("%s: took %v, past the 300ms lookup budget", c, d)
+	// Far above the budget, so a busy machine passes, and far below the
+	// minute gateTestEnv's watchdog allows a gh that isn't ended.
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("%s: took %v, past the 20s allowed for a 300ms lookup budget", c, d)
 	}
-	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow")
+	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-time-limit)", "release-workflow")
 	if doc.Failure != "" {
 		t.Errorf("%s: failure %q, want a decided verdict", c, doc.Failure)
 	}

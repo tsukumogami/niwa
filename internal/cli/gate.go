@@ -540,12 +540,14 @@ func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
 // What the call shows of its session's permission mode goes to seen, which has
 // room for it.
 func gateHook(dir string, stdin io.Reader, seen chan<- seenMode) (gate.HookDoc, gate.LogEntry, *gaterecord.Entry) {
+	called := time.Now()
 	p, input, ok := readGatePayload(stdin)
 	if !ok {
 		doc := gate.FailureDoc(gate.FailurePayload)
 		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}, nil
 	}
 	g := newGateContext(dir, p.SessionID)
+	g.called = called
 	if s, ok := g.seenMode(p); ok {
 		seen <- s
 	}
@@ -636,9 +638,12 @@ func gateRank(v string) int {
 // policies from one config load, the dispatch marker and the binding, read
 // at most once.
 type gateContext struct {
-	// started is when the call's work began, for lineDirLimit and to order the
-	// modes that calls of one session keep (seenMode).
-	started   time.Time
+	// started is when the call's work began, for lineDirLimit and takeLimit,
+	// and to order the modes that calls of one session keep (seenMode).
+	started time.Time
+	// called is when the call itself began, before the hook had read its
+	// payload, for the workflow lookup's deadline.
+	called    time.Time
 	sessionID string
 	found     workspace.FoundInstance
 	inInst    bool
@@ -665,7 +670,8 @@ type gateContext struct {
 // newGateContext finds the instance holding dir and loads the config once
 // for both policies. Nothing here binds the session.
 func newGateContext(dir, sessionID string) *gateContext {
-	g := &gateContext{started: time.Now(), sessionID: sessionID}
+	now := time.Now()
+	g := &gateContext{started: now, called: now, sessionID: sessionID}
 	if found, ok, err := workspace.FindInstance(dir); err == nil && ok {
 		g.found, g.inInst = found, true
 	}
@@ -774,7 +780,7 @@ var errGateSession = errors.New("gate: invalid session id")
 // dispatch with gh only when that could change the verdict (see
 // gate.DecideRuns). It returns the operations the verdict was decided on.
 func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
-	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
+	return gate.DecideRuns(in, g.policy, g.bind, mode, func() gate.RunLookup { return ghRunLookup(g.called) })
 }
 
 // bind binds the session at most once per call. A session id that isn't

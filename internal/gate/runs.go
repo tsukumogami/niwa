@@ -1,19 +1,51 @@
 package gate
 
 import (
+	"cmp"
+	"slices"
+	"strings"
+
 	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// The reasons for a lookup that didn't say which workflow it is, beside
+// ReasonRunLookup (gh is missing or failed).
+const (
+	// ReasonRunTimeLimit: the lookup's time limit passed before GitHub had
+	// answered every read.
+	ReasonRunTimeLimit = "run-time-limit"
+	// ReasonRunAnswer: GitHub answered, and the answers don't settle which
+	// workflow it is or what it's called.
+	ReasonRunAnswer = "run-answer"
+	// ReasonRunNotFound: GitHub answered that the run, the job or the
+	// workflow doesn't exist, or that the branch doesn't hold the file.
+	ReasonRunNotFound = "run-not-found"
+	// ReasonRunLimit: the command needed more reads than one gate call
+	// makes.
+	ReasonRunLimit = "run-read-limit"
 )
 
 // RunInfo is what a lookup learned about the workflow a target names: its
 // file (.github/workflows/x.yml) and its own display name, never a run's
-// title.
+// title. Neither is empty in an answer: GitHub gives a workflow whose file
+// has no name its path as one.
 type RunInfo struct {
 	Path string
 	Name string
+	// Also holds the other names the workflow goes by where it runs, such
+	// as the one its file has on the branch a dispatch names. One the
+	// release list holds makes it a release workflow; none clears it.
+	Also []string
+	// Reason says why there is no answer, when there's none. Empty reads
+	// as ReasonRunLookup.
+	Reason string
+	// NoFile, with ReasonRunNotFound, says the workflow is there and the
+	// branch or tag the dispatch names doesn't hold its file.
+	NoFile bool
 }
 
 // RunLookup reads the workflow a target names. ok is false when it can't
-// say: no gh, a failed or slow call, a reply that doesn't parse.
+// say, and info.Reason then tells why.
 type RunLookup func(t shellops.RunTarget) (info RunInfo, ok bool)
 
 // DecideRuns decides in, reading the workflows its re-runs and dispatches
@@ -41,7 +73,7 @@ func DecideRuns(in Input, p Policy, bind func() (Binding, error), mode Mode, new
 	// a lookup can give.
 	resolved := func(release bool) Verdict {
 		out := in
-		out.Operations = ResolveRuns(in.Operations, func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, true },
+		out.Operations = ResolveRuns(in.Operations, func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{Path: "x", Name: "x"}, true },
 			func(string) bool { return release })
 		return Decide(out, p, bind, mode)
 	}
@@ -68,7 +100,8 @@ func hasRuns(ops []shellops.Operation) bool {
 // workflow file from the workflow. One that isn't a release workflow is a
 // plain CI workflow, which is no gated operation, so it's dropped. A release
 // workflow is release-workflow, decided by cut-release. One the lookup
-// couldn't read stays unresolved, with the reason saying the lookup failed.
+// couldn't read stays unresolved with the reason the lookup gave, and one
+// whose path or any name came back empty with run-answer.
 // An operation that names no target, and every other operation, is kept as
 // it is.
 func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(string) bool) []shellops.Operation {
@@ -79,15 +112,74 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 			continue
 		}
 		info, ok := lookup(*op.Run)
+		names := append([]string{info.Path, info.Name}, info.Also...)
+		if ok && slices.Contains(names, "") {
+			info.Reason, ok = ReasonRunAnswer, false
+		}
 		switch {
 		case !ok:
-			op.Reason = ReasonRunLookup
-			op.Run = nil
+			op.Reason = cmp.Or(info.Reason, ReasonRunLookup)
+			op.LookedUp, op.NoFile, op.Run = op.Run, info.NoFile, nil
 			out = append(out, op)
-		case isRelease(info.Path) || info.Name != "" && isRelease(info.Name):
+		case slices.ContainsFunc(names, isRelease):
 			op.Kind, op.CouldBe, op.Reason, op.Run = shellops.ReleaseWorkflow, nil, "", nil
 			out = append(out, op)
 		}
 	}
 	return out
+}
+
+// hintRerunAnswer is ReasonRunAnswer's hint for a re-run. The lookup reads no
+// file for one, so the dispatch's hint would ask for something that doesn't
+// help.
+const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, or the run has no jobs, so the gate can't tell its workflow; a new push or dispatch can start a fresh run, or a session holding cut-release can run it"
+
+// hintTimeLimit is ReasonRunTimeLimit's hint. A job's re-run can take a round
+// trip more than its run's, so its hint goes on with hintJobByRun.
+const (
+	hintTimeLimit = "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again"
+	hintJobByRun  = ", or if it stays refused, re-run its run's failed jobs: gh run rerun <run id> --failed, with the same repository"
+)
+
+// hintRerunNotFound is ReasonRunNotFound's hint for a re-run.
+const hintRerunNotFound = "GitHub has no such run, job or workflow, or gh's login can't see the repository; check the id and the repository, since the same command stays refused"
+
+// noFileHint is ReasonRunNotFound's hint for a dispatch whose workflow is
+// there and whose branch or tag doesn't hold the file. It names both.
+func noFileHint(t shellops.RunTarget) string {
+	where := "the default branch"
+	if t.Ref != "" {
+		where = "a branch or tag named " + ShownPath(t.Ref, PathEnv{})
+	}
+	return "GitHub has no " + ShownPath(t.Workflow, PathEnv{}) + " on " + where + "; name a branch with it; the same command stays refused"
+}
+
+// Hints for the re-runs and dispatches no lookup is made for. Each says what
+// to write so that one is, except for a repository dispatch, which starts
+// whatever workflows listen for it.
+const (
+	hintRerunForm    = "run it as one plain gh command with nothing around it: one run or one --job by its id in digits, any repository once as OWNER/REPO, only flags the command has, no variable or wrapper, no https:// address"
+	hintDispatchForm = "run one plain gh command, nothing around it: the workflow by its file (x.yml), any repository once as OWNER/REPO, any branch once by its plain ASCII name, any field written out with -f, only flags the command has, no https:// address"
+	hintRepoDispatch = "a repository dispatch can start any workflow; dispatch the one you mean by its file, with gh workflow run x.yml"
+)
+
+// unlistedHint is the hint for an unresolved re-run or dispatch that wasn't
+// looked up, picked by the words of its command. It only words the refusal.
+func unlistedHint(argv []string) string {
+	for _, w := range argv {
+		w, _, _ = strings.Cut(strings.ToLower(w), "?")
+		w = strings.TrimRight(w, "/")
+		switch {
+		case strings.Contains(w, "="):
+			// A field's or an option's value.
+		case w == "workflow":
+			// gh workflow run: what comes after it can be any word.
+			return hintDispatchForm
+		case w == "rerun" || strings.HasSuffix(w, "/rerun") || strings.HasSuffix(w, "/rerun-failed-jobs"):
+			return hintRerunForm
+		case strings.HasSuffix(w, "/dispatches") && !strings.Contains(w, "/workflows/"):
+			return hintRepoDispatch
+		}
+	}
+	return hintDispatchForm
 }
