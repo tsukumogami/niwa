@@ -567,6 +567,7 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 			return state, unseenErr
 		}
 		if unseen != "" {
+			// As above: a folder mounted there can hold these files too.
 			if err := refuseMounted(worktreePath); err != nil {
 				return state, err
 			}

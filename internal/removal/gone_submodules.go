@@ -21,7 +21,7 @@ type KeptSubmodule struct {
 	// commits under a tip aren't listed.
 	Commits []string
 	// Push are the refspecs that push those to the remote PushTo, one of the
-	// repository's own that is a proof remote and is pushed to where it is read.
+	// repository's own that is a proof remote and has no pushurl.
 	// Both are empty when there is none, when a proof remote that was asked about a
 	// ref couldn't be read, and when something else keeps the repository too, so
 	// that a push wouldn't be enough.
@@ -64,6 +64,8 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 		o.more = o.more || k.more
 	}
 
+	// checkRepositories judges an instance's repositories by the same steps: one
+	// added there belongs here too.
 	for _, r := range f.repos {
 		if !in(r.GitDir) {
 			continue

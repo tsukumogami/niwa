@@ -381,7 +381,7 @@ func followIn(t *testing.T, dir, stderr, lead string) int {
 const (
 	leadPush  = "to push the commits"
 	leadAside = "to put it aside"
-	leadRead  = "to let niwa read it"
+	leadRead  = "to get access to it"
 )
 
 // holds checks that the repository at gitDir has the commit.

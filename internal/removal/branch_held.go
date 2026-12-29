@@ -42,7 +42,8 @@ import (
 //
 // The repositories of the gone worktree's submodules are judged too, whether the
 // branch is there or not, since the removal deletes them. submodules lists every
-// one that must stay, also when keep is set for the branch.
+// one that must stay, also when keep is set for the branch. It is empty when keep
+// says that nothing could be judged, or that the clone wasn't found.
 func (e *Env) BranchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy) (absent bool, released []release.Release, submodules []KeptSubmodule, keep string) {
 	switch {
 	case e == nil:
@@ -83,9 +84,9 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		return nil, nil, "the walk found no repository at " + repoDir + " inside the instance"
 	}
 	proof := proofPolicy{cloneURLs: p.CloneURLs, cloneURLOf: p.CloneURL, prefixes: p.ProofRemotes}
-	submodules, let, walked := e.goneSubmodules(ctx, &f, own, workTree, rs, proof, append(append([]Check(nil), f.errs...), f.keeps...))
+	submodules, submoduleReleases, otherKeeps := e.goneSubmodules(ctx, &f, own, workTree, rs, proof, append(append([]Check(nil), f.errs...), f.keeps...))
 	var keeps []string
-	for _, c := range walked {
+	for _, c := range otherKeeps {
 		mine := len(c.Paths) == 0
 		for _, path := range c.Paths {
 			if path == own.Rel || strings.HasPrefix(path, own.Rel+"/") {
@@ -168,7 +169,7 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 	if len(why) > 0 {
 		return nil, submodules, own.Rel + ": " + strings.Join(why, "; ")
 	}
-	return append(held.released, let...), submodules, ""
+	return addReleased(held.released, submoduleReleases), submodules, ""
 }
 
 // showRefExistsVersion is the first git version with show-ref --exists, the

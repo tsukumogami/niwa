@@ -474,7 +474,7 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 	if !state.Terminal() {
 		// The removal rule judges the worktree before anything is deleted,
 		// as `niwa worktree destroy` does. A kept worktree stays on disk
-		// with its record active and a kept line on stderr; the hook still
+		// with its record as it was and a kept line on stderr; the hook still
 		// succeeds, so a teardown never blocks the agent.
 		if verr := worktree.ValidateRecordFields(instanceRoot, state.WorktreePath, state.EffectiveBranchName()); verr != nil {
 			fmt.Fprintf(stderr, "niwa: warning: reconciling session %s on %s: %v\n", sessionID, event, verr)

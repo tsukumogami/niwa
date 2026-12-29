@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/tsukumogami/niwa/internal/paste"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"golang.org/x/sys/unix"
 )
 
 // maxPushed is how many refspecs one printed push command holds, and how many
@@ -65,8 +65,8 @@ func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []remo
 			continue
 		}
 		lead, format, words := "to put it aside", "mv -- %s %s", []string{k.Path, ""}
-		if syscall.Access(k.Path, 2) != nil {
-			lead, format, words = "to let niwa read it", "chmod -R u+rwX -- %s", words[:1]
+		if unix.Access(k.Path, unix.W_OK) != nil {
+			lead, format, words = "to get access to it", "chmod -R u+rwX -- %s", words[:1]
 		} else {
 			words[1] = asidePath(instanceRoot, workTree, k.Path, taken)
 		}

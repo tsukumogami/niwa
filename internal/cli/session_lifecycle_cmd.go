@@ -729,13 +729,13 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 // session-resolved teardown prints the enriched one, because only there does
 // a caller need to know which worktrees of which instance were removed.
 //
-// Without --force, an Active session whose worktree directory is confirmed
+// Without --force, a session that isn't terminal and whose worktree directory is confirmed
 // gone (handleGoneActive) is settled first: its record is ended with no
 // verdict and no git call, and its branch and admin directory stay. An
 // unreadable path keeps the record and exits 1. This is separate from the
 // forced "already gone" path below. Otherwise the worktree is judged by the
 // removal rule (worktreeVerdict): a kept worktree prints its kept line and
-// stays, its record Active, and the command exits 1; otherwise DestroySession
+// stays, its record as it was, and the command exits 1; otherwise DestroySession
 // runs with the SweptWorktree the rule returned as git invoker and remover.
 //
 // The forced path passes the discarding remover, as before, except on a
@@ -758,24 +758,24 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 	// prover is the branch prover the destroy used, when it used one; the
 	// kept-branch line takes its release command from it.
 	var prover *worktreeBranchProver
-	// Without --force an active worktree whose directory is confirmed gone
-	// is ended by handleGoneActive below, before any verdict. Otherwise it
-	// is judged by the removal rule
-	// first and removed through what the rule judged; a kept one stays with
-	// its record active. A terminal record (or one that can't be read) goes
+	// Without --force, a worktree whose record isn't terminal and whose directory
+	// is confirmed gone is ended by handleGoneActive below, before any verdict.
+	// Otherwise it is judged by the removal rule first and removed through what
+	// the rule judged; a kept one stays with its record as it was. A terminal
+	// record (or one that can't be read) goes
 	// on to DestroySession below, which returns it unchanged (or the read
 	// error) with no git call, as before.
-	var active *worktree.SessionLifecycleState
+	var open *worktree.SessionLifecycleState
 	if !sessionDestroyForce {
 		if st, readErr := worktree.ReadSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), sessionID); readErr == nil && !st.Terminal() {
-			active = &st
+			open = &st
 		}
 	}
-	if active != nil {
-		if verr := worktree.ValidateRecordFields(instanceRoot, active.WorktreePath, active.EffectiveBranchName()); verr != nil {
+	if open != nil {
+		if verr := worktree.ValidateRecordFields(instanceRoot, open.WorktreePath, open.EffectiveBranchName()); verr != nil {
 			return fmt.Errorf("niwa: error: destroying session %s: %w", sessionID, verr)
 		}
-		switch handleGoneActive(cmd.ErrOrStderr(), instanceRoot, *active) {
+		switch handleGoneActive(cmd.ErrOrStderr(), instanceRoot, *open) {
 		case goneEnded:
 			if sessionDestroyJSON {
 				return clidoc.Encode(cmd.OutOrStdout(), worktreeDestroyDoc{
@@ -788,7 +788,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		case goneKept:
 			return &sessionattach.ExitCodeError{Code: 1}
 		}
-		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceRoot, *active, recordedFingerprints(*active), worktreeVerdictDeadline)
+		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceRoot, *open, recordedFingerprints(*open), worktreeVerdictDeadline)
 		if swept == nil {
 			return &sessionattach.ExitCodeError{Code: 1}
 		}
@@ -797,7 +797,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		// release or a merged pull request does (worktreeBranchProver), as
 		// in the hook's teardown and rollback and the reap sweep.
 		var closeProver func()
-		prover, closeProver = newWorktreeBranchProver(context.Background(), instanceRoot, active.Repo)
+		prover, closeProver = newWorktreeBranchProver(context.Background(), instanceRoot, open.Repo)
 		state, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
 		if err != nil || state.BranchWarning != "" {
 			// The branch a release proved wasn't deleted, so the removal

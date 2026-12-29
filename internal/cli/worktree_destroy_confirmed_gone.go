@@ -23,7 +23,7 @@ const (
 	goneKept
 )
 
-// handleGoneActive settles an active record without --force when its worktree
+// handleGoneActive settles a record that isn't terminal, without --force, when its worktree
 // directory is confirmed gone, that is os.Lstat answers fs.ErrNotExist. There
 // is nothing left to judge or remove, so the record is ended with no git call
 // at all: the session branch, the worktree admin directory under
