@@ -545,7 +545,7 @@ var sharedParts = map[string]parts{
 	"internal/launchreg": {
 		names: `
 			CheckHolder Compose CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses MarkStart MissingMarks NewCallerKey MarkerClock NewDispatchID NewStartID
-			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending SettingsPath StrictRecord ValidStartID WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending SettingsPath StrictRecord TryMark ValidStartID WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
 			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",

@@ -57,9 +57,8 @@ func init() {
 // a session a program holds, for the library's ConfirmHooks to find. Any other
 // session has no start's id, as in a dispatched one, or no holder record, and
 // gets none. A clear or a compaction is no start. The hook says nothing of a mark
-// it can't write, since what it prints can reach the session. ConfirmHooks then
-// says that this hook didn't report, but not why, unless the store itself can't
-// be trusted.
+// it can't write, since what it prints can reach the session. ConfirmHooks finds
+// the reason itself: the hold, the store, or a write of its own that fails too.
 func reportStart(sessionID, source string, place launchreg.Place) {
 	startID := os.Getenv(config.StartIDEnv)
 	if !launchreg.ValidStartID(startID) || source != "startup" && source != launchplan.ResumedHookMatcher {

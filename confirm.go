@@ -74,6 +74,10 @@ func ConfirmHooks(ctx context.Context, l *Launch) error {
 			return nil
 		}
 		if last {
+			// A hook that couldn't write its mark ran all the same.
+			if err := launchreg.TryMark(c.made.root, c.sessionID, c.startID); err != nil {
+				return newError(err)
+			}
 			return c.notConfirmed(missing, ended)
 		}
 		// However the wait ends, there is one more look after it.

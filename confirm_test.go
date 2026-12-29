@@ -211,6 +211,18 @@ func TestConfirmHooksRefuses(t *testing.T) {
 	refused(t.Context(), l, "failed", untrusted+c.starts()+" can be written by other users. Make it private with mode 700, then start the session again")
 	must(t, os.Chmod(c.starts(), 0o700))
 
+	// A folder the hooks can't write in is named, and neither hook is blamed. A
+	// read-only one of the person's own isn't that: a hook makes it private again
+	// and writes, so there the hooks are what is missing.
+	l = c.compose(t)
+	c.mark(t, l.StartID, folder)
+	if os.Geteuid() != 0 { // no mode keeps root out
+		must(t, os.Chmod(c.starts(), 0o300)) // can't be opened, so not made private either
+		refused(over(t), l, "failed", "niwa can't write the reports of its start hooks in "+c.starts()+": permission denied. Fix that, then start the session again")
+	}
+	must(t, os.Chmod(c.starts(), 0o500))
+	reasonIs(t, niwa.ConfirmHooks(over(t), c.compose(t)), "hooks-not-confirmed")
+
 	record := filepath.Join(workspace.LaunchDir(c.w.root), launchreg.HolderDirName, registeredSession+".json")
 	held := contents(t, record)
 	l = marked()

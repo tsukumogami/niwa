@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -92,6 +93,10 @@ func MarkStart(root, instance, sessionID, startID string, place Place) error {
 	if !h.holdsIn(instance) {
 		return errors.New("no program holds the session in this instance")
 	}
+	return writeMark(root, sessionID, startID, place)
+}
+
+func writeMark(root, sessionID, startID string, place Place) error {
 	if err := checkStarts(root); err != nil {
 		return err
 	}
@@ -99,6 +104,25 @@ func MarkStart(root, instance, sessionID, startID string, place Place) error {
 		return err
 	}
 	return workspace.WriteStoreFile(markPath(root, sessionID, startID, place), nil)
+}
+
+// TryMark writes a mark of no hook as a hook writes its own, and removes it. Its
+// error is why the hooks' marks can't be written: a hook tells nobody. One left
+// behind by a killed call counts for nothing, and goes with the old marks.
+func TryMark(root, sessionID, startID string) error {
+	const try Place = "try"
+	err := writeMark(root, sessionID, startID, try)
+	if err == nil {
+		_ = os.Remove(markPath(root, sessionID, startID, try))
+		return nil
+	}
+	// The system's own words are enough beside the folder: the rest of the error
+	// names the folder again, or a temporary file.
+	var cause syscall.Errno
+	if errors.As(err, &cause) {
+		err = cause
+	}
+	return fmt.Errorf("niwa can't write the reports of its start hooks in %s: %w. Fix that, then start the session again", startsDir(root), err)
 }
 
 // MissingMarks is the places whose hook left no mark in the start startID of the

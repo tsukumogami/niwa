@@ -98,6 +98,34 @@ func TestMarkStart_Nothing(t *testing.T) {
 	wantReason(t, err, clidoc.ReasonHoldEnded)
 }
 
+// Trying to write says why a hook couldn't, names the folder, and leaves nothing
+// that a start could be confirmed by.
+func TestTryMark(t *testing.T) {
+	r := registered(t)
+	dir := startsDir(r.Root)
+	for _, mode := range []os.FileMode{0, 0o500, 0o700} { // 0: no folder yet
+		if mode != 0 {
+			must(t, os.Chmod(dir, mode))
+		}
+		must(t, TryMark(r.Root, r.SessionID, aStart))
+		entries, err := os.ReadDir(dir)
+		must(t, err)
+		if len(entries) != 0 {
+			t.Errorf("%v: the folder holds %v", mode, entries)
+		}
+	}
+	if os.Geteuid() == 0 {
+		return // no mode keeps root out
+	}
+	must(t, os.Chmod(dir, 0o300))
+	err := TryMark(r.Root, r.SessionID, aStart)
+	must(t, os.Chmod(dir, 0o700))
+	want := "niwa can't write the reports of its start hooks in " + dir + ": permission denied. Fix that, then start the session again"
+	if err == nil || err.Error() != want {
+		t.Errorf("a folder that can't be opened gives\n%v\nwant\n%s", err, want)
+	}
+}
+
 // Marks of the session's launch under another dispatch id are another
 // instance's at the same path.
 func TestMissingMarks_AnotherLaunch(t *testing.T) {
