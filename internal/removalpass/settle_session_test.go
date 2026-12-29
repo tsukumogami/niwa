@@ -76,7 +76,8 @@ func newSettleFixture(t *testing.T) *settleFixture {
 	}
 	prevOwns, prevWait, prevPoll := SessionOwnsProcessFunc, settleWait, settlePoll
 	t.Cleanup(func() { SessionOwnsProcessFunc, settleWait, settlePoll = prevOwns, prevWait, prevPoll })
-	settleWait, settlePoll = 60*time.Millisecond, 5*time.Millisecond
+	// Long enough that a busy machine doesn't end a wait early.
+	settleWait, settlePoll = time.Minute, 5*time.Millisecond
 	SessionOwnsProcessFunc = func(_ removal.Process, ids []string) (removal.Ownership, string) {
 		if len(ids) != 1 || ids[0] != heldSession {
 			t.Errorf("asked whether a process is of %v", ids)
@@ -85,6 +86,9 @@ func newSettleFixture(t *testing.T) *settleFixture {
 	}
 	return s
 }
+
+// shortWait is for a process that stays past the limit.
+func shortWait() { settleWait = 60 * time.Millisecond }
 
 func (s *settleFixture) question() SettleQuestion {
 	q := SettleQuestion{Open: s.ask(s.kept), JobDir: s.jobDir}
@@ -114,7 +118,7 @@ func TestSettleSession_WaitsForTheSessionsOwn(t *testing.T) {
 				"has a file open":   {PID: settlePID, Start: settleStart, Cwd: "/", Files: []string{filepath.Join(dir, "log")}},
 				"works in a folder": s.in(filepath.Join(dir, "sub")),
 			} {
-				s.looks = 0
+				settleWait, s.looks = time.Minute, 0
 				s.procs = func(look int) []removal.Process {
 					if look < 3 {
 						return []removal.Process{p}
@@ -125,6 +129,7 @@ func TestSettleSession_WaitsForTheSessionsOwn(t *testing.T) {
 				if s.looks != 4 {
 					t.Errorf("%s: %d looks, want 4", name, s.looks)
 				}
+				shortWait()
 				s.procs = always(p)
 				wantHeld(t, settled(t.Context(), s.question()), fmt.Sprintf("process %d", settlePID), place, "wait for it to end, or end it")
 			}
@@ -154,6 +159,9 @@ func TestSettleSession_AnotherProcessKeepsAtOnce(t *testing.T) {
 	q := s.question()
 	q.JobDir = ""
 	wantFree(t, settled(t.Context(), q))
+	p.Files = []string{filepath.Join(s.jobDir, "log")}
+	s.procs = always(p)
+	wantHeld(t, settled(t.Context(), s.question()), fmt.Sprintf("process %d uses its session's job directory", settlePID))
 	// The program that has the session open is named rather than its process.
 	s.looks, s.procs = 0, always(s.in(s.kept))
 	s.open(t, "held", heldSession)
@@ -170,6 +178,26 @@ func TestSettleSession_AProcessThatExitedKeepsNothing(t *testing.T) {
 	wantFree(t, settled(t.Context(), q))
 	q.Until = time.Now().Add(-time.Hour)
 	wantFree(t, settled(t.Context(), q))
+}
+
+// A process can read as gone each time it starts another program. Every such
+// look gets a second one.
+func TestSettleSession_EveryGoneReadGetsASecondLook(t *testing.T) {
+	s := newSettleFixture(t)
+	s.procs = func(look int) []removal.Process {
+		s.owned = removal.OwnedBySession
+		if look%2 == 0 {
+			s.owned = removal.ProcessGone
+		}
+		if look == 4 {
+			return nil
+		}
+		return []removal.Process{s.in(s.kept)}
+	}
+	wantFree(t, settled(t.Context(), s.question()))
+	if s.looks != 5 {
+		t.Errorf("%d looks, want 5", s.looks)
+	}
 }
 
 // The worker counts as the session's only by its number and its start time.
@@ -229,6 +257,7 @@ func TestSettleSession_AnAttachedTerminal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSettleFixture(t)
 			s.owned = removal.NotOwned
+			shortWait()
 			pid := startAs(t, tc.argv)
 			s.procs = always(removal.Process{PID: pid, Start: settleStart, Cwd: s.kept})
 			why := settled(t.Context(), s.question())
@@ -361,9 +390,20 @@ func TestSettleSession_SaysWhetherAProgramIsWhy(t *testing.T) {
 	q.Judge = func() KeepWhy { return HeldWhy("unpushed work") }
 	ask(t.Context(), q, true, false)
 	q.Judge = nil
+	shortWait()
 	s.procs = always(s.in(s.kept))
 	ask(t.Context(), q, true, false)
 
+	// That niwa can't tell counts once no process is left.
+	s.open(t, "can't tell", heldSession)
+	ask(t.Context(), q, true, false)
+	s.procs = nil
+	ask(t.Context(), q, true, true)
+	must(t, os.RemoveAll(s.sessionsDir()))
+	must(t, os.Mkdir(s.sessionsDir(), 0o700))
+	ask(t.Context(), q, false, false)
+
+	s.procs = always(s.in(s.kept))
 	s.open(t, "held", heldSession)
 	ask(t.Context(), q, true, true)
 	s.procs = nil

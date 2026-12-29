@@ -2,8 +2,8 @@ Feature: niwa watch discard removes one staged review by name
   niwa watch discard names a review by its handle, its session id or its
   short id, checks it, and removes its session, its instance, its session
   mapping and its staged record, in that order. A review that fails a check
-  is kept whole, one another program has open included. One whose removal fails part way keeps its record, so the
-  same command finishes it.
+  is kept whole, one another program has open included. One whose removal
+  fails part way keeps its record, so the same command finishes it.
 
   Runs offline: GitHub is a local fake, the pull requests' heads come from
   the local git server's bare repository, and Claude Code is the copy-rule

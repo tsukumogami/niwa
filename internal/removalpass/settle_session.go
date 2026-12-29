@@ -62,9 +62,12 @@ type SettleQuestion struct {
 // rule, and one of the session's own by its open files too. In the job directory
 // each counts by both, and the registered helpers of the instance are left out,
 // as in the check before claude rm. A terminal attached to the session is waited
-// for like a process of its own. When a process keeps the folders and a program
-// has the session open too, the reason is that program's. open is true when the
-// folders are kept because a program has the session open, or may have.
+// for like a process of its own.
+//
+// open is true when the folders are kept because a program has the session open,
+// or may have. When a process keeps them, only a program found to have the
+// session open counts: the reason is then that program's, and otherwise the
+// process's, with open false.
 //
 // The session's own open files count because deleting a file under a process that
 // is still writing it loses what it writes. Another process's don't, as in the
@@ -73,10 +76,12 @@ type SettleQuestion struct {
 // It stops nothing. An ended ctx, or processes that can't be listed, answer
 // that niwa couldn't check. A registered helper that works in the instance keeps
 // the folders like any process that isn't known to be the session's, and Judge
-// isn't asked then, so this isn't for a removal that goes on past one. Two things it doesn't say, so a caller that needs them asks
-// for itself, in Judge for example: whether a background worker of the session
-// runs outside the two folders, and what the system doesn't let niwa see, such as
-// where another user's process works on Linux.
+// isn't asked then, so this isn't for a removal that goes on past one.
+//
+// Two things it doesn't say, so a caller that needs them asks for itself, in
+// Judge for example: whether a background worker of the session runs outside the
+// two folders, and what the system doesn't let niwa see, such as where another
+// user's process works on Linux.
 func SettleSession(ctx context.Context, q SettleQuestion) (why KeepWhy, open bool) {
 	q.Open.Records, q.Open.Now = nil, time.Now()
 	if why := waitForSession(ctx, q); why.Reason != "" {
@@ -128,6 +133,9 @@ func waitForSession(ctx context.Context, q SettleQuestion) KeepWhy {
 			return HeldWhy(foreign)
 		}
 		left := time.Until(until)
+		if len(own) > 0 {
+			again = true
+		}
 		switch {
 		case len(own) == 0 && gone && again:
 			// A process that runs can read as gone while it starts another
@@ -184,7 +192,7 @@ func (s settling) outlasted(waited time.Duration) string {
 // the session's. One that has exited since it was listed is neither, and sets
 // gone.
 func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (own []settling, gone bool, foreign string) {
-	seen := map[int]bool{}
+	seen, works := map[int]bool{}, map[int]bool{}
 	look := func(p removal.Process, dir, name string, keeps bool) {
 		if seen[p.PID] || foreign != "" {
 			return
@@ -199,8 +207,12 @@ func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (
 		case q.attached(p.PID):
 			s.attached = true
 		case keeps:
-			foreign = fmt.Sprintf("process %d works in %s and isn't known to be its session's (%s): wait for it to end, or end it",
-				p.PID, s.where, removal.ScrubEvidence(why, 200))
+			does := "uses"
+			if works[p.PID] {
+				does = "works in"
+			}
+			foreign = fmt.Sprintf("process %d %s %s and isn't known to be its session's (%s): wait for it to end, or end it",
+				p.PID, does, s.where, removal.ScrubEvidence(why, 200))
 			return
 		default:
 			return
@@ -208,7 +220,6 @@ func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (
 		seen[p.PID], own = true, append(own, s)
 	}
 	if dir := q.Open.Instance; dir != "" {
-		works := map[int]bool{}
 		for _, p := range l.CwdWithin(dir) {
 			works[p.PID] = true
 		}
@@ -217,6 +228,9 @@ func (q SettleQuestion) using(l *removal.Listing, helpers []removal.PidRecord) (
 		}
 	}
 	if q.JobDir != "" {
+		for _, p := range l.CwdWithin(q.JobDir) {
+			works[p.PID] = true
+		}
 		for _, p := range l.WithoutHelpers(helpers).Within(q.JobDir) {
 			look(p, q.JobDir, "its session's job directory", true)
 		}

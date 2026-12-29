@@ -1009,9 +1009,10 @@ What a refusal has already done depends on when it comes:
 
 - **Before the stop**, nothing. The session keeps running, and the review is as
   it was.
-- **After the stop**, before `claude rm`: the pull request is recorded as
-  handled and the session is stopped, but it's still in the agent view, and its
-  job directory, the instance and the record are there. For a process or an open
+- **After the stop**, before `claude rm`: the review's open needs are withdrawn,
+  its koto wait is ended, the pull request is recorded as handled and the session
+  is stopped. The session is still in the agent view, and its job directory, the
+  instance and the record are there. For a process or an open
   session, the reason ends `(discard has already stopped its session)` when
   discard was the one that stopped it.
 - **After `claude rm`**: the session and its job directory are gone. The

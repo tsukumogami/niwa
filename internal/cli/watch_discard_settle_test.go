@@ -382,6 +382,10 @@ func TestWatchDiscard_TheTwoWaitsShareOneLimit(t *testing.T) {
 		t.Run(fmt.Sprintf("the second process ends %v", ends), func(t *testing.T) {
 			setHookWait(t, limit)
 			s := newSettleReview(t)
+			key := workspace.CanonicalPath(s.rec.InstancePath)
+			if !trustHolds(t, claudeUserConfig(t), key) {
+				t.Fatal("the instance has no trust to withdraw")
+			}
 			var began, removed time.Time
 			s.looks = func(look int) []removal.Process {
 				if removed.IsZero() {
@@ -406,6 +410,9 @@ func TestWatchDiscard_TheTwoWaitsShareOneLimit(t *testing.T) {
 			reason := s.assertKept(t, clidoc.DiscardStepInstance)
 			if !strings.Contains(reason, "a process of its own session") || !strings.Contains(reason, "its session is gone") {
 				t.Errorf("reason: %s", reason)
+			}
+			if trustHolds(t, claudeUserConfig(t), key) {
+				t.Error("an instance kept for a process still has its trust")
 			}
 			firstLook := s.looked[slices.IndexFunc(s.looked, func(at time.Time) bool { return at.After(removed) })]
 			if second := s.looked[len(s.looked)-1].Sub(firstLook); second > limit*3/4 || second < limit/6 {

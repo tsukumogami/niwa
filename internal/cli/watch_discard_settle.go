@@ -152,8 +152,9 @@ func (d *discarder) settleBeforeRm(rec watch.StagedRecord, stopped bool) removal
 
 // settleBeforeDestroy is settle before the instance goes. A kept instance loses
 // its Claude trust grants, as a destroy would have withdrawn them: no session is
-// left to need them, and it holds the pull request's content. One kept only for a
-// program that has the session open keeps them, since that program works there.
+// left to need them, and it holds the pull request's content. One kept only
+// because a program has the session open, or may have, keeps them, since that
+// program may be using them.
 func (d *discarder) settleBeforeDestroy(rec watch.StagedRecord) removalpass.KeepWhy {
 	const gone = "its session is gone"
 	why, open := d.settle(rec, "", " ("+gone+"; its instance and record stay)", func() removalpass.KeepWhy {
