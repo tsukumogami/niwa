@@ -256,28 +256,45 @@ func (w *Watcher) dropActWake(o actOutcome, st *UnstickState, why string, now ti
 }
 
 // keepsWatching reports whether m, a finished or gone session, keeps its
-// marker and its state: while its instance is there and the state holds a
-// mark, a wake still owed or an act not settled yet, or can't be read. An
-// instance that can't be looked at counts as there, and one another dispatch
-// has made at the same path since counts as gone (Config.InstanceRetaken). An
-// act still under way keeps both whatever the instance, since its outcome
-// would write the state again with no marker left to find it by.
+// marker and its state: while an instance of it is there (hasInstance) and the
+// state holds a mark, a wake still owed or an act not settled yet, or can't be
+// read. An act still under way keeps both whatever the instance, since its
+// outcome would write the state again with no marker left to find it by.
 func (w *Watcher) keepsWatching(m Marker) bool {
 	if w.actor.holds(m.SessionID) {
 		return true
 	}
-	if _, err := os.Lstat(m.Instance); errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	if w.cfg.InstanceRetaken != nil && w.cfg.InstanceRetaken(m) {
-		return false
-	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
+	if err == nil && st.DroppedWake == nil && st.PendingWake == nil && st.InFlight.IsZero() {
+		return false
+	}
+	if !w.hasInstance(m) {
+		return false
+	}
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
+	}
+	return true
+}
+
+// hasInstance reports whether an instance of m's session is there: the one m
+// names, or another the session was in (Config.OtherInstance). One that can't
+// be looked at counts as there, and one another dispatch has made at the same
+// path since counts as gone (Config.InstanceRetaken).
+func (w *Watcher) hasInstance(m Marker) bool {
+	_, err := os.Lstat(m.Instance)
+	if !errors.Is(err, os.ErrNotExist) && (w.cfg.InstanceRetaken == nil || !w.cfg.InstanceRetaken(m)) {
 		return true
 	}
-	return st.DroppedWake != nil || st.PendingWake != nil || !st.InFlight.IsZero()
+	if w.cfg.OtherInstance == nil {
+		return false
+	}
+	there, err := w.cfg.OtherInstance(m)
+	if err != nil {
+		w.reportSession(m.SessionID, fmt.Sprintf("session %s has work left open and is watched on, since niwa can't tell whether an instance of it is there: %v", m.SessionID, err))
+		return true
+	}
+	return there
 }
 
 // cutAt is when the stop st's owed wake or mark is about was, the later of the
