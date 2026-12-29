@@ -3,9 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
-	"io"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa"
@@ -17,6 +18,19 @@ type started struct {
 	Registration *niwa.Registration
 	Launch       *niwa.Launch
 	Output       string // what the session's process printed
+}
+
+// streamed is how this program talks to Claude Code: in lines of JSON, so that the
+// session is open before it gets a message.
+var streamed = []string{"--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"}
+
+// userMessage is a message for the session, as one line of its input.
+func userMessage(text string) any {
+	return map[string]any{
+		"type":               "user",
+		"message":            map[string]string{"role": "user", "content": text},
+		"parent_tool_use_id": nil,
+	}
 }
 
 // start starts the registered session, sends its first message once niwa's hooks
@@ -32,7 +46,7 @@ func start(ctx context.Context, reg *niwa.Registration, ready string) (*started,
 	// program's own variables.
 	cmd := exec.Cmd{
 		Path: l.Program,
-		Args: append([]string{l.Program}, l.Args...),
+		Args: slices.Concat([]string{l.Program}, l.Args, streamed),
 		Dir:  l.Dir,
 		Env:  l.Env,
 	}
@@ -71,7 +85,10 @@ func start(ctx context.Context, reg *niwa.Registration, ready string) (*started,
 		return nil, err
 	}
 
-	_, sent := io.WriteString(in, l.FirstMessage)
+	var sent error
+	if l.FirstMessage != "" {
+		sent = json.NewEncoder(in).Encode(userMessage(l.FirstMessage))
+	}
 	if err := in.Close(); sent == nil {
 		sent = err
 	}

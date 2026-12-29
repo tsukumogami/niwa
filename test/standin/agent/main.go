@@ -91,18 +91,29 @@ func newSession(beside string) (string, error) {
 func claude(args []string, beside, dir string) error {
 	jobs := filepath.Join(os.Getenv("HOME"), ".claude", "jobs")
 	// A session its caller holds runs its start hooks, says so, gets its first
-	// message on standard input and leaves no job.
+	// message on standard input, as a line of JSON, and leaves no job.
 	if i := slices.Index(args, "--session-id"); i >= 0 && i+1 < len(args) {
 		if err := startHooks(args, beside, dir, args[i+1]); err != nil {
 			return err
 		}
 		fmt.Println("waiting for a message")
-		message, err := io.ReadAll(os.Stdin)
-		if err != nil {
+		if j := slices.Index(args, "--input-format"); j < 0 || j+1 >= len(args) || args[j+1] != "stream-json" {
+			return fmt.Errorf("no streamed input: %q", args)
+		}
+		var line struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		if err := json.NewDecoder(os.Stdin).Decode(&line); err != nil && err != io.EOF {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600); err != nil {
-			return err
+		if line.Type == "user" && line.Message.Role == "user" {
+			if err := os.WriteFile(filepath.Join(beside, "first-message"), []byte(line.Message.Content), 0o600); err != nil {
+				return err
+			}
 		}
 		fmt.Println("started " + args[i+1])
 		return nil

@@ -227,6 +227,13 @@ func TestAComposedLaunchIsADispatchs(t *testing.T) {
 			if len(composed) != 1 || started.Output != startsOver+"\nstarted "+registeredSession+"\n" {
 				t.Fatalf("the program started %d sessions, and the session printed %q", len(composed), started.Output)
 			}
+			// The flags that choose how the program talks to the session are its own.
+			talk := []string{"--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"}
+			own := len(composed[0].Args) - len(talk)
+			if own < 0 || !slices.Equal(composed[0].Args[own:], talk) {
+				t.Fatalf("the program's own arguments aren't last: %q", composed[0].Args)
+			}
+			composed[0].Args = composed[0].Args[:own]
 			message := string(contents(t, filepath.Join(w.bin, "first-message")))
 			if message != w.task {
 				t.Errorf("the first message is %q", message)

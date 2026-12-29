@@ -771,8 +771,10 @@ if err != nil {
 for _, w := range l.Warnings {
 	fmt.Println("warning:", w)
 }
-cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print")...)
+cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print", "--verbose",
+	"--input-format", "stream-json", "--output-format", "stream-json")...)
 cmd.Dir, cmd.Env = l.Dir, l.Env
+cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 in, err := cmd.StdinPipe()
 if err != nil {
 	return err
@@ -785,7 +787,14 @@ if err := niwa.ConfirmHooks(ctx, l); err != nil {
 	_ = cmd.Wait()
 	return err
 }
-_, sent := io.WriteString(in, l.FirstMessage)
+var sent error
+if l.FirstMessage != "" {
+	sent = json.NewEncoder(in).Encode(map[string]any{ // one line, with its newline
+		"type":               "user",
+		"message":            map[string]any{"role": "user", "content": l.FirstMessage},
+		"parent_tool_use_id": nil,
+	})
+}
 return errors.Join(sent, in.Close(), cmd.Wait())
 ```
 
@@ -800,6 +809,11 @@ without them gets your program's own, which aren't the session's. `Args` has no
 prompt and no `--`, so you can add the flags that choose how your program talks to
 Claude Code. Then [confirm that niwa's hooks ran](#confirming-that-niwas-hooks-ran),
 and send `FirstMessage`, unless it is empty.
+
+Talk to Claude Code in a way that keeps the session open until its first message
+comes, such as streamed JSON input. With plain text input the session can end before
+that. Read what the session prints all the while, or it can come to a stop with its
+output full.
 
 Put no secret in a launch's arguments.
 
