@@ -103,9 +103,9 @@ and the reason begins open-elsewhere-unknown and says what to clear. Discard
 asks before it stops anything, so such a review is left as it was. Close the
 session in that program, then run discard again. Where Claude Code has no
 sessions folder, niwa can never tell; discard then goes on only once the
-review's instance and its session's job entry are gone, and says so. While the review's own job
-still runs, the reason can instead be that Claude Code lists the session
-under another id.
+review's instance and its session's job entry are gone, and says so. While
+the review's own job still runs, the reason can instead be that Claude Code
+lists the session under another id.
 
 A review staged without its session id is discarded once Claude Code lists no
 session in its instance, after a warning that niwa can't ask whether another

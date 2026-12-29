@@ -30,6 +30,11 @@ folder.
 | The sweep of unchanged worktrees whose session ended | The worktree of the held session |
 | A `niwa watch` pass, and `niwa watch open` on a review or document whose session is gone | The instance, its session mapping and its staged record |
 
+`niwa watch discard` asks too, though a person runs it. It asks before it stops the
+session, and again right before each of its two deletes. [Discarding staged
+reviews](watch-reviews.md#discarding-staged-reviews) says what a refusal has
+already done.
+
 `niwa reap --verdict-only` gives the same answer without removing anything. A
 workspace's over command isn't asked about a held session either. When that
 question is all a pass had left to do for the session, it prints no line.
@@ -98,10 +103,33 @@ Claude Code session on that account and look whether the folder is there now. If
 it still isn't, that Claude Code keeps no such records, so niwa can't tell and
 every pass keeps the sessions it asks about while the `jobs` folder has entries or
 is missing. Once you know nobody uses one, remove its instance by hand from the
-workspace root with `niwa destroy <instance name>`, or run
-`niwa watch discard <handle>` for a session `niwa watch` staged. Don't make the
-folder by hand: niwa would take an empty one to mean that no program has any
-session open.
+workspace root with `niwa destroy <instance name>`. Don't make the folder by hand:
+niwa would take an empty one to mean that no program has any session open.
+
+A session `niwa watch` staged also has a record, and `niwa watch discard` refuses
+while its instance is there. Once you know nobody uses the session, run these from
+the workspace root, in a terminal outside any agent session:
+
+```
+niwa stop <instance name>
+niwa destroy <instance name>
+niwa watch discard <handle>
+```
+
+If discard says the session still has a job entry, remove that session in `claude
+agents` once nobody uses it, and run discard again. Discard goes on only when all of
+these hold, and prints that it did:
+
+- The instance is gone, and the folder it was in is there.
+- The `jobs` folder can be read, and no entry in it is the session's or can't be
+  used.
+- There is no `sessions` folder. One that is there but can't be read, or holds a
+  record niwa can't use, still keeps the review's record.
+- No program holds the instance, no record of another session names it, and niwa
+  owes the session no wake.
+
+It asks all of this before its first change and again right before it deletes the
+record. A `niwa watch` pass doesn't do this, and keeps the record.
 
 A missing `jobs` folder keeps an instance too, since niwa then can't tell whether
 its session was deleted.
@@ -112,7 +140,8 @@ one and says to repair it.
 The staged record of a `niwa watch` session can lack the session's id. Once that
 session is no longer listed, a pass keeps its instance, since niwa can't tell
 whether the session is open somewhere. When you know nobody uses it, run
-`niwa watch discard <handle>` for a review. Discard refuses a document's session
+`niwa watch discard <handle>` for a review, which warns that it can't ask and goes
+on. Discard refuses a document's session
 without an id, so there run `niwa destroy --force <instance name>` from the
 workspace root. Forced destroy deletes work nobody pushed too, so look in the
 instance first. The next pass then removes the record.
@@ -146,9 +175,6 @@ run `niwa retire` again once the work in it is really over.
   look for either. `niwa reset`
   does read the process records, for the sessions mapped to the instance, but only
   under the ids those mappings give. `niwa worktree destroy` asks about neither.
-- **`niwa watch discard`.** It asks about registered holds and reads Claude Code's
-  session listing, but not the process records. When a review's folder is missing it
-  reads the job entries too, and refuses if they disagree about the session's id.
 - **Deciding and attaching.** `niwa watch decide`, and `niwa watch open` when it
   attaches to a session that is still listed, don't ask. tsukumogami/niwa#1713 tracks
   these.
