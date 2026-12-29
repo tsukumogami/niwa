@@ -374,6 +374,9 @@ func TestWatchDiscard_ABuildCacheAloneKeepsNoReview(t *testing.T) {
 // The two waits share one limit, and only the time spent waiting counts: a claude
 // rm that takes longer than the limit leaves the second wait what the first left.
 func TestWatchDiscard_TheTwoWaitsShareOneLimit(t *testing.T) {
+	if sessionHookWait != 10*time.Second {
+		t.Errorf("discard waits up to %s, want ten seconds", sessionHookWait)
+	}
 	const limit = 3 * time.Second
 	for _, ends := range []bool{true, false} {
 		t.Run(fmt.Sprintf("the second process ends %v", ends), func(t *testing.T) {
@@ -431,6 +434,60 @@ func TestWatchDiscard_WaitsForTheListedWorker(t *testing.T) {
 				t.Errorf("exit %d, %+v, rms %v; want it kept\n%s", code, res, d.claude.rms, errOut)
 			}
 		})
+	}
+}
+
+// The worker's process id and start time are read before the stop: one that ends
+// with the stop can't be read after it, and is still known for what it leaves.
+func TestWatchDiscard_RecordsTheWorkerBeforeTheStop(t *testing.T) {
+	s := newSettleReview(t)
+	removalpass.SessionOwnsProcessFunc = func(removal.Process, []string) (removal.Ownership, string) { // newSettleReview restores it
+		return removal.NotOwned, "its environment holds no Claude Code session id"
+	}
+	pid := hookIn(t, t.TempDir(), time.Minute)
+	read := func() (removal.ProcessInfo, error) {
+		return removal.NewProcessEnv(os.Getenv("PATH"), s.root).ReadProcess(t.Context(), pid)
+	}
+	worker, err := read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.claude.pid = pid
+	stop := stopSessionFunc // discardClaude.install restores it
+	stopSessionFunc = func(ctx context.Context, short string) error {
+		if p, err := os.FindProcess(pid); err != nil || p.Kill() != nil {
+			t.Errorf("the worker couldn't be ended (%v)", err)
+		}
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if _, err := read(); err != nil {
+				return stop(ctx, short)
+			}
+		}
+		t.Error("the worker can still be read")
+		return stop(ctx, short)
+	}
+	s.looks = func(look int) []removal.Process {
+		if look == 0 {
+			return []removal.Process{{PID: pid, Start: worker.Start, Cwd: s.rec.InstancePath}}
+		}
+		return nil
+	}
+	s.assertDiscarded(t, s.rec)
+}
+
+// Claude Code can run a resumed session under a second id, which only its job
+// entry gives. A program that opens the session under it once claude rm has
+// deleted that entry still keeps the instance.
+func TestOpenElsewhere_DiscardAsksAboutTheSecondIDAfterClaudeRm(t *testing.T) {
+	const second = "cafe1234-0000-4000-8000-000000000004"
+	s := newSettleReview(t)
+	writeJobStateFile(t, s.jobsDir, s.rec.ShortID, s.rec.SessionID, s.rec.InstancePath, map[string]any{"state": "running", "resumeSessionId": second})
+	afterRm(func() { openedBy(t, "held", s.jobsDir, second) })
+	if reason := s.assertKept(t, clidoc.DiscardStepInstance); !strings.HasPrefix(reason, openStates["held"]+": ") {
+		t.Errorf("reason: %s", reason)
+	}
+	if len(s.claude.rms) != 1 {
+		t.Errorf("rms %v, want one", s.claude.rms)
 	}
 }
 

@@ -26,6 +26,9 @@ import (
 //   - no other session's record names the instance,
 //   - niwa owes the session no wake. wake is set when that is the reason.
 //
+// The wake counts because an owed one means the session's work isn't over, and
+// where there are no process records little else would say so.
+//
 // q.Sessions is the review's session alone, by its recorded id. A caller asks
 // once before it changes anything and once more right before the record goes.
 func GoneReviewHold(q OpenQuestion) (why KeepWhy, wake bool) {

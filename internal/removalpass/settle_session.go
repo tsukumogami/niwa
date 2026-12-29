@@ -67,11 +67,12 @@ type SettleQuestion struct {
 // rule.
 //
 // It stops nothing. An ended ctx, or processes that can't be listed, answer
-// that niwa couldn't check. Three things it doesn't say, so a caller that needs
-// them asks for itself, in Judge for example: whether a background worker of the
-// session runs outside the two folders, whether a process in the instance is a
-// registered helper, and what the system doesn't let niwa see, such as where
-// another user's process works on Linux.
+// that niwa couldn't check. A registered helper that works in the instance keeps
+// the folders like any process that isn't known to be the session's, and Judge
+// isn't asked then. Two things it doesn't say, so a caller that needs them asks
+// for itself, in Judge for example: whether a background worker of the session
+// runs outside the two folders, and what the system doesn't let niwa see, such as
+// where another user's process works on Linux.
 func SettleSession(ctx context.Context, q SettleQuestion) KeepWhy {
 	q.Open.Records, q.Open.Now = nil, time.Now()
 	if why := waitForSession(ctx, q); why.Reason != "" {

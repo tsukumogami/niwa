@@ -62,7 +62,8 @@ func (d *discarder) learnSessions(rec watch.StagedRecord, records *removalpass.O
 // A review whose instance is gone can pass although niwa can't tell, on the terms
 // of goneReviewHold, and d.untold is then set. One with no session id can't:
 // OpenHold already excuses the missing id, so what it can't tell is something
-// else, which its reason names.
+// else, which its reason names: a damaged record, or a session that another
+// record gives for the instance.
 func (d *discarder) openNow(rec watch.StagedRecord, present bool) removalpass.KeepWhy {
 	records := removalpass.NewOpenRecords(d.root, defaultJobsDir())
 	d.learnSessions(rec, records)
