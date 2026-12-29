@@ -5,7 +5,8 @@
 //
 // Each start is one JSON line in the file runs.jsonl beside the program: its
 // arguments, its environment and its working directory. The first message of a
-// session its caller holds is in the file first-message there.
+// session its caller holds is in the file first-message there, and what its start
+// hooks printed in the file context.
 package main
 
 import (
@@ -89,9 +90,13 @@ func newSession(beside string) (string, error) {
 
 func claude(args []string, beside, dir string) error {
 	jobs := filepath.Join(os.Getenv("HOME"), ".claude", "jobs")
-	// A session its caller holds gets its first message on standard input and
-	// leaves no job.
+	// A session its caller holds runs its start hooks, says so, gets its first
+	// message on standard input and leaves no job.
 	if i := slices.Index(args, "--session-id"); i >= 0 && i+1 < len(args) {
+		if err := startHooks(args, beside, dir, args[i+1]); err != nil {
+			return err
+		}
+		fmt.Println("waiting for a message")
 		message, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err

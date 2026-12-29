@@ -29,7 +29,7 @@ func TestCheckRecordedHooksOfAProgramsLaunch(t *testing.T) {
 		"another instance's link": render(workspace.HookNiwaLink("/home/someone/ws", "ws+b-bbbbbbbb")),
 		"another niwa":            render("/usr/local/bin/niwa"),
 		"another test before it":  strings.Replace(good, "[ -x '", "[ -x '/x' ] || [ -x '", 1),
-		"another matcher":         strings.Replace(good, `"matcher":"resume"`, `"matcher":"startup"`, 1),
+		"another matcher":         strings.Replace(good, `"matcher":"startup|resume"`, `"matcher":"resume"`, 1),
 	} {
 		if raw == good {
 			t.Fatalf("%s: the case changes nothing", what)

@@ -13,7 +13,7 @@ import (
 // prepared creates the instance that the options in the JSON file o.prepare
 // ask for, and prints it. The environment in them is this program's own. With a
 // program it registers the session there and prints the registration instead, and
-// with o.start it starts the session and prints that.
+// with o.start it starts the session, confirms niwa's hooks in it and prints that.
 func (o options) prepared() error {
 	data, err := os.ReadFile(o.prepare)
 	if err != nil {
@@ -46,7 +46,7 @@ func (o options) prepared() error {
 		return err
 	}
 	if o.start {
-		s, err := start(context.Background(), reg)
+		s, err := start(context.Background(), reg, o.ready)
 		if err != nil {
 			return err
 		}

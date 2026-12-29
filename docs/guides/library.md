@@ -25,6 +25,7 @@ Eleven calls exist so far:
   neither while your program needs them.
 - `ComposeLaunch` says how to start that session, and writes the records niwa keeps
   of a launch.
+- `ConfirmHooks` says whether niwa's hooks ran in the session you started from it.
 - `EndHold` ends the hold once the session is over.
 
 `*SessionList`, `*Verdict`, `*Authority` and `*GateRecord`, the answers of
@@ -772,10 +773,20 @@ for _, w := range l.Warnings {
 }
 cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print")...)
 cmd.Dir, cmd.Env = l.Dir, l.Env
-cmd.Stdin = strings.NewReader(l.FirstMessage)
-if err := cmd.Run(); err != nil {
+in, err := cmd.StdinPipe()
+if err != nil {
 	return err
 }
+if err := cmd.Start(); err != nil {
+	return err
+}
+if err := niwa.ConfirmHooks(ctx, l); err != nil {
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	return err
+}
+_, sent := io.WriteString(in, l.FirstMessage)
+return errors.Join(sent, in.Close(), cmd.Wait())
 ```
 
 `ComposeLaunch` takes the `*Registration` your process got from `RegisterSession`,
@@ -787,7 +798,8 @@ folder that `Args` names.
 Start `Program` in `Dir` with exactly the variables in `Env`. A process started
 without them gets your program's own, which aren't the session's. `Args` has no
 prompt and no `--`, so you can add the flags that choose how your program talks to
-Claude Code. Then send `FirstMessage`, unless it is empty.
+Claude Code. Then [confirm that niwa's hooks ran](#confirming-that-niwas-hooks-ran),
+and send `FirstMessage`, unless it is empty.
 
 Put no secret in a launch's arguments.
 
@@ -833,6 +845,54 @@ A `Launch` holds the session's variables and the task. Printing, logging and
 encoding it leave both out, as they do for `PrepareOptions` and
 [with the same exceptions](#what-not-to-log). They show `Args`.
 
+### Confirming that niwa's hooks ran
+
+niwa puts two hooks into every session it prepares, and Claude Code runs them when
+the session starts. One is in the settings of the folder the session starts in, and
+the other in the settings file of the launch. Hooks can be turned off, and the niwa
+you named can be gone or too old to report. The session then works, but without what
+the hooks do. `ConfirmHooks` returns nil once both have run.
+
+Call it after every start and before you send the session anything. Keep the
+session's standard input open meanwhile. The call waits up to 30 seconds, or until
+its context ends.
+
+On any error, end the process and show the person the message. It says which hook
+didn't report and what to look at. When the process ends by itself before the call
+returns, cancel the call's context and show what the process printed, since the
+hooks may not be at fault.
+
+A launch gets one answer. A second call for it, or for a copy of it, is refused, also
+when your own context cut the first one short. End every process you started from
+it. Then `ComposeLaunch` gives you a new launch for the same session.
+
+A nil doesn't tell you:
+
+- which process ran the hooks. When you start two processes from one launch, the
+  hooks of either confirm it, so start each launch once.
+- that each hook did its work, only that it ran.
+- that hooks stay on for the rest of the session.
+
+The hook in the folder's settings hasn't been seen yet in a session that a program
+started directly. Claude Code's documentation says that it runs there. If
+`ConfirmHooks` keeps saying that only this one didn't report, and `niwa apply` in the
+folder doesn't help, report it to niwa.
+
+The hooks report by leaving files in the `.niwa-launch/starts/` folder of the
+workspace's root. The files are empty, and your program neither reads nor writes
+them. `ComposeLaunch` removes those that are more than an hour old.
+
+### Why ConfirmHooks refuses
+
+| Reason | What to do |
+|--------|------------|
+| `hooks-not-confirmed` | End the process, have the person fix what the message names, and compose again |
+| `launch-not-composed` | End the process, and pass a launch that niwa composed in this process |
+| `launch-answered` | End every process started from the launch, and compose again |
+| `hold-ended` | End the process, register the session again, and compose again |
+| `hold-unreadable` | End the process, and have a person repair what the message names |
+| `failed` | End the process, and read the message: it is anything else |
+
 ### How a launch differs from a dispatch
 
 The session gets what `niwa dispatch` gives one for the same request, except that:
@@ -845,9 +905,9 @@ The session gets what `niwa dispatch` gives one for the same request, except tha
   workspace's `[session.dispatch_env]` passes through included. The session has them
   from `Env`, so a variable of the same name in the person's Claude Code settings wins
   over one passed through.
-- The hook in its settings that records a resume runs the niwa you named, through the
-  instance's link, and the one on `PATH` only when the link is of no use. A
-  dispatch's looks on `PATH` first.
+- The hook in its settings that records a resume runs at a first start too, for
+  `ConfirmHooks`. It runs the niwa you named, through the instance's link, and the
+  one on `PATH` only when the link is of no use. A dispatch's looks on `PATH` first.
 - `SHELL` is the shell you named, and so is `CLAUDE_CODE_SHELL` when
   `PrepareOptions.Env` had one.
 - `CLAUDE_CODE_SIMPLE` is left out with a warning, since it turns off Claude Code's
@@ -891,8 +951,9 @@ writer's error as it is. The `Reason` of a `*niwa.Error` is a string, and the
 library has no constants for it. The value is the one `niwa sessions --json`
 gives for the same refusal, or one only the library has. `PrepareInstance` has
 [a list of its own](#why-prepareinstance-refuses), and so do
-[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse) and
-[`ComposeLaunch`](#why-composelaunch-refuses). The other calls give these:
+[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse),
+[`ComposeLaunch`](#why-composelaunch-refuses) and
+[`ConfirmHooks`](#why-confirmhooks-refuses). The other calls give these:
 
 | Reason | When |
 |--------|------|

@@ -60,7 +60,7 @@ func TestPrepareInstanceBesideEveryCall(t *testing.T) {
 	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
 		recordSteps(t, s)
 	}
-	names := []string{"PrepareInstance", "RegisterSession", "ComposeLaunch", "EndHold"} // TestRegisteringAndEndingBesideEveryCall
+	names := []string{"PrepareInstance", "RegisterSession", "ComposeLaunch", "ConfirmHooks", "EndHold"} // TestRegisteringAndEndingBesideEveryCall
 	each := func(use func(what string, call func() (string, error))) {
 		for name, call := range calls {
 			for _, s := range []fixturews.Session{w.Running, w.Stopped} {

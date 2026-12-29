@@ -54,6 +54,7 @@ var launchDifferences = func() []launchDifference {
 		{settings + `\.remoteControlAtStartup`, "the program is the way in"},
 		{settings + `\.crossSessionInbound`, "a program's session can't accept other sessions' messages yet"},
 		{settings + `\.hooks\.SessionStart\[0\]\.hooks\[0\]\.command`, "it runs the instance's link, which another niwa can take over"},
+		{settings + `\.hooks\.SessionStart\[0\]\.matcher`, "it runs at a first start too, where it leaves the mark ConfirmHooks looks for"},
 		{`launch record\.attribution\..*`, "nobody's dispatch"},
 		{`lineage entry\.principal\..*`, "a program is no principal"},
 		{authority + `(level|level_ceiling|grant_ceiling.*|dispatch)`, "the strictest level, no grant and no dispatch"},
@@ -223,7 +224,7 @@ func TestAComposedLaunchIsADispatchs(t *testing.T) {
 					composed = append(composed, s)
 				}
 			}
-			if len(composed) != 1 || started.Output != "started "+registeredSession+"\n" {
+			if len(composed) != 1 || started.Output != startsOver+"\nstarted "+registeredSession+"\n" {
 				t.Fatalf("the program started %d sessions, and the session printed %q", len(composed), started.Output)
 			}
 			message := string(contents(t, filepath.Join(w.bin, "first-message")))
@@ -231,6 +232,9 @@ func TestAComposedLaunchIsADispatchs(t *testing.T) {
 				t.Errorf("the first message is %q", message)
 			}
 			got := w.startFacts(t, composed[0], registeredSession, started.Registration.DispatchID, started.Registration.InstancePath, message)
+			if marks := w.marksOf(t, started.Launch.StartID); !slices.Equal(marks, []string{"folder", "launch"}) {
+				t.Errorf("the session's start left the marks %q", marks)
+			}
 			w.checkStart(t, composed[0], started.Launch, started.Registration)
 
 			names := slices.Sorted(maps.Keys(want))

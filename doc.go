@@ -3,7 +3,8 @@
 // says who niwa would take the program's caller for, without running a niwa
 // binary. PrepareInstance creates an instance for a session the program will
 // start, RegisterSession ties the session to it and keeps niwa from removing it,
-// ComposeLaunch says how to start it, and EndHold lets the instance go.
+// ComposeLaunch says how to start it, ConfirmHooks whether niwa's hooks ran in
+// it, and EndHold lets the instance go.
 //
 // It reads what the commands read: niwa's registry and records under the
 // account's home directory, and the environment variables the commands read.

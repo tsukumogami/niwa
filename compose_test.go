@@ -298,7 +298,7 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	refused(t.Context(), reg, "instance-gone")
 
 	reasons := slices.Sorted(maps.Keys(given))
-	if documented := composeReasons(t); !slices.Equal(reasons, documented) {
+	if documented := reasonsIn(t, "compose.go", "ComposeLaunch"); !slices.Equal(reasons, documented) {
 		t.Errorf("the call gave the reasons %q, and its documentation lists %q", reasons, documented)
 	}
 	if listed := listedReasons(string(contents(t, libraryPage)), "ComposeLaunch"); !slices.Equal(reasons, listed) {
@@ -306,13 +306,13 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	}
 }
 
-// composeReasons is the reasons in the documentation of ComposeLaunch, sorted.
-func composeReasons(t *testing.T) []string {
+// reasonsIn is the reasons in the documentation of call in file, sorted.
+func reasonsIn(t *testing.T, file, call string) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "compose.go", nil, parser.ParseComments|parser.SkipObjectResolution)
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments|parser.SkipObjectResolution)
 	must(t, err)
 	for _, d := range f.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "ComposeLaunch" {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == call {
 			_, list, _ := strings.Cut(fn.Doc.Text(), "The reasons are")
 			list, _, _ = strings.Cut(list, ".\n")
 			list = regexp.MustCompile(`\([^)]*\)`).ReplaceAllString(list, "")
@@ -321,6 +321,6 @@ func composeReasons(t *testing.T) []string {
 			return reasons
 		}
 	}
-	t.Fatal("ComposeLaunch isn't in compose.go")
+	t.Fatalf("%s isn't in %s", call, file)
 	return nil
 }
