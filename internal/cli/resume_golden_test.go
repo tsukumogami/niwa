@@ -17,7 +17,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -395,18 +394,18 @@ func (f *resumeFixture) listJob(t *testing.T, state string, pid int) {
 // notices, which depend on the machine's vault and store.
 func installResumeGoldenSeams(t *testing.T) {
 	t.Helper()
-	prevProvision, prevLaunch, prevCapture := provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture
+	prevProvision, prevLaunch, prevCapture := provisionInstanceNamedFunc, resumeLaunchFunc, resumeCapture
 	provisionInstanceNamedFunc = func(ctx context.Context, root, name string) (provisionResult, error) {
 		res, err := prevProvision(ctx, root, name)
 		res.Keys, res.Notices = nil, nil
 		return res, err
 	}
 	resumeLaunchFunc = func(context.Context, string, []string, string, []string) error { return nil }
-	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+	resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 		return resumeTestSessionID, retaskTestShort, nil
 	}
 	t.Cleanup(func() {
-		provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture = prevProvision, prevLaunch, prevCapture
+		provisionInstanceNamedFunc, resumeLaunchFunc, resumeCapture = prevProvision, prevLaunch, prevCapture
 	})
 }
 

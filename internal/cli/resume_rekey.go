@@ -26,10 +26,12 @@ import (
 //
 // The launch record goes last, and only once the others are done, so until
 // the move is whole the old id and the instance name both still lead to it.
-// Nothing in Claude Code's own records ties the two ids together, so a resume
-// that finds the launch record on the old id has to find the session some
-// other way: by the session record step 2 wrote (settleRekey), or, before
-// that, by the listing (refuseUnplacedRunning).
+// Claude Code's own records tie the two ids together only while the old id's
+// record names the new one as the id its session was resumed under
+// (removalpass.ResumedRunningID). A resume that finds the launch record on the
+// old id can't count on that, so it also finds the session by the session
+// record step 2 wrote (settleRekey), or, before that, by the listing
+// (refuseUnplacedRunning).
 
 // finishRekey does steps 3 to 5 of the move of rec's session to id, and
 // returns rec as it is on disk afterwards. It stops at the first step that
