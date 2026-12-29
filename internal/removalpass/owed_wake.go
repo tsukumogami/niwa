@@ -36,7 +36,9 @@ const (
 )
 
 // maxWakeReadings is how many readings owedWakes makes at most. A third and a
-// fourth are made only when a file vanished during the one before.
+// fourth are made only when a file vanished during the one before. The number is
+// a judgement: files seldom vanish in two readings running, and without a limit a
+// removal could go on reading while the watcher removes one file after another.
 const maxWakeReadings = 4
 
 // The words of a wake that counts, after "held by session <id>: ", and what goes
@@ -108,8 +110,9 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // one that was there and was gone when niwa opened it, or a state file an earlier
 // reading had found. A session with no state file at all isn't that. A marker
 // goes last in a move, and otherwise only when nothing is owed or the instance is
-// gone, so a reading that begins after a file vanished tells the two apart. When
-// files still vanish during the last reading, niwa can't tell.
+// gone, one made again at the same path included. So a reading that begins after a
+// file vanished tells the two apart. When files still vanish during the last
+// reading, niwa can't tell, whether a mapping names the instance or not.
 func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath, at string, gone bool) map[string]removal.OwedWake {
 	r := wakeReading{home: home, root: root, gone: gone, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
 		mapped: map[string]string{}, others: map[string]string{}, files: &stateFiles{found: map[string]bool{}, missed: map[string]bool{}}}
@@ -154,7 +157,9 @@ func owedWakes(home, root string, mappings []workspace.SessionMapping, instanceP
 
 // cantTell is wakes, of a last reading during which a file vanished, with an
 // entry that keeps the instance if none does. An earlier reading may have found
-// a wake that this one missed.
+// a wake that this one missed. There is nothing to repair, but Repair is set all
+// the same: the next look can tell, so running the command again comes before
+// removing the instance anyway.
 func (r wakeReading) cantTell(wakes map[string]removal.OwedWake) map[string]removal.OwedWake {
 	for _, w := range wakes {
 		if w.State != removal.OwedWakeNone {
