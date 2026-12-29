@@ -405,7 +405,8 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		entry.State = watch.DocPending
 		kept, removed := false, false
 		if instancePath != "" {
-			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
+			// Not JustCreated: a session store that can't be read still keeps it.
+			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}) {
 				kept = true
 				withdrawKeptReviewTrust(instancePath)
 				entry.State = watch.DocObserved
@@ -471,6 +472,9 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return err
 	}
 	if err := watch.ApplyDocumentSettings(instancePath, store, places, s.layout.Plugin()); err != nil {
+		return err
+	}
+	if err := watch.MakeBuildCacheDir(instancePath); err != nil {
 		return err
 	}
 	if err := checkInstanceForSession(ctx, instancePath); err != nil {

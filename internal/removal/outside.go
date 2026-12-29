@@ -475,6 +475,10 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
 	}
+	discardedDirs := map[string]bool{}
+	for _, d := range u.DiscardedDirs {
+		discardedDirs[path.Clean(d)] = true
+	}
 	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
 	// skillsDir is empty when there is no delivery plan, and nothing under
@@ -661,7 +665,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 				s.classes.add(dirPath(slash), ClassGenerated, "")
 				return filepath.SkipDir
 			}
-			if matchAny(pats, slash, true) {
+			// d.IsDir is false for a link, so a link to a folder isn't one.
+			if discardedDirs[slash] || matchAny(pats, slash, true) {
 				s.classes.add(dirPath(slash), ClassDisposable, "")
 				return filepath.SkipDir
 			}

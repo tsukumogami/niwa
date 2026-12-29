@@ -996,7 +996,7 @@ func TestGateNotHeldMatchesCheck(t *testing.T) {
 				keys = append(keys, k)
 			}
 			slices.Sort(keys)
-			if want := []string{"binding", "dispatch", "dispatch_id", "dispatch_source", "grant", "grant_ceiling_source", "level", "level_source", "mcp_servers", "mcp_servers_source", "permission_mode_source", "points", "schema", "session", "state"}; !slices.Equal(keys, want) {
+			if want := []string{"binding", "dispatch", "dispatch_id", "dispatch_source", "grant", "grant_ceiling_source", "level", "level_source", "mcp_servers", "mcp_servers_source", "permission_mode_source", "points", "schema", "session", "state", "untold_changes", "untold_changes_state"}; !slices.Equal(keys, want) {
 				t.Errorf("keys = %v, want %v", keys, want)
 			}
 			if string(doc["schema"]) != `"`+authority.CheckSchemaV1+`"` {

@@ -408,7 +408,7 @@ func TestSettleStoredMappings_StopsWithoutTheConfigFolder(t *testing.T) {
 		t.Fatalf("selected %d stored mappings, %v; want 2", len(stored), err)
 	}
 	newHeldRefresh(t, f.root, false).begin()
-	removalpass.SettleStoredMappings(context.Background(), f.root, f.jobsDir, stored, reapStderr, idleGraceWarning)
+	removalpass.SettleStoredMappings(context.Background(), f.root, f.jobsDir, stored, nil, reapStderr, idleGraceWarning)
 	if n := strings.Count(f.stderr.String(), "were left as they are; the next reap asks again"); n != 1 {
 		t.Errorf("%d lines, want one:\n%s", n, f.stderr.String())
 	}

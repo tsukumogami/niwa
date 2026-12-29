@@ -10,7 +10,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -84,6 +86,20 @@ func (e *capPassEnv) jobDir(k int) string {
 	return filepath.Join(e.jobsDir, fmt.Sprintf("job%05d", k))
 }
 
+// sessionID is the id of the session the k-th launch started.
+func (e *capPassEnv) sessionID(k int) string {
+	return fmt.Sprintf("00000000-0000-0000-0000-%012d", k)
+}
+
+// captureLaunches makes each stage capture the session its launch wrote, so the
+// staged record gives its id. A pass doesn't discard an ended review without
+// one. newCapPassEnv's fakes restore the original.
+func (e *capPassEnv) captureLaunches() {
+	watchCapture = func(_ agentplan.SessionRecords, _, _ string, _ time.Duration, _ func() time.Time, _ time.Duration) (string, string, error) {
+		return e.sessionID(e.launches), filepath.Base(e.jobDir(e.launches)), nil
+	}
+}
+
 // endSession removes the k-th launch's job entry, as dismissing that review
 // session does, so the next pass reads it as gone.
 func (e *capPassEnv) endSession(t *testing.T, k int) {
@@ -127,7 +143,7 @@ func newCapPassEnv(t *testing.T, n int, globalBody string) *capPassEnv {
 		e.launches++
 		writeTestFile(t, filepath.Join(req.InstanceDir, watch.DefaultDraftRelPath), keptRestageDraft)
 		// A running session rooted in the instance: the next pass reads it live.
-		writeJobStateFile(t, e.jobsDir, filepath.Base(e.jobDir(e.launches)), fmt.Sprintf("00000000-0000-0000-0000-%012d", e.launches), req.InstanceDir,
+		writeJobStateFile(t, e.jobsDir, filepath.Base(e.jobDir(e.launches)), e.sessionID(e.launches), req.InstanceDir,
 			map[string]any{"state": "running"})
 		return nil
 	}
@@ -213,6 +229,7 @@ func TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive(t *t
 		t.Fatalf("DefaultPerRunBound = %d; this test's passes assume 3", watch.DefaultPerRunBound)
 	}
 	e := newCapPassEnv(t, prs, fmt.Sprintf("watch_max_staged = %d\n", maxStaged))
+	e.captureLaunches()
 
 	// The cap lines' "N eligible" counts the fresh reviews Decide returned,
 	// which the per-run bound of 3 limits: four PRs are pending in pass 2 but
@@ -280,6 +297,7 @@ func TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive(t *t
 // live session.
 func TestRunWatchOnce_ARepeatPassAtAnUnchangedHeadStagesNothing(t *testing.T) {
 	e := newCapPassEnv(t, 1, "")
+	e.captureLaunches()
 
 	out := e.pass(t)
 	if got := stagedInPass(out); fmt.Sprint(got) != "[1]" {

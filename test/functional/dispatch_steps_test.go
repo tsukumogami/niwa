@@ -109,7 +109,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
 	bg := pickSession + `
   short=$(printf '%s' "$sid" | cut -c1-8)
   jobdir="$jobs/$short"
-  mkdir -p "$jobdir"
+  mkdir -p "$jobdir" "${jobs%/jobs}/sessions"
   printf '%s\n' "$*" > "$HOME/dispatch-launch-argv"
   printf '%s\0' "$@" > "$HOME/dispatch-launch-argv-elements"
   rm -f "$HOME/dispatch-launch-otel"; [ "${OTEL_RESOURCE_ATTRIBUTES+set}" = set ] && printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" > "$HOME/dispatch-launch-otel"
@@ -479,6 +479,21 @@ func noDispatchOriginMappingRemains(ctx context.Context) error {
 	return nil
 }
 
+// makeJobDir makes the folder of the job entry name and returns it. An empty
+// name makes the jobs folder alone, for a session with no entry. Claude Code
+// keeps its process records in a sessions folder beside its jobs, so that one is
+// made too: without it niwa can't tell whether a session is open.
+func makeJobDir(s *testState, name string) (string, error) {
+	claude := filepath.Join(s.homeDir, ".claude")
+	dir := filepath.Join(claude, "jobs", name)
+	for _, d := range []string{dir, filepath.Join(claude, "sessions")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return "", fmt.Errorf("making Claude Code's folder %q: %w", d, err)
+		}
+	}
+	return dir, nil
+}
+
 // theDispatchSessionIsDeleted removes the session's Claude Code job entry under
 // $HOME/.claude/jobs/<short>/, the shape produced when the developer deletes the
 // session from the Agent View. A gone job entry is the reaper's liveness signal
@@ -538,8 +553,8 @@ func theDispatchSessionIsResumedAs(ctx context.Context, oldID, newID string) (co
 	if !strings.Contains(string(state), oldID) {
 		return ctx, fmt.Errorf("the job state of %s doesn't name it: %s", oldID, state)
 	}
-	job := filepath.Join(jobs, newID[:8])
-	if err := os.MkdirAll(job, 0o755); err != nil {
+	job, err := makeJobDir(s, newID[:8])
+	if err != nil {
 		return ctx, err
 	}
 	if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(strings.ReplaceAll(string(state), oldID, newID)), 0o644); err != nil {

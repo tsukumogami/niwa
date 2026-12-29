@@ -44,6 +44,7 @@ func newOverFixture(t *testing.T) overFixture {
 			t.Fatal(err)
 		}
 	}
+	makeSessionsDir(t, f.jobsDir)
 	writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
 	f.inst = f.makeInstance(t, "test-ws-over")
 	f.ledger = removal.NewLedgerStore(f.home, f.root)
