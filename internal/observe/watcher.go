@@ -111,6 +111,13 @@ type Config struct {
 	// otherwise keep watching (keepsWatching). Package cli supplies it. Nil
 	// answers false.
 	InstanceRetaken func(m Marker) bool
+	// OtherInstance reports whether an instance niwa's records name for m's
+	// session is there, for a session that was put in another instance than
+	// the one m names. A pass asks it only when m's own is gone or retaken
+	// and the session's state holds something open or can't be read
+	// (keepsWatching). An error means niwa can't tell, which keeps the
+	// session. Package cli supplies it. Nil answers false.
+	OtherInstance func(m Marker) (bool, error)
 	// Trees reads removal's reading for every session in a pass that needs
 	// one (no row, or a row with no live process), in one call, so the pass
 	// takes at most one process listing however many sessions have stopped.
@@ -863,7 +870,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// stays with it.
 	//
 	// One whose work an act cut off, as far as its state says, keeps both
-	// while its instance is there (keepsWatching), and the watcher with them.
+	// while an instance of it is there (keepsWatching), and the watcher with
+	// them.
 	//
 	// The marker goes first, so a session niwa resume brings back before that
 	// keeps its state. A watcher killed between the two leaves the state alone,

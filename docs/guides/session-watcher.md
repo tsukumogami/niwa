@@ -79,9 +79,9 @@ session, and a running watcher doesn't end.
 
 A pass removes the marker of every session it recorded finished or gone,
 unless `niwa resume` wrote it again since the pass read it, or the session
-still has [a dropped wake's mark](#a-dropped-wake) and an instance. A session
-an act is still under way on keeps its marker until the act's outcome is
-settled.
+still has [a dropped wake's mark](#a-dropped-wake), or something else open,
+and an instance. A session an act is still under way on keeps its marker until
+the act's outcome is settled.
 
 The session's unstick state goes right after its marker. A watcher killed
 between the two leaves a state with no marker, and the next watcher removes it
@@ -1757,17 +1757,39 @@ wake of a later act replaces the mark. There is one exception. A mark with
 then most likely never took effect. A pass that sees the session stopped removes
 `unconfirmed_stop`, and the mark stays like any other.
 
-**A marked session that finished.** Its marker and state file stay while its
-instance's folder is there, or while niwa can't look at that folder, so the
-watcher keeps running too. The same holds for a finished or gone session that
-is still owed a wake, whose act isn't settled, or whose state file can't be
-read. Another instance made at the same path doesn't count: when its
-`.niwa/authority.json` names another dispatch than the session's marker, the
-marker and the state file go. A session that goes on under a new id keeps its
-dispatch, so it isn't taken for another one. While an act is under way, both
-stay whatever became of the instance.
+**A marked session that finished.** Its marker and state file stay while the
+folder of one of its instances is there, or while niwa can't look at that
+folder, so the watcher keeps running too. The same holds for a finished or gone
+session that is still owed a wake, whose act isn't settled, or whose state file
+can't be read. While an act is under way, both stay whatever became of the
+instances.
+
+A session's instances are the one its marker names, the one its session mapping
+names, and the one of each launch record that holds its id. A program can
+register a session in a second instance, and the marker goes on naming the
+first. An instance in which a session was only registered has no launch record.
+If the session is registered in another instance later, niwa finds the earlier
+one only while the watcher's marker names it.
+
+Another instance made at the same path doesn't count: when its
+`.niwa/authority.json` names another dispatch than the record that led there,
+the session's own instance is gone. A session that goes on under a new id keeps
+its dispatch, so it isn't taken for another one. When all of a session's
+instances are gone, or the whole workspace root is, the marker and the state
+file go.
+
+Both also stay while niwa can't tell, because the session mapping or a launch
+record that may be the session's can't be read. So one broken record can keep
+the watcher running until somebody repairs or removes it. The line in
+`~/.niwa/observer/watcher.log` names the session and the file. A broken launch
+record doesn't count when its dispatch's lineage entry names another session,
+or an instance that is gone.
 
 **What this doesn't cover.**
+
+- niwa looks for the turn that ends a mark in the instance the marker names. A
+  turn in the session's second instance isn't seen, so the mark stays and
+  `niwa destroy` keeps that instance. `niwa destroy --force` removes it.
 
 - When a stop took effect late, and somebody resumed the session without a
   prompt before the next pass, that pass sees it running. The mark goes, or is
