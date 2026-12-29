@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -42,8 +43,9 @@ func registerHere(t *testing.T, opts niwa.PrepareOptions) (*niwa.PreparedInstanc
 
 // Two launches of a session have start ids of their own and are otherwise one
 // launch. The session holds the strictest level and no grant, whatever the
-// workspace's root gives a dispatch. Once the hold has ended, a pass removes the
-// instance, with the launch's settings file and what a killed write of it left.
+// workspace's root gives a dispatch, and its telemetry says so. Once the hold
+// has ended, a pass removes the instance, with the launch's settings file and
+// what a killed write of it left.
 func TestComposeLaunch(t *testing.T) {
 	w, opts := prepareHere(t)
 	fileRemotes(t)
@@ -69,6 +71,13 @@ func TestComposeLaunch(t *testing.T) {
 	two.StartID = one.StartID
 	if launchDocument(t, one) != launchDocument(t, two) {
 		t.Error("two launches differ in more than their start ids")
+	}
+
+	if !slices.ContainsFunc(one.Env, func(kv string) bool {
+		attributes, ok := strings.CutPrefix(kv, launchplan.ResourceAttributes+"=")
+		return ok && slices.Contains(strings.Split(attributes, ","), "niwa.authority.level=strict")
+	}) {
+		t.Error("the launch's attributes don't give the strictest level")
 	}
 
 	env := append(slices.Clone(one.Env), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID="+registeredSession, "CLAUDE_CODE_ENTRYPOINT=cli")
@@ -111,13 +120,15 @@ func launchDocument(t *testing.T, l niwa.Launch) string {
 
 // The task and the values of the caller's variables are in the launch's own two
 // fields and nowhere else: in no warning, no file, and no form in which a
-// program might print a value it gave or got. A variable the program leaves out
-// of Env isn't in the launch, and neither is one that would switch niwa off in
-// the session or run another session's niwa.
+// program might print a value it gave or got. That goes for a variable the
+// workspace passes through too. A variable the program leaves out of Env isn't
+// in the launch, and neither is one that would switch niwa off in the session or
+// run another session's niwa.
 func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 	w, opts := prepareHere(t)
 	for name, value := range map[string]string{
-		"THEIRS": "planted-variable", "ONLY_THE_PROGRAMS": "planted-in-the-program", "CLAUDE_CODE_SIMPLE": "1", "NIWA_BIN": "/planted-session/niwa",
+		"THEIRS": "planted-variable", "PASSED_THROUGH": "planted-and-passed",
+		"ONLY_THE_PROGRAMS": "planted-in-the-program", "CLAUDE_CODE_SIMPLE": "1", "NIWA_BIN": "/planted-session/niwa",
 	} {
 		must(t, os.Setenv(name, value))
 	}
@@ -129,7 +140,8 @@ func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 	silent(t, func() { l, err = niwa.ComposeLaunch(t.Context(), reg) })
 	must(t, err)
 
-	if l.FirstMessage != opts.Request.Task || !slices.Contains(l.Env, "THEIRS=planted-variable") {
+	if l.FirstMessage != opts.Request.Task || !slices.Contains(l.Env, "THEIRS=planted-variable") ||
+		!slices.Contains(l.Env, "PASSED_THROUGH=planted-and-passed") {
 		t.Error("the launch lost the task or a variable")
 	}
 	for _, kv := range l.Env {

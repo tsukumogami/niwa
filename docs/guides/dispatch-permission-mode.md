@@ -185,8 +185,9 @@ each one that has no line of its own.
 You'll see one of these when the workspace doesn't install the gate hook, when the
 session was resumed under a new id and hasn't called a tool since, when niwa
 can't tell which id the session has now, when another program registered the
-session, when the record can't be read, and when a change couldn't be written but
-niwa could still mark that.
+session and hasn't composed its launch with [`ComposeLaunch`](library.md), when
+the record can't be read, and when a change couldn't be written but niwa could
+still mark that.
 
 A session can go on under a new id that niwa can't tie to its dispatch, as after
 `/clear`. The mode the calling session was last seen in then counts beside the
@@ -264,11 +265,14 @@ any source niwa passes none. Two cases still have one:
     mode still counts, and dispatch can't tell that it may be old.
   - A subagent's or teammate's own mode. It can differ from the session's, so
     niwa doesn't count their calls.
-- **A session another program registered.** It has no launch record, so niwa
-  doesn't know its mode. A worker it dispatches is held to `default` at most,
+- **A session another program registered.** Until the program composes its launch
+  with [`ComposeLaunch`](library.md), it has no launch record, so niwa doesn't
+  know its mode. A worker it dispatches is held to `default` at most,
   even if the session itself runs in `plan`. The gate hook doesn't keep that mode
   either: it keeps one only for a session whose instance has an authority record
-  or that has `NIWA_DISPATCH_MODE` set, as a dispatch leaves both.
+  or that has `NIWA_DISPATCH_MODE` set, as a dispatch leaves both. A composed
+  launch leaves all three, so niwa knows that session's mode as it knows a
+  dispatched one's.
 - **`niwa resume`, `niwa retask` and `niwa watch`.** The limit is applied by
   `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
   its recorded mode, or in the one current settings give when that's stricter,
