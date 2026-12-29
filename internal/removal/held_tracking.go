@@ -365,7 +365,9 @@ func sameRepository(logged, url string, allowFile bool) bool {
 // when git writes them there as files and there is one remote, with one URL,
 // a line can mean. The settings are read as the person's own git resolves
 // them in that directory: the system, global, repository and worktree levels,
-// includes followed.
+// includes followed. git doesn't start where core.worktree names a folder that is
+// gone, as in a submodule's store whose checkout was deleted, so the call names the
+// git directory as the work tree; that changes no setting it reads.
 func (e *Env) logsKept(ctx context.Context, dir string) string {
 	user := UserGitEnvFrom(os.Getenv)
 	for _, p := range []string{user.XDGConfigHome, user.ConfigSystem, user.ConfigGlobal} {
@@ -376,7 +378,7 @@ func (e *Env) logsKept(ctx context.Context, dir string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
 	defer cancel()
-	cmd, err := e.gitCommand(ctx, repoDirs{GitDir: dir}, callOpts{}, "config", "--includes", "-z", "--get-regexp",
+	cmd, err := e.gitCommand(ctx, repoDirs{GitDir: dir, NoTree: true}, callOpts{}, "config", "--includes", "-z", "--get-regexp",
 		`^(core\.(logallrefupdates|bare)|extensions\.refstorage|gc\.(.*\.)?reflogexpire(unreachable)?|remote\..*\..*|url\..*\.(push)?insteadof)$`)
 	if err != nil {
 		return whyConfigBad

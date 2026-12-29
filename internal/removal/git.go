@@ -383,10 +383,11 @@ func findLsof(dirs []string, root string) string {
 type repoDirs struct {
 	GitDir   string
 	WorkTree string
-	// NoTree is a submodule's store the walk found no work tree for. git won't
-	// start there when the folder its core.worktree names is gone, so every call
-	// gets the git directory as its work tree. That is for reads of the
-	// configuration, the refs, the logs, the objects and the index against HEAD.
+	// NoTree is for a submodule's store the walk found no work tree for, and for a
+	// read of any git directory's configuration. git won't start there when the
+	// folder its core.worktree names is gone, so every call gets the git directory
+	// as its work tree. That is for reads of the configuration, the refs, the logs,
+	// the objects and the index against HEAD.
 	// A call that compares files with the work tree (status, ls-files, a diff
 	// without --cached) would take the store's own files for the submodule's: such
 	// calls are made only where WorkTree is set.

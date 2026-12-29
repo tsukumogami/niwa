@@ -169,8 +169,8 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	judged := goneJudgement{gone: true, branchAbsent: absent}
 	if len(released) > 0 {
 		// The removal record of what a release lets go, written before
-		// anything is deleted. A write that fails keeps the branch and the
-		// record Active; a delete that fails after it takes the record back
+		// anything is deleted. A write that fails keeps the branch, and the
+		// session's record as it was; a delete that fails after it takes the record back
 		// (destroyOneWorktree).
 		rec, err := removalpass.WriteRemovalRecord(class.WorkspaceRoot, release.Removal{
 			Instance:      filepath.Base(instanceRoot),

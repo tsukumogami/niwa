@@ -374,7 +374,7 @@ rule about that one worktree (see [What keeps a worktree](#what-keeps-a-worktree
 
 - A worktree the rule lets go (no uncommitted work, nothing of its own to lose)
   is destroyed and removed, the same as a guarded `niwa worktree destroy`.
-- A worktree the rule keeps stays on disk with its record active. niwa prints a
+- A worktree the rule keeps stays on disk with its record as it was. niwa prints a
   `niwa: kept` line naming it and leaves the work for you.
 - A worktree with **uncommitted changes** that the rule let through is still
   retained by the dirty guard, with a notice naming the session. Reclaim it once
@@ -399,7 +399,7 @@ operating system answers that it doesn't exist) has nothing left to judge. Both
 call and without `--force`, and leave its branch and refs alone. For destroy
 that prints the usual `session: destroyed` line. A directory that can't be read
 for any other reason, such as a permission error or an unmounted path, keeps the
-record active and prints a kept line naming the error.
+record as it was and prints a kept line naming the error.
 
 A worktree with something mounted in it is never removed, with `--force` either.
 The message names the mount point, and the worktree, its branch and its record

@@ -379,9 +379,9 @@ func followIn(t *testing.T, dir, stderr, lead string) int {
 }
 
 const (
-	leadPush  = "to push the commits"
-	leadAside = "to put it aside"
-	leadRead  = "to get access to it"
+	leadPush   = "to push the commits"
+	leadAside  = "to put it aside"
+	leadAccess = "to get access to it"
 )
 
 // holds checks that the repository at gitDir has the commit.
@@ -404,6 +404,7 @@ func TestWorktreeSubmodule_AGoneWorktreeKeepsAnUnpushedCommit(t *testing.T) {
 	w := newSubmoduleWorktree(t)
 	store, commit := w.goneWithCommit(t)
 	w.refused(t, store, commit)
+	holds(t, store, commit)
 }
 
 // What the message says is followed to the end, by pushing and by putting aside,
@@ -686,7 +687,7 @@ func TestWorktreeSubmodule_AnUnreadableRepositoryKeeps(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { os.Chmod(store, 0o700) })
-		}, leadRead, leadPush},
+		}, leadAccess, leadPush},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newSubmoduleWorktree(t)
@@ -941,6 +942,16 @@ func TestWorktreeSubmodule_AGoneWorktreeWithNothingUnpushedGoes(t *testing.T) {
 			commitWork(t, sub, "a.txt")
 			passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/work")
 		}},
+		// The branch is somebody else's: the submodule only fetched it.
+		{"a fetched branch since deleted on the remote", func(t *testing.T, w *submoduleWorktree) {
+			sub := w.checkOut(t, "sub")
+			other := filepath.Join(canonicalTempDir(t), "other")
+			passGit(t, w.repoPath, "clone", "-q", "file://"+w.remotes["sub"], other)
+			commitWork(t, other, "theirs.txt")
+			passGit(t, other, "push", "-q", "origin", "HEAD:refs/heads/theirs")
+			passGit(t, sub, "fetch", "-q", "origin")
+			passGit(t, other, "push", "-q", "origin", ":refs/heads/theirs")
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newSubmoduleWorktree(t)
@@ -949,6 +960,26 @@ func TestWorktreeSubmodule_AGoneWorktreeWithNothingUnpushedGoes(t *testing.T) {
 			w.goes(t)
 		})
 	}
+}
+
+// A commit made here and left only as the copy git keeps of a pushed branch is this
+// submodule's own, so it keeps the worktree once the remote deletes the branch.
+func TestWorktreeSubmodule_AnOwnCommitWhoseRemoteBranchWasDeletedKeeps(t *testing.T) {
+	w := newSubmoduleWorktree(t)
+	sub := w.checkOut(t, "sub")
+	start := revParse(t, sub, "HEAD")
+	commit := commitWork(t, sub, "work.txt")
+	passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/work")
+	passGit(t, sub, "fetch", "-q", "origin")
+	passGit(t, sub, "checkout", "-q", "--detach", start)
+	passGit(t, w.repoPath, "--git-dir="+w.remotes["sub"], "update-ref", "-d", "refs/heads/work")
+	store := revParse(t, sub, "--absolute-git-dir")
+	w.deleteFolder(t)
+	stderr := w.refused(t, store, commit)
+	if strings.Contains(stderr, "can't be read") {
+		t.Errorf("the message says that something can't be read:\n%s", stderr)
+	}
+	holds(t, store, commit)
 }
 
 // A repository put aside where the message says keeps the instance when that is to
