@@ -1333,7 +1333,8 @@ followed by what to do and the file or folder it's about. Once a file or folder
 that couldn't be read can be read again, only the session's own instance is kept.
 More than one thing can keep niwa from telling. The reason then names what can be
 repaired first, and what else is in the way after it. What doesn't fit is left for the
-next run, and the reason says so: `more is named once that is repaired`.
+next run. The reason says so where it has room: `more is named once that is repaired`.
+Where it has no room for that, the next run names the rest all the same.
 A wake that counts by all niwa could read may be over by a file it couldn't: another
 transcript of the session, or a job entry or a marker that may name the id the session
 went on under. The reason then reads `niwa stopped it and still owes it a wake; but this

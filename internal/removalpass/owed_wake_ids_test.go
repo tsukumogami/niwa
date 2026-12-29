@@ -269,8 +269,15 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 		want string
 		// names is what else the reason has to say.
 		names string
+		// long is what it may say in place of names where the paths are long.
+		// Empty is a case that has to say all of names at 62 too. At 110 only the
+		// cases with a long are run.
+		long string
+		// cut is whether the reason is longer than fits, at 30 already: the error in it
+		// names a path of its own.
+		cut bool
 	}
-	for name, k := range map[string]kase{
+	kases := map[string]kase{
 		// The session's other ids.
 		"under a later id": {set: func(t *testing.T, c *cut) { c.owe(t, newID) }, want: owes},
 		"under a later id, given up on": {set: func(t *testing.T, c *cut) {
@@ -329,12 +336,12 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.folders(t)
 			c.stray(t)
 			remove(t, claudePath(c, "jobs"))
-		}, want: unplaced, names: filepath.Join(".claude", "jobs")},
+		}, want: unplaced, names: filepath.Join(".claude", "jobs"), long: "ends in jobs"},
 		"no transcript folder": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
 			remove(t, claudePath(c, "projects"))
-		}, want: unplaced, names: filepath.Join(".claude", "projects")},
+		}, want: unplaced, names: filepath.Join(".claude", "projects"), long: "ends in projects"},
 		"a transcript folder that can't be read": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
@@ -345,7 +352,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.folders(t)
 			c.stray(t)
 			remove(t, claudePath(c, "sessions"))
-		}, want: unplaced, names: filepath.Join(".claude", "sessions")},
+		}, want: unplaced, names: filepath.Join(".claude", "sessions"), long: "ends in sessions"},
 		"a process record that can't be read": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
@@ -382,8 +389,9 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 		"a transcript that names no folder, with a path too long to show": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
-			c.inFolder(t, c.w.Stopped.Dir+"-"+strings.Repeat("x", 200), "")
-		}, want: unplaced, names: "too long to show"},
+			// The folder is named after the whole path, and a name ends at 255.
+			c.inFolder(t, c.w.Stopped.Dir+"-"+strings.Repeat("x", 254-len(c.w.Stopped.Dir)), "")
+		}, want: unplaced, names: "too long to show", long: "too long to show"},
 		"a transcript that names no folder, a turn since, and one that can't be read": {set: func(t *testing.T, c *cut) {
 			c.stray(t)
 			c.inFolder(t, c.w.Stopped.Dir+"-x", "")
@@ -456,7 +464,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.elsewhere(t)
 			c.stray(t)
 			remove(t, claudePath(c, "projects"))
-		}, want: unplaced, names: filepath.Join(".claude", "projects")},
+		}, want: unplaced, names: filepath.Join(".claude", "projects"), long: "ends in projects"},
 		"a marker in another instance, and a transcript folder that can't be read": {set: func(t *testing.T, c *cut) {
 			c.elsewhere(t)
 			c.stray(t)
@@ -563,7 +571,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
 			c.forget(t)
 			remove(t, claudePath(c, "projects"))
-		}, want: turnOpen, names: filepath.Join(".claude", "projects")},
+		}, want: turnOpen, names: filepath.Join(".claude", "projects"), long: "ends in projects"},
 		"gone but for another session of the instance": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.launched(t)
@@ -623,7 +631,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.breakMapping(t, strayID, marshal(t, map[string]any{"session_id": strayID, "instance_path": filepath.Join(loop, filepath.Base(c.w.Stopped.Dir))}))
-		}, want: unplaced, names: "session mapping can't be read"},
+		}, want: unplaced, names: "session mapping can't be read", long: "session mapping can't be read", cut: true},
 		"the mapping of an id its job entry links to it can't be read": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			writeFile(t, claudePath(c, "jobs", newID[:8], "state.json"), marshal(t, map[string]any{"sessionId": newID, "resumeSessionId": strayID, "cwd": c.w.Running.Dir}))
@@ -787,33 +795,40 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.forget(t)
 			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
 		}, want: turnOpen},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := fixturews.New(t)
-			w.Use(t)
-			c := newCut(t, w)
-			k.set(t, c)
-			keeps := c.keeps(t)
-			if k.want == "" {
-				if len(keeps) != 0 {
-					t.Errorf("the instance is kept: %+v", keeps)
+	}
+	for _, n := range []int{30, 62, 110} {
+		for name, k := range kases {
+			if n > 62 && k.long == "" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, %d", name, n), func(t *testing.T) {
+				fixturews.TempOfLength(t, n)
+				w := fixturews.New(t)
+				w.Use(t)
+				c := newCut(t, w)
+				k.set(t, c)
+				keeps := c.keeps(t)
+				if k.want == "" {
+					if len(keeps) != 0 {
+						t.Errorf("the instance is kept: %+v", keeps)
+					}
+					return
 				}
-				return
-			}
-			class := removal.KeepHeld
-			if k.want != owes && k.want != gaveUp {
-				class = removal.KeepCouldNotCheck
-			}
-			if len(keeps) != 1 || keeps[0].Class != class || !strings.Contains(keeps[0].Evidence, k.want) || !strings.Contains(keeps[0].Evidence, k.names) {
-				t.Errorf("the instance's keeps are %+v, want one of class %v that says %q and names %q", keeps, class, k.want, k.names)
-			}
-			if k.want == unplaced && len(keeps) == 1 && !strings.Contains(keeps[0].Evidence, strayID) {
-				t.Errorf("the reason doesn't name the session: %s", keeps[0].Evidence)
-			}
-			if k.want == unplaced && len(keeps) == 1 && len([]rune(keeps[0].Evidence)) > removalpass.VerdictEvidenceMax {
-				t.Errorf("the reason would be cut: %s", keeps[0].Evidence)
-			}
-		})
+				class := removal.KeepHeld
+				if k.want != owes && k.want != gaveUp {
+					class = removal.KeepCouldNotCheck
+				}
+				if len(keeps) != 1 || keeps[0].Class != class || !strings.Contains(keeps[0].Evidence, k.want) || !strings.Contains(keeps[0].Evidence, k.names) && (n == 30 || k.long == "" || !strings.Contains(keeps[0].Evidence, k.long)) {
+					t.Errorf("the instance's keeps are %+v, want one of class %v that says %q and names %q", keeps, class, k.want, k.names)
+				}
+				if k.want == unplaced && len(keeps) == 1 && !strings.Contains(keeps[0].Evidence, strayID) {
+					t.Errorf("the reason doesn't name the session: %s", keeps[0].Evidence)
+				}
+				if !k.cut && k.want == unplaced && len(keeps) == 1 && len([]rune(keeps[0].Evidence)) > removalpass.VerdictEvidenceMax {
+					t.Errorf("the reason would be cut: %s", keeps[0].Evidence)
+				}
+			})
+		}
 	}
 }
 

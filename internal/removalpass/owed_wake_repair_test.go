@@ -2,6 +2,7 @@ package removalpass_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,107 +57,169 @@ func TestOwedWakes_WhatCanBeRepairedIsNamed(t *testing.T) {
 		brokenLine  = "a line of its transcript doesn't parse"
 		mayBeOver   = "but this may say it's over"
 	)
-	for name, k := range map[string]struct {
+	kases := map[string]struct {
 		set func(t *testing.T, c *cut)
 		// says is what the reason has to say, in this order.
 		says []string
+		// left is whether the last of them has no room even at 30.
+		left bool
 	}{
-		"its state file, and a transcript with a broken line": {func(t *testing.T, c *cut) {
+		"its state file, and a transcript with a broken line": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.brokenLine(t)
 			c.breakState(t, strayID)
-		}, []string{stateUnread, brokenLine}},
-		"its state file, and a job entry": {func(t *testing.T, c *cut) {
+		}, says: []string{stateUnread, brokenLine}},
+		"its state file, and a job entry": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.breakState(t, strayID)
 			c.breakJob(t)
-		}, []string{stateUnread, brokenJob}},
-		"its state file, for a session of this instance, and a job entry": {func(t *testing.T, c *cut) {
+		}, says: []string{stateUnread, brokenJob}, left: true},
+		"its state file, for a session of this instance, and a job entry": {set: func(t *testing.T, c *cut) {
 			c.breakState(t, c.w.Stopped.ID)
 			c.breakJob(t)
-		}, []string{stateUnread, brokenJob}},
-		"another transcript, beside a wake that counts": {func(t *testing.T, c *cut) {
+		}, says: []string{stateUnread, brokenJob}, left: true},
+		"another transcript, beside a wake that counts": {set: func(t *testing.T, c *cut) {
 			c.owe(t, c.w.Stopped.ID)
 			c.unreadIn(t, c.w.Running.Dir, c.w.Stopped.ID)
-		}, []string{owes, mayBeOver, "its transcript can't be read"}},
-		"a job entry, beside a wake that counts": {func(t *testing.T, c *cut) {
+		}, says: []string{owes, mayBeOver, "its transcript can't be read"}},
+		"a job entry, beside a wake that counts": {set: func(t *testing.T, c *cut) {
 			c.owe(t, c.w.Stopped.ID)
 			c.breakJob(t)
-		}, []string{owes, mayBeOver, brokenJob}},
-		"a job entry, beside a wake niwa gave up on": {func(t *testing.T, c *cut) {
+		}, says: []string{owes, mayBeOver, brokenJob}},
+		"a job entry, beside a wake niwa gave up on": {set: func(t *testing.T, c *cut) {
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped()})
 			c.breakJob(t)
-		}, []string{gaveUp, mayBeOver, brokenJob}},
-		"a job entry, beside a mark whose stop may not have been niwa's": {func(t *testing.T, c *cut) {
+		}, says: []string{gaveUp, mayBeOver, brokenJob}},
+		"a job entry, beside a mark whose stop may not have been niwa's": {set: func(t *testing.T, c *cut) {
 			d := c.dropped()
 			d.Why = observe.DropTurnUnproven
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
 			c.breakJob(t)
-		}, []string{noTurn, mayBeOver, brokenJob}},
-		"a job entry, beside a turn that can't be told": {func(t *testing.T, c *cut) {
+		}, says: []string{noTurn, mayBeOver, brokenJob}},
+		"a job entry, beside a turn that can't be told": {set: func(t *testing.T, c *cut) {
 			c.turnUnknown(t)
 			c.breakJob(t)
-		}, []string{turnOpen, brokenJob}},
-		"the jobs folder, beside a turn that can't be told": {func(t *testing.T, c *cut) {
+		}, says: []string{turnOpen, brokenJob}},
+		"the jobs folder, beside a turn that can't be told": {set: func(t *testing.T, c *cut) {
 			c.turnUnknown(t)
 			remove(t, claudePath(c, "jobs"))
 			writeFile(t, claudePath(c, "jobs"), "not a folder")
-		}, []string{turnOpen, "a folder of Claude Code's records can't be read", filepath.Join(".claude", "jobs")}},
-		"a marker, with every session of this instance owed a wake": {func(t *testing.T, c *cut) {
+		}, says: []string{turnOpen, "a folder of Claude Code's records can't be read", filepath.Join(".claude", "jobs")}},
+		"a marker, with every session of this instance owed a wake": {set: func(t *testing.T, c *cut) {
 			c.owe(t, c.w.Stopped.ID)
 			c.breakMarker(t)
-		}, []string{owes, mayBeOver, midID + ".json"}},
-		"the folder of state files, with every session of this instance owed a wake": {func(t *testing.T, c *cut) {
+		}, says: []string{owes, mayBeOver, midID + ".json"}},
+		"the folder of state files, with every session of this instance owed a wake": {set: func(t *testing.T, c *cut) {
 			c.owe(t, c.w.Stopped.ID)
 			removalpass.SetStateIDs(t, func(string, func(string) ([]string, error)) ([]string, error) {
 				return nil, errors.New("the state files can't be listed")
 			})
-		}, []string{owes, mayBeOver, "the state files can't be listed"}},
-		"a launch record, and a transcript with a broken line": {func(t *testing.T, c *cut) {
+		}, says: []string{owes, mayBeOver, "the state files can't be listed"}},
+		"a launch record, and a transcript with a broken line": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.brokenLine(t)
 			breakLaunch(t, c.w.Stopped)
-		}, []string{unplaced, launchName, brokenLine}},
-		"a job entry, and a transcript with a broken line": {func(t *testing.T, c *cut) {
+		}, says: []string{unplaced, launchName, brokenLine}, left: true},
+		"a job entry, and a transcript with a broken line": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.brokenLine(t)
 			c.breakJob(t)
-		}, []string{unplaced, brokenJob, brokenLine}},
-		"a job entry, with Claude Code's folders set to another place": {func(t *testing.T, c *cut) {
+		}, says: []string{unplaced, brokenJob, brokenLine}},
+		"a job entry, with Claude Code's folders set to another place": {set: func(t *testing.T, c *cut) {
 			c.stray(t)
 			c.configElsewhere(t)
 			writeFile(t, filepath.Join(filepath.Dir(c.w.Home), "moved", "jobs", "88888888", "state.json"), "{")
-		}, []string{unplaced, brokenJob, claudeconfig.EnvVar + " is set"}},
+		}, says: []string{unplaced, brokenJob, claudeconfig.EnvVar + " is set"}},
+	}
+	for _, n := range []int{30, 62, 110} {
+		for name, k := range kases {
+			t.Run(fmt.Sprintf("%s, %d", name, n), func(t *testing.T) {
+				fixturews.TempOfLength(t, n)
+				w := fixturews.New(t)
+				w.Use(t)
+				c := newCut(t, w)
+				k.set(t, c)
+				items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+				if len(items) != 1 {
+					t.Fatalf("the items are %+v, want one", items)
+				}
+				reason := items[0].Reason
+				if !items[0].Repair {
+					t.Errorf("the item isn't one to repair: %s", reason)
+				}
+				rest := reason
+				// Of two things in the way the second may not fit beside the first.
+				// TestOwedWakes_TheNextRunNamesTheRest has what the next run says then.
+				two := k.says[0] == stateUnread || k.says[0] == unplaced
+				for i, says := range k.says {
+					if says == launchName {
+						says = filepath.Base(launchPath(w.Stopped))
+					}
+					if says == brokenJob && n > 30 {
+						says = "state.json"
+					}
+					_, after, found := strings.Cut(rest, says)
+					if !found && (n > 30 || k.left) && two && i == len(k.says)-1 {
+						break
+					}
+					if !found {
+						t.Fatalf("the reason doesn't say %q in its place:\n%s", says, reason)
+					}
+					rest = after
+				}
+				if strings.Contains(reason, "niwa destroy") || strings.Contains(reason, "by hand") {
+					t.Errorf("the reason names a removal beside a repair:\n%s", reason)
+				}
+				if (n < 110 || k.says[0] != stateUnread) && len([]rune(reason)) >= removalpass.VerdictEvidenceMax {
+					t.Errorf("the reason was cut:\n%s", reason)
+				}
+			})
+		}
+	}
+}
+
+// Where the reason has no room to say that more is in the way, the next run names it
+// all the same, once the first thing is repaired.
+func TestOwedWakes_TheNextRunNamesTheRest(t *testing.T) {
+	const brokenLine = "a line of its transcript doesn't parse"
+	for name, k := range map[string]struct {
+		n int
+		// first is the file to repair first, and rest what the next run has to name.
+		first func(c *cut) string
+		rest  string
+	}{
+		"a launch record": {30, func(c *cut) string { return launchPath(c.w.Stopped) }, brokenLine},
+		"its state file": {110, func(c *cut) string {
+			return filepath.Join(observe.UnstickDir(c.w.Home), strayID+".json")
+		}, brokenLine},
 	} {
 		t.Run(name, func(t *testing.T) {
+			fixturews.TempOfLength(t, k.n)
 			w := fixturews.New(t)
 			w.Use(t)
 			c := newCut(t, w)
-			k.set(t, c)
-			items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
-			if len(items) != 1 {
-				t.Fatalf("the items are %+v, want one", items)
+			c.movedOn(t)
+			c.brokenLine(t)
+			first := k.first(c)
+			whole, err := os.ReadFile(first)
+			if err != nil {
+				t.Fatal(err)
 			}
-			reason := items[0].Reason
-			if !items[0].Repair {
-				t.Errorf("the item isn't one to repair: %s", reason)
-			}
-			rest := reason
-			for _, says := range k.says {
-				if says == launchName {
-					says = filepath.Base(launchPath(w.Stopped))
+			writeFile(t, first, "{")
+			ask := func() string {
+				t.Helper()
+				items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+				if len(items) != 1 {
+					t.Fatalf("the items are %+v, want one", items)
 				}
-				_, after, found := strings.Cut(rest, says)
-				if !found {
-					t.Fatalf("the reason doesn't say %q in its place:\n%s", says, reason)
-				}
-				rest = after
+				return items[0].Reason
 			}
-			if strings.Contains(reason, "niwa destroy") || strings.Contains(reason, "by hand") {
-				t.Errorf("the reason names a removal beside a repair:\n%s", reason)
+			if reason := ask(); !strings.Contains(reason, filepath.Base(first)) || strings.Contains(reason, k.rest) || strings.Contains(reason, "more is named") {
+				t.Fatalf("the reason has to name %s alone, without a word on the rest:\n%s", filepath.Base(first), reason)
 			}
-			if len([]rune(reason)) >= removalpass.VerdictEvidenceMax {
-				t.Errorf("the reason was cut:\n%s", reason)
+			writeFile(t, first, string(whole))
+			if reason := ask(); !strings.Contains(reason, k.rest) {
+				t.Errorf("the next run doesn't say %q:\n%s", k.rest, reason)
 			}
 		})
 	}

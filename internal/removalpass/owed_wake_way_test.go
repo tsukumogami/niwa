@@ -1,6 +1,7 @@
 package removalpass
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -106,7 +109,7 @@ func TestOwedWake_TheWayPastAnUnreadableStateBesideAHold(t *testing.T) {
 // stays while a wake is owed for work in a folder of the workspace that is gone,
 // whichever record names that folder.
 func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
-	for name, record := range map[string]func(t *testing.T, f *heldFixture){
+	records := map[string]func(t *testing.T, f *heldFixture){
 		"a marker": func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.mark(t, f.instance) },
 		// The transcript and the launch record would name the folder as well.
 		"a mapping": func(t *testing.T, f *heldFixture) {
@@ -135,31 +138,36 @@ func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(filepath.Dir(from), otherSession+".jsonl"), data, 0o600))
 			f.wentOn(t)
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newHeldFixture(t)
-			other := f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch)
-			loose := filepath.Join(f.root, "loose")
-			must(t, os.Mkdir(loose, 0o755))
-			f.owe(t, f.instance)
-			record(t, f)
-			f.assertFree(t, loose)
+	}
+	for _, n := range []int{30, 62, 110} {
+		for name, record := range records {
+			t.Run(fmt.Sprintf("%s, %d", name, n), func(t *testing.T) {
+				fixturews.TempOfLength(t, n)
+				f := newHeldFixture(t)
+				other := f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch)
+				loose := filepath.Join(f.root, "loose")
+				must(t, os.Mkdir(loose, 0o755))
+				f.owe(t, f.instance)
+				record(t, f)
+				f.assertFree(t, loose)
 
-			moved := filepath.Join(f.root, "renamed")
-			must(t, os.Rename(f.instance, moved))
-			must(t, os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)))
-			// The scrubber takes the test's own folder name for a credential.
-			gone := filepath.Join("/", filepath.Base(f.root), filepath.Base(f.instance)) + ";"
-			for _, dir := range []string{moved, loose} {
-				if got := f.reason(t, dir); !strings.Contains(got, heldSession) || !strings.Contains(got, gone) {
-					t.Errorf("the reason for %s is %q; want session %s and folder %s", filepath.Base(dir), got, heldSession, gone)
+				moved := filepath.Join(f.root, "renamed")
+				must(t, os.Rename(f.instance, moved))
+				must(t, os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)))
+				// The scrubber takes the test's own folder name for a credential.
+				gone := filepath.Join("/", filepath.Base(f.root), filepath.Base(f.instance)) + ";"
+				short := "its path is too long to show and ends in " + filepath.Base(f.instance) + ";"
+				for _, dir := range []string{moved, loose} {
+					if got := f.reason(t, dir); !strings.Contains(got, heldSession) || !strings.Contains(got, gone) && (n == 30 || !strings.Contains(got, short)) {
+						t.Errorf("the reason for %s is %q; want session %s and folder %s", filepath.Base(dir), got, heldSession, gone)
+					}
 				}
-			}
-			f.assertFree(t, other)
+				f.assertFree(t, other)
 
-			must(t, observe.RemoveUnstickState(f.home(), heldSession))
-			f.assertFree(t, moved)
-		})
+				must(t, observe.RemoveUnstickState(f.home(), heldSession))
+				f.assertFree(t, moved)
+			})
+		}
 	}
 }
 
@@ -334,4 +342,27 @@ func TestOwedWake_OneOfTwoSessions(t *testing.T) {
 	must(t, os.Remove(sessionlist.TranscriptPath(f.home(), f.instance, heldSession, heldSession)))
 	must(t, os.RemoveAll(filepath.Join(f.claude, "jobs", heldSession[:8])))
 	f.assertFree(t, f.instance)
+}
+
+// Up to a length of the path, a reason announces what it leaves out. With a longer
+// path there is no room for that, and the path is still whole.
+func TestWorded_ALongPathLeavesNoRoomForTheAnnouncement(t *testing.T) {
+	const id = "99999999-0000-4000-8000-000000000009"
+	line := obstacle{step: "a line of its transcript doesn't parse, and may name the folder it worked in", path: "/p/" + id + ".jsonl", unread: true}
+	for _, k := range []struct {
+		home            int
+		named, announce bool
+	}{{80, true, false}, {92, false, true}, {110, false, false}, {180, false, false}} {
+		state := filepath.Join("/"+strings.Repeat("h", k.home-1), ".niwa", "observer", "unstick", id+".json")
+		w := worded(id, removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + "the unstick state " + state + " doesn't parse", Repair: true}, []obstacle{line})
+		if named := strings.Contains(w.Reason, "a line of its transcript"); named != k.named {
+			t.Errorf("a home of %d: the second reason is there: %v, want %v:\n%s", k.home, named, k.named, w.Reason)
+		}
+		if announced := strings.HasSuffix(w.Reason, wakeMoreLater); announced != k.announce {
+			t.Errorf("a home of %d: the announcement is there: %v, want %v:\n%s", k.home, announced, k.announce, w.Reason)
+		}
+		if !w.Repair || !strings.Contains(w.Reason, state) {
+			t.Errorf("a home of %d: the reason doesn't name the state file to repair:\n%s", k.home, w.Reason)
+		}
+	}
 }

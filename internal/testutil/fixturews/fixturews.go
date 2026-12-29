@@ -87,6 +87,21 @@ type Workspace struct {
 	OtherSession Session
 }
 
+// TempOfLength has the temporary folders made after it lie in one whose path has n
+// characters, on every machine, until t ends. n is at least 30. Some of niwa's words
+// depend on how long a path is.
+func TempOfLength(t *testing.T, n int) {
+	t.Helper()
+	base, err := os.MkdirTemp("/tmp", "n")
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(base)) })
+	base, err = filepath.EvalSymlinks(base)
+	must(t, err)
+	dir := filepath.Join(base, strings.Repeat("p", n-len(base)-1))
+	must(t, os.Mkdir(dir, 0o700))
+	t.Setenv("TMPDIR", dir)
+}
+
 // New builds the fixture under a temporary directory that is removed when t
 // ends, once the session watcher of its home has been ended. The directory
 // isn't t.TempDir, whose long name holds the test's: the scrubbing of printed

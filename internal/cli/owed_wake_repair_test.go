@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 )
 
 // laterTurnOf is a transcript of session ownerSID with the turn oweWake stopped and a
@@ -99,27 +101,36 @@ func TestOwedWake_ARepairComesBeforeTheForceWhereAWakeCounts(t *testing.T) {
 // Beside a reason nobody can repair, the refusal still names the state file that
 // somebody can, and with it repaired nothing is owed.
 func TestOwedWake_TwoReasons(t *testing.T) {
-	root, held := owedPair(t)
-	there := filepath.Join(root, "elsewhere")
-	oweWake(t, there, laterSID)
-	writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), there, laterSID),
-		`{"type":"assistant","uuid":"call-1","cwd":"`+there+`"}`+"\n"+`{"type":"attachment"`+"\n")
-	state := filepath.Join(observe.UnstickDir(enginebase.HomeDir()), laterSID+".json")
-	writeTestFile(t, state, "{")
+	for _, n := range []int{30, 62, 110} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			fixturews.TempOfLength(t, n)
+			root, held := owedPair(t)
+			there := filepath.Join(root, "elsewhere")
+			oweWake(t, there, laterSID)
+			writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), there, laterSID),
+				`{"type":"assistant","uuid":"call-1","cwd":"`+there+`"}`+"\n"+`{"type":"attachment"`+"\n")
+			state := filepath.Join(observe.UnstickDir(enginebase.HomeDir()), laterSID+".json")
+			writeTestFile(t, state, "{")
 
-	err, stderr := destroyHeld(t, false)
-	out := assertWakeKept(t, err, stderr, laterSID+".json", "a line of its transcript doesn't parse",
-		"repair or make readable what is named above, and then run the same command again; if that can't be done, ")
-	if first := strings.Index(out, "niwa destroy --force"); first < strings.Index(out, "if that can't be done, ") {
-		t.Errorf("the refusal names the removal before the repair:\n%s", out)
+			err, stderr := destroyHeld(t, false)
+			out := assertWakeKept(t, err, stderr, laterSID+".json",
+				"repair or make readable what is named above, and then run the same command again; if that can't be done, ")
+			if first := strings.Index(out, "niwa destroy --force"); first < strings.Index(out, "if that can't be done, ") {
+				t.Errorf("the refusal names the removal before the repair:\n%s", out)
+			}
+			// With a longer path there is no room for the other reason.
+			if named := strings.Contains(out, "a line of its transcript doesn't parse"); named != (n == 30) {
+				t.Errorf("the refusal names the other reason: %v\n%s", named, out)
+			}
+			if err := os.Remove(state); err != nil {
+				t.Fatal(err)
+			}
+			if err, stderr := destroyHeld(t, false); err != nil {
+				t.Fatalf("destroy after the repair: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, held)
+		})
 	}
-	if err := os.Remove(state); err != nil {
-		t.Fatal(err)
-	}
-	if err, stderr := destroyHeld(t, false); err != nil {
-		t.Fatalf("destroy after the repair: %v\n%s", err, stderr)
-	}
-	assertDirGone(t, held)
 }
 
 // Cleanup refused for something else gives no line of its own to a wake it can't
