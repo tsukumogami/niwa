@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -56,11 +55,11 @@ func nothingUnder(t *testing.T, root, id string) {
 // captureAs makes resume's capture report id for the rest of the test.
 func captureAs(t *testing.T, id string) {
 	t.Helper()
-	prev := dispatchCapture
-	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+	prev := resumeCapture
+	resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 		return id, id[:8], nil
 	}
-	t.Cleanup(func() { dispatchCapture = prev })
+	t.Cleanup(func() { resumeCapture = prev })
 }
 
 func newLifecycleResumeFixture(t *testing.T) *resumeFixture {
