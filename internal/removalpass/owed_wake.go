@@ -113,9 +113,10 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // One more reading tells a move from a session that is over. In a move the old
 // marker goes last (finishMove in internal/observe), so a reading that begins
 // after that finds the new one. Otherwise the watcher removes a marker only when
-// nothing is owed, when the instance is gone, or when another instance has been
-// made at its path (keepsWatching). When files still vanish during the last
-// reading, niwa can't tell, whether a mapping names the instance or not.
+// nothing is owed, or when the session's own instance is gone (keepsWatching); one
+// that another dispatch has made at the same path isn't its own. When files still
+// vanish during the last reading, niwa can't tell, whether a mapping names the
+// instance or not.
 func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath, at string, gone bool) map[string]removal.OwedWake {
 	r := wakeReading{home: home, root: root, gone: gone, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
 		mapped: map[string]string{}, others: map[string]string{}, files: &stateFiles{found: map[string]bool{}, missed: map[string]bool{}}}

@@ -1306,7 +1306,9 @@ session's ids the file is under, and keeps the instance for any of these:
   in `~/.niwa/observer/watched/`. Look at that file before you remove any instance
   with `--force`: once it can be read again, it keeps no instance but its own
   session's. State files that can't be listed keep every instance, whether niwa
-  has a session recorded for it or not, and the reason names their folder.
+  has a session recorded for it or not, and the reason names their folder. The
+  same goes for files of the watcher that keep vanishing while niwa reads them;
+  run the command again.
 
 A state file names its session and no instance. niwa finds the instance through
 the watcher's marker, its own session and launch records, Claude Code's job entry,

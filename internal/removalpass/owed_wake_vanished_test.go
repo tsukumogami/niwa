@@ -23,9 +23,9 @@ const (
 // readings runs hooks during the readings of the owed wakes and counts them.
 type readings struct {
 	n int
-	// before runs right before a reading begins, listed after the names in the marker folder are read and before the
-	// markers are opened, marked after that, and opening before a state file is
-	// opened.
+	// before runs right before a reading begins, listed after the names in the
+	// marker folder are read and before the markers are opened, marked after
+	// that, and opening before a state file is opened.
 	before, listed, marked, opening func(n int)
 }
 
