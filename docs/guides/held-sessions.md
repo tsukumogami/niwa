@@ -87,11 +87,20 @@ because it could be about any of them. The kept line names it:
 | `move <file> out of its folder or delete it: it is no record of a process` | A `.json` file in the `sessions` folder isn't named for a process. If it names a session, it keeps that one. If it names none, it keeps them all. |
 | `check what pid <pid> is, and quit it if it runs Claude Code: its record in <folder> can't be used` | The process is running, but its record is damaged or has a form niwa doesn't know. If the record names no session, it keeps every session of the instance the process works in, or all sessions when niwa can't place the process in one. |
 | `clear the job entry <folder> once no session uses it: it can't be used, or disagrees with another` | An entry in the `jobs` folder. One that gives no session id keeps every session. One that names another session than its folder's name does, or whose second id contradicts another entry, keeps the session concerned. |
-| `Claude Code's folder <folder> is missing; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with` | niwa found no `sessions` folder, though there are job entries. |
+| `Claude Code's folder <folder> is missing; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with` | niwa found no `sessions` folder, and the `jobs` folder beside it has entries or is missing too. |
 
 Look at a file before you move it: its content may say which program wrote it. If
 that program is still running, quit it first. Move the file out of the folder
 rather than deleting it when you aren't sure what it is.
+
+If the `sessions` folder is missing and the line names the right place, start a
+Claude Code session on that account and look whether the folder is there now. If
+it still isn't, that Claude Code keeps no such records, so niwa can't tell and
+every pass keeps the sessions it asks about. Once you know nobody uses one, remove
+its instance by hand from the workspace root with `niwa destroy <instance name>`,
+or run `niwa watch discard <handle>` for a session `niwa watch` staged. Don't make
+the folder by hand: niwa would take an empty one to mean that no program has any
+session open.
 
 A missing `jobs` folder keeps an instance too, since niwa then can't tell whether
 its session was deleted.
