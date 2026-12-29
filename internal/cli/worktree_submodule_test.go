@@ -200,15 +200,50 @@ func TestWorktreeSubmodule_AnUnknownStatusKeepsACommitOnNoBranch(t *testing.T) {
 	}
 }
 
+// The hook at a subagent's end isn't here: git's status shows the missing folder,
+// and that hook keeps a worktree for anything the status shows.
 func TestWorktreeSubmodule_AWorktreeWithNoSubmoduleFolderIsRemoved(t *testing.T) {
-	w := newSubmoduleWorktree(t)
-	if err := os.Remove(filepath.Join(w.st.WorktreePath, "sub")); err != nil {
-		t.Fatal(err)
+	for _, r := range submoduleRoutes {
+		if r.name == "subagent stop" {
+			continue
+		}
+		t.Run(r.name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			if err := os.Remove(filepath.Join(w.st.WorktreePath, "sub")); err != nil {
+				t.Fatal(err)
+			}
+			stderr := r.run(t, w)
+			assertRemoved(t, w.createFlowFixture, w.st)
+			if t.Failed() {
+				t.Logf("stderr:\n%s", stderr)
+			}
+		})
 	}
-	stderr := w.reap(t)
-	assertRemoved(t, w.createFlowFixture, w.st)
-	if t.Failed() {
-		t.Logf("stderr:\n%s", stderr)
+}
+
+// A file beside a .git that leads to no repository keeps the worktree: the search
+// for repositories judges such a folder, not the check for files.
+func TestWorktreeSubmodule_AFileBesideABrokenGitEntryKeeps(t *testing.T) {
+	for name, lay := range map[string]func(t *testing.T, git string){
+		"an empty file":     func(t *testing.T, git string) { writeTestFile(t, git, "") },
+		"a file to nowhere": func(t *testing.T, git string) { writeTestFile(t, git, "gitdir: ../nowhere\n") },
+		"an empty folder": func(t *testing.T, git string) {
+			if err := os.Mkdir(git, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			sub := filepath.Join(w.st.WorktreePath, "sub")
+			writeTestFile(t, filepath.Join(sub, "notes.txt"), "notes\n")
+			lay(t, filepath.Join(sub, ".git"))
+			stderr := w.reap(t)
+			assertKept(t, w.createFlowFixture, w.st)
+			if _, err := os.Stat(filepath.Join(sub, "notes.txt")); err != nil {
+				t.Errorf("the file is gone: %v\n%s", err, stderr)
+			}
+		})
 	}
 }
 
@@ -276,12 +311,16 @@ func (w *submoduleWorktree) forced(t *testing.T) (string, error) {
 func (w *submoduleWorktree) refused(t *testing.T, want ...string) string {
 	t.Helper()
 	before := w.record(t, w.st)
+	branches := passGitOut(t, w.repoPath, "for-each-ref", "refs/heads")
 	stderr, err := w.forced(t)
 	if code := goneExitCode(err); code != 1 {
 		t.Errorf("destroy --force = %v, want exit 1", err)
 	}
 	if got := w.record(t, w.st); got.Status != before.Status {
 		t.Errorf("the record went from %q to %q", before.Status, got.Status)
+	}
+	if got := passGitOut(t, w.repoPath, "for-each-ref", "refs/heads"); got != branches {
+		t.Errorf("the branches went from\n%s to\n%s", branches, got)
 	}
 	admin := filepath.Join(w.repoPath, ".git", "worktrees", filepath.Base(w.st.WorktreePath))
 	for _, p := range []string{"HEAD", "gitdir", "modules"} {
@@ -497,6 +536,12 @@ func TestWorktreeSubmodule_NoPushIsOfferedThatIsNotEnough(t *testing.T) {
 			passGit(t, sub, "stash", "push", "-q", "-u", "-m", "work")
 			return commit
 		}, "stash"},
+		{"a file staged in the submodule", func(t *testing.T, w *submoduleWorktree, sub string) string {
+			commit := commitWork(t, sub, "a.txt")
+			writeTestFile(t, filepath.Join(sub, "staged.txt"), "staged\n")
+			passGit(t, sub, "add", "staged.txt")
+			return commit
+		}, "staged.txt"},
 		{"a file staged in a worktree of the submodule, gone too", func(t *testing.T, w *submoduleWorktree, sub string) string {
 			other := filepath.Join(w.root, "other")
 			passGit(t, sub, "worktree", "add", "-q", "--detach", other)
@@ -740,7 +785,18 @@ func TestWorktreeSubmodule_AReleasedBranchGoes(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.release(t, repo, "work", commit)
-			w.goes(t)
+			stdout, stderr, err := w.destroy(t, "worktree", "--force", "--json", w.st.SessionID)
+			if err != nil {
+				t.Fatalf("destroy --force = %v\n%s", err, stderr)
+			}
+			assertRemoved(t, w.createFlowFixture, w.st)
+			var doc worktreeDestroyDoc
+			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+				t.Fatalf("%v\n%s", err, stdout)
+			}
+			if len(doc.Released) != 1 || doc.Released[0].Name != "work" {
+				t.Errorf("released = %+v, want the submodule's branch work", doc.Released)
+			}
 			if n := w.removals(t); n != 1 {
 				t.Errorf("%d removal records, want 1", n)
 			}

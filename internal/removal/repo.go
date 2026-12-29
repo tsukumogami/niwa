@@ -173,7 +173,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	for i, o := range repos {
 		r, res := o.r, results[i]
 		repoKeeps := res.keeps
-		s.addReleased(res.released)
+		s.released = addReleased(s.released, res.released)
 		s.letGo = append(s.letGo, res.letGo...)
 		s.lost = append(s.lost, res.lost...)
 		read := RepoRead{

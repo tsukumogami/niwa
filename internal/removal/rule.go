@@ -468,22 +468,22 @@ type evalState struct {
 	briefCandidates []string
 }
 
-// addReleased adds rs to the evaluation's released items, each item and
-// commit once: a branch is listed by its clone and by each of its linked
-// worktrees.
-func (s *evalState) addReleased(rs []release.Release) {
+// addReleased adds rs to the released items in to, each item and commit once: a
+// branch is listed by its clone and by each of its linked worktrees.
+func addReleased(to, rs []release.Release) []release.Release {
 	for _, r := range rs {
 		dup := false
-		for _, have := range s.released {
+		for _, have := range to {
 			if have.Item == r.Item && have.Commit == r.Commit {
 				dup = true
 				break
 			}
 		}
 		if !dup {
-			s.released = append(s.released, r)
+			to = append(to, r)
 		}
 	}
+	return to
 }
 
 // checkFunc is one check: the keeping results it found, none when it keeps

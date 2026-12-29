@@ -38,6 +38,8 @@ type KeptSubmodule struct {
 // let go, and the entries of walked that don't concern these repositories.
 func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, workTree string, rs release.Set, proof proofPolicy, walked []Check) (kept []KeptSubmodule, released []release.Release, other []Check) {
 	var stores []string
+	// Only the admin directory that names workTree: git worktree remove finds it by
+	// that path too, whatever the directory itself is called.
 	for _, r := range f.repos {
 		if sameDir(r.Common, own.GitDir) && goneSamePath(r.PrunedAt, workTree) {
 			stores = append(stores, filepath.Join(r.GitDir, "modules"))
@@ -83,7 +85,7 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 				res.keeps = append(res.keeps, f.reach(r, res.worktrees)...)
 			}
 		}
-		released = append(released, res.released...)
+		released = addReleased(released, res.released)
 		if len(res.keeps) == 0 {
 			continue
 		}

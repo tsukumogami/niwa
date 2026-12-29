@@ -548,7 +548,9 @@ can't be read. In a submodule's repository a stash or staged changes count too. 
 each such repository the message says why it is kept and how to go on: the command
 that pushes the commits, when a push is enough, and the one that puts the repository
 aside, or that makes it readable first. Do what it says, then run the same `niwa
-worktree destroy` again. It may name more.
+worktree destroy` again. It may name more. A repository you put aside still names the
+folder that is gone, so tell git another one: `git --git-dir=<path> --work-tree=.
+log --all`, for example. It keeps the instance from being removed until you delete it.
 
 ### Fallback on an older harness
 
