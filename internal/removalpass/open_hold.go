@@ -558,5 +558,5 @@ func jobEntryStep(jobsDir, entry string) string {
 	if entry == "" {
 		return "a job entry in " + jobsDir + " can't be used and has a name that can't be shown; clear it " + jobEntryMayGo
 	}
-	return "clear the job entry " + filepath.Join(jobsDir, entry, "state.json") + " " + jobEntryMayGo + ": it can't be used, or disagrees with another"
+	return "clear the job entry " + jobEntryFile(filepath.Join(jobsDir, entry)) + " " + jobEntryMayGo + ": it can't be used, or disagrees with another"
 }
