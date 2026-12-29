@@ -91,17 +91,25 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // it has an entry for every wake owed for work in a folder of the workspace that
 // is gone, unless it holds nothing but an empty .niwa/. What it holds is read at
 // at, which is another path than instancePath while destroy has the directory
-// under a holding name.
+// under a holding name. gone is whether the caller found the instance gone for good
+// (goneForGood): there is no directory left that was renamed, so only a wake that is
+// or may be owed for work in it counts. One that is only missing isn't that, and
+// neither is an empty at.
 //
 // The watcher moves a session to a new id in steps: the new marker, the state
 // file, then the old marker's removal. A reading that found a marker or a state
 // file gone, or two markers for one session, may have met a move half way, so
 // it is made once more, and the second one stands.
-func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath, at string) map[string]removal.OwedWake {
-	r := wakeReading{home: home, root: root, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
+func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath, at string, gone bool) map[string]removal.OwedWake {
+	r := wakeReading{home: home, root: root, gone: gone, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
 		mapped: map[string]string{}, others: map[string]string{}}
 	r.past = sync.OnceValue(func() string { return wayPast(root, r.dir) })
-	if st, err := workspace.LoadState(at); err == nil && st.Root != "" {
+	if gone {
+		// It has no state to read, and nothing to lose, move or remove.
+		r.past = func() string { return "" }
+	} else if at == "" {
+		r.noState = true
+	} else if st, err := workspace.LoadState(at); err == nil && st.Root != "" {
 		r.recorded, r.was = filepath.Clean(st.Root), workspace.CanonicalPath(st.Root)
 	} else {
 		r.noState = !workspace.IsLeftoverShape(at)
@@ -135,14 +143,14 @@ func owedWakes(home, root string, mappings []workspace.SessionMapping, instanceP
 // recorded and was the same two of the path its own state holds, which is another
 // one once somebody renamed it. noState is whether no instance state in dir could
 // be read that says so, and dir isn't a half-removed instance, which holds nothing
-// at all.
+// at all. gone is whether the caller found the instance gone for good.
 // past is the way past a keep that nothing can repair, worked out when a reason
 // first needs it. mapped is the instance path each of its sessions' mappings
 // records, and others the same of the sessions a mapping puts elsewhere.
 type wakeReading struct {
 	home, root, dir, want string
 	recorded, was         string
-	noState               bool
+	noState, gone         bool
 	past                  func() string
 	mapped                map[string]string
 	others                map[string]string
@@ -167,6 +175,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	// whys is what else keeps niwa from telling, for each of wakes.
 	whys := map[string][]obstacle{}
 	r.claude = newClaudeRecords(r.home, r.past)
+	r.claude.instanceGone = r.gone
 	r.damaged = sync.OnceValues(r.damagedMappings)
 	markers, bad := readMarkersFunc(hostdir.ObserverWatchedDir(r.home))
 	r.markers = markers
@@ -536,13 +545,14 @@ func OwedWakeItemsAt(root, instancePath, at string) []PreflightItem {
 	if err != nil {
 		return []PreflightItem{{Check: removal.CheckHold, Reason: "the session store can't be read, so whether niwa owes one of its sessions a wake can't be told: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck, Repair: true}}
 	}
-	return owedWakeItems(root, mappings, instancePath, at)
+	return owedWakeItems(root, mappings, instancePath, at, false)
 }
 
-// owedWakeItems is OwedWakeItems over the store's mappings, already read.
-func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePath, at string) []PreflightItem {
+// owedWakeItems is OwedWakeItemsAt over the store's mappings, already read.
+// gone is whether the instance is gone for good (owedWakes).
+func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePath, at string, gone bool) []PreflightItem {
 	var items []PreflightItem
-	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), root, mappings, filepath.Clean(instancePath), at))
+	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), root, mappings, filepath.Clean(instancePath), at, gone))
 	sort.Slice(facts, func(i, j int) bool { return facts[i].ID < facts[j].ID })
 	for _, f := range facts {
 		for _, k := range removal.SessionKeeps([]removal.SessionFacts{f}, time.Now()) {

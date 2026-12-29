@@ -536,10 +536,12 @@ func (r wakeReading) ownIDs(m observe.Marker) []string {
 type claudeRecords struct {
 	// dir is Claude Code's directory, elsewhere is whether its records may lie
 	// in another place as well, and past is the way out where nothing can be
-	// repaired, or empty.
-	dir       string
-	elsewhere bool
-	past      func() string
+	// repaired, or empty. instanceGone is whether the instance asked about is
+	// gone for good.
+	dir          string
+	elsewhere    bool
+	past         func() string
+	instanceGone bool
 
 	jobs    *listed[jobEntry]
 	folders *listed[string]
@@ -696,9 +698,14 @@ func (c *claudeRecords) sessions() ([]runningProcess, obstacle) {
 
 // folderWhy is why the folder dir of Claude Code's couldn't be listed. An empty one in
 // the place of one that isn't there looks like one Claude Code cleaned up, and the
-// session then reads as gone for good, so the step warns of that.
+// session then reads as gone for good, so the step warns of that. Where the instance
+// is gone, only discard asks, and it says itself what to do about a missing folder of
+// process records (goneReviewHold in internal/cli).
 func (c *claudeRecords) folderWhy(dir string, err error) obstacle {
 	if errors.Is(err, fs.ErrNotExist) {
+		if c.instanceGone && filepath.Base(dir) == "sessions" {
+			return obstacle{step: "Claude Code's folder of process records isn't there", path: dir, unread: true, absent: true}
+		}
 		return obstacle{step: "a folder of Claude Code's isn't there; put it back with what it held, as an empty one can lose the wake", path: dir, unread: true, repair: true, absent: true}
 	}
 	return obstacle{step: "a folder of Claude Code's records can't be read; make it readable", path: dir, unread: true, repair: true}

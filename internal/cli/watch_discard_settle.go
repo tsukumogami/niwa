@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -81,16 +82,26 @@ func (d *discarder) openNow(rec watch.StagedRecord, present bool) removalpass.Ke
 // where niwa couldn't tell whether its session is open. Without Claude Code's
 // process records nobody could ever clear such a record, so a person who asks
 // for it may (removalpass.GoneReviewHold has the conditions).
+//
+// Where a wake is the reason, no program's hold is there to end, and niwa resume
+// takes no review. Once the folder of process records is there, niwa can tell whether
+// the session is open, so that is the step named. A job entry that is still there
+// comes first: it keeps the record with the folder there too.
 func (d *discarder) goneReviewHold(rec watch.StagedRecord) removalpass.KeepWhy {
 	q := d.openQuestion(rec, nil)
 	q.Sessions = []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}}
-	why, wake := removalpass.GoneReviewHold(q)
+	why, wake, entry := removalpass.GoneReviewHold(q)
 	if why.Reason == "" {
 		return why
 	}
-	why.Reason = programHoldText(why)
-	if wake {
-		why.Reason += "; a person can resume the session so that its work goes on"
+	switch {
+	case entry != "":
+		why.Reason += "; that isn't all that keeps the record: " + entry
+	case wake:
+		sessions := filepath.Join(filepath.Dir(q.JobsDir), "sessions")
+		why.Reason += "; this keeps the record while Claude Code's folder " + sessions + " is missing: each watch pass names it and niwa watch staged lists it, and it holds up no other review; start a Claude Code session on this account and look whether the folder is there"
+	default:
+		why.Reason = programHoldText(why)
 	}
 	why.Reason += rerunDiscard
 	return why

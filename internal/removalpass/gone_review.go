@@ -29,46 +29,51 @@ import (
 // The wake counts because an owed one means the session's work isn't over, and
 // where there are no process records little else would say so.
 //
+// entry is set beside a wake, and is why the session's job entry keeps the record
+// too.
+//
 // q.Sessions is the review's session alone, by its recorded id. A caller asks
 // once before it changes anything and once more right before the record goes.
-func GoneReviewHold(q OpenQuestion) (why KeepWhy, wake bool) {
+func GoneReviewHold(q OpenQuestion) (why KeepWhy, wake bool, entry string) {
 	own := q.Sessions[0].ID
 	q.Records, q.recordsGone = nil, true
 	if why := OpenHold(q); why.Reason != "" {
-		return why, false
+		return why, false, ""
 	}
 	sessions, _ := openSessions(q)
 	for _, s := range sessions {
 		if s.ID != own {
-			return openUntold("a record of session " + s.ID + " names its instance too, so whether that one is in use can't be told; end that session and clear its record"), false
+			return openUntold("a record of session " + s.ID + " names its instance too, so whether that one is in use can't be told; end that session and clear its record"), false, ""
 		}
 	}
 	if there, err := goneForGood(q.Instance); there {
-		return openUntold("something is at " + q.Instance + ", where its instance was; look what it is"), false
+		return openUntold("something is at " + q.Instance + ", where its instance was; look what it is"), false, ""
 	} else if err != nil {
-		return openUntold("whether its instance is gone can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false
+		return openUntold("whether its instance is gone can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false, ""
 	}
 	// The session's mapping may have gone with the instance, so the question is
 	// asked with one made up for it. It comes before the job entry, whose reason
-	// says when to remove the session.
+	// says when to remove the session. The instance was found gone above, so another
+	// session's wake, for work in another folder that is gone, doesn't count: nothing
+	// links it to this one.
 	mappings, _, err := workspace.ReadSessionStore(q.Root)
 	if err != nil {
-		return FailedWhy("the session store can't be read, so whether niwa owes its session a wake can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false
+		return FailedWhy("the session store can't be read, so whether niwa owes its session a wake can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false, ""
 	}
-	why = itemsWhy(owedWakeItems(q.Root, append(mappings, workspace.SessionMapping{SessionID: own, InstancePath: q.Instance}), q.Instance, q.Instance))
+	why = itemsWhy(owedWakeItems(q.Root, append(mappings, workspace.SessionMapping{SessionID: own, InstancePath: q.Instance}), q.Instance, q.Instance, true))
 	if why.Reason != "" {
-		return why, true
+		return why, true, jobEntryWhy(q.JobsDir, own)
 	}
 	if why := jobEntryWhy(q.JobsDir, own); why != "" {
-		return openUntold(why), false
+		return openUntold(why), false, ""
 	}
 	records := sessionsDirOf(q.JobsDir)
 	if there, err := goneForGood(records); there {
-		return openUntold("Claude Code's folder of process records " + records + " is there now, and niwa found none when it looked; check that it can be listed"), false
+		return openUntold("Claude Code's folder of process records " + records + " is there now, and niwa found none when it looked; check that it can be listed"), false, ""
 	} else if err != nil {
-		return openUntold("whether Claude Code's folder of process records is missing can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false
+		return openUntold("whether Claude Code's folder of process records is missing can't be told: " + removal.ScrubEvidence(err.Error(), 400)), false, ""
 	}
-	return KeepWhy{}, false
+	return KeepWhy{}, false, ""
 }
 
 // jobEntryWhy is why Claude Code may still have a job entry of the session id,

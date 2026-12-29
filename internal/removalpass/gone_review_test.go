@@ -39,7 +39,8 @@ func (f *heldFixture) askGone() KeepWhy {
 func (f *heldFixture) askGoneWake() (why KeepWhy, wake bool) {
 	q := f.ask(f.instance)
 	q.Sessions = []OpenSession{{ID: heldSession}}
-	return GoneReviewHold(q)
+	why, wake, _ = GoneReviewHold(q)
+	return why, wake
 }
 
 // The record of a review whose instance is gone may go although niwa can't tell
