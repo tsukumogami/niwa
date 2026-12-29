@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
 // jobEntry is what one job entry says of its session's ids.
@@ -44,6 +46,34 @@ func readJobs(jobsDir string, dirs []os.DirEntry) []jobEntry {
 		jobs = append(jobs, j)
 	}
 	return jobs
+}
+
+// JobEntryOf looks in jobsDir for an entry that says it is the session id's, and
+// for one that can't be read and so may be. own and unreadable are the folder
+// names of the first of each, safe to show, or empty. An error means jobsDir
+// couldn't be listed.
+func JobEntryOf(jobsDir, id string) (own, unreadable string, err error) {
+	dirs, err := listDir(jobsDir)
+	if err != nil {
+		return "", "", err
+	}
+	for _, j := range readJobs(jobsDir, dirs) {
+		switch {
+		case own == "" && (j.session == id || j.second == id):
+			own = shownName(j.name)
+		case unreadable == "" && j.unreadable:
+			unreadable = shownName(j.name)
+		}
+	}
+	return own, unreadable, nil
+}
+
+// shownName is a folder's name made safe to show, and never empty.
+func shownName(name string) string {
+	if s := scrub.ScrubEvidence(name, maxNameRunes); s != "" {
+		return s
+	}
+	return strconv.Quote(name)
 }
 
 func decodeJob(data []byte) (session, second string, unreadable bool) {

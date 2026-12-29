@@ -136,5 +136,9 @@ niwa keeps an instance, and says why, when it can't use the marker or `.niwa/`:
 - `.niwa/` or `.niwa/instance.json` is a symbolic link. niwa never follows
   one there. A link anywhere else in the instance is removed as a link.
 
-For these, copy out anything you need, then delete the directory yourself.
-niwa won't do it because it can't tell what the directory holds.
+niwa won't remove such a directory, because it can't tell what it holds. Repair what
+the message names and run the same command again. Where that can't be done, move the
+directory out of the workspace root. That deletes nothing, but gives up waking or
+resuming a session there. Before you move it, make its git clones independent, and any
+elsewhere that borrow from one in it
+([how](reference-clones.md#making-one-clone-independent-by-hand)).

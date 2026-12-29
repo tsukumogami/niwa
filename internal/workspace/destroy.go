@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -288,6 +290,9 @@ func (p *DestroyPlan) Remove(at string) error {
 	if !os.SameFile(info, p.info) {
 		return fmt.Errorf("refusing to destroy %s: it is not the directory that was checked", at)
 	}
+	// Read before the validation: what arrives in a half-removed directory after
+	// this look makes the validation refuse it, or its removal stop.
+	leftover := IsLeftoverShape(at)
 	if err := ValidateInstanceDir(at); err != nil {
 		return err
 	}
@@ -301,7 +306,11 @@ func (p *DestroyPlan) Remove(at string) error {
 	p.trust.pruneRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
 	p.trust.apply(p.o.reporter)
 
-	if err := removeInOrder(at); err != nil {
+	remove := removeInOrder
+	if leftover {
+		remove = removeLeftover
+	}
+	if err := remove(at); err != nil {
 		return err
 	}
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
@@ -309,6 +318,18 @@ func (p *DestroyPlan) Remove(at string) error {
 	removeInstanceWakeRecords(p.root, p.dir, p.o.reporter)
 	if p.hookNiwa {
 		removeInstanceHookNiwa(p.root, p.dir, p.o.reporter)
+	}
+	return nil
+}
+
+// removeLeftover removes a half-removed directory: the empty .niwa/ and then the
+// directory, each only while it is an empty directory. What arrived since the look
+// at it stays.
+func removeLeftover(dir string) error {
+	for _, d := range []struct{ step, path string }{{"the empty " + StateDir + "/", filepath.Join(dir, StateDir)}, {"the instance directory", dir}} {
+		if err := unix.Rmdir(d.path); err != nil {
+			return &RemovalStartedError{Step: d.step, Err: &fs.PathError{Op: "rmdir", Path: d.path, Err: err}}
+		}
 	}
 	return nil
 }

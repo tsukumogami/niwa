@@ -79,7 +79,7 @@ type handRefusal struct {
 // unlistedNextStep is the one next step of an unlisted directory's refusal. A
 // directory with no instance record isn't removed by niwa on its own; what it
 // holds is read by a person, who removes the directory.
-const unlistedNextStep = "read or copy out what the directory holds, then remove it by hand and run niwa destroy again"
+const unlistedNextStep = "read or copy out what the directory holds, then remove it by hand and run the same command again"
 
 // deletedByOr is what the hidden-file notes name as deleting the files.
 func (r *handRefusal) deletedByOr(def string) string {

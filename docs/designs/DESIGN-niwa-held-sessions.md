@@ -427,6 +427,13 @@ Some staged records don't give an id:
   `otherSessionsWhy` does today. It also asks `ForRemoval` about each session that the
   function above returns for the folder, listed or not, at both of its reads. When one of
   them is held or undecided, the review is kept, with that session's id and its reason word.
+- Where Claude Code keeps no `sessions` folder, every answer is can't tell, and a review's
+  record could never be cleared. So a person's `niwa watch discard` goes on for a record
+  whose instance is gone, when the job folder could be read, no entry in it is the
+  session's, every entry in it can be used, the `sessions` folder is absent, and no hold,
+  no record of another session and no wake owed keeps it. It asks before the first change
+  and again before the record goes, and says that it went on. While the instance is there
+  it refuses, and a pass never does this. The way out is `niwa stop`, `niwa destroy`, then discard.
 - A record that can't be read or decoded, or whose instance path is missing, relative or
   can't be resolved, may name any folder. So may one in a record folder that can't be
   listed. Each folder is then can't tell when no mapping and no good record names it, and
@@ -645,7 +652,7 @@ destroy, reset, cleanup, retire, watch discard, review discard and worktree swee
 | destroy, `--workspace`, reset | a step of its own ahead of `RemovalPrelude`, `refuseStillNeeded` and `endResetSessions` | before the first delete |
 | cleanup | a step of its own ahead of `RemovalPrelude` | in its `BeginRemoval` callback, and before `claude rm` when there is a job entry |
 | retire | before the mark is written | the removal's own reads; a refusal there takes the mark back |
-| watch discard | ahead of `RemovalPrelude` and `removeSession` | before the delete |
+| watch discard | ahead of `RemovalPrelude` and `removeSession` | right before `claude rm`, and right before the instance goes |
 | `niwa watch decide` (changed separately) | in `run()`, before it clears an unfinished `decided/` or exports anything, and so before `stop()` | once niwa's worker has exited after `claude stop`, before each round of kills, and once more when no process is left, before anything is copied or recorded |
 | `niwa watch open` (changed separately) | with its other checks, under the lock, for a document and for a pull request | right before `watchOpenAttachFunc`, at both calls |
 | `niwa watch` pass: a decision its record doesn't have yet (changed separately) | in `pruneStagedDocument`, once the job entry is found gone | right before `removeDocumentLive` |
@@ -661,6 +668,11 @@ destroy, reset, cleanup, retire, watch discard, review discard and worktree swee
 
 Some of these need care.
 
+- **`niwa watch discard` waits before it asks again.** The session it stopped can have
+  processes that still write. Before each of its two deletes it waits for them, up to ten
+  seconds for both together, then asks the removal rule, and last who has the session
+  open. A process it can't tie to the session keeps the review without a wait.
+  `SettleSession` in `internal/removalpass` is that wait and both questions.
 - **Retask, resume and watch discard** keep the calls the fix for
   tsukumogami/niwa#1696 made. `sessionOpenElsewhere` stops reading rows. It returns
   this design's three-way answer in place of its boolean, from a fresh read at each

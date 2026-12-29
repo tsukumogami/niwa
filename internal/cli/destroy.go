@@ -384,8 +384,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	}
 
 	// An earlier removal's leftovers are finished under the lock before any
-	// judgment, and a marker or .niwa/ that can't be used is kept with the
-	// way out by hand.
+	// judgment, and a directory whose marker or .niwa/ can't be used is kept.
 	if err := markerUnreadableError(instanceDir); err != nil {
 		return err
 	}
@@ -795,6 +794,10 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
+	// Here, after the judgment and right before the first removal.
+	if err := owedWakesInWorkspace(workspaceRoot, nil); err != nil {
+		return err
+	}
 	judgment := newRootJudgment(workspaceRoot)
 	defer func() {
 		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
@@ -827,6 +830,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := judgment.lookAgain(context.Background()); err != nil {
 		return err
 	}
+	if err := owedWakesInWorkspace(workspaceRoot, nil); err != nil {
+		return err
+	}
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
@@ -840,6 +846,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	defer scheduleGone()
 	if err := judgment.unchanged(context.Background()); err != nil {
+		return err
+	}
+	if err := owedWakesInWorkspace(workspaceRoot, nil); err != nil {
 		return err
 	}
 	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
@@ -958,16 +967,12 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if kept := destroyPreflight(cmd.ErrOrStderr(), workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
 		answers := make([]string, 0, len(kept))
-		var owing []string
 		for _, k := range kept {
 			answers = append(answers, k.Answer)
-			if owesWake(k) {
-				owing = append(owing, k.Instance)
-			}
 		}
-		way := ""
-		if len(owing) > 0 {
-			way = "; for a session niwa owes a wake, " + owedWakeWay(owing) + ", one by one, before --workspace"
+		way := owedWakeWayUnheld(workspaceRoot, kept)
+		if way != "" {
+			way = "; " + way
 		}
 		answer := removalpass.CombineAnswers(answers...)
 		if answer == clidoc.AnswerCouldNotCheck {
@@ -991,6 +996,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	}
 	// Before anything is renamed or the name is asked for, and once more below.
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
+	// The directories niwa doesn't list weren't in the preflight.
+	if err := owedWakesInWorkspace(workspaceRoot, instances); err != nil {
 		return err
 	}
 	judgment := newRootJudgment(workspaceRoot)

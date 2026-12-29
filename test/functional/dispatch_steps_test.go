@@ -75,7 +75,8 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 //
 // attach/logs exit 0 (dispatch only calls attach without --detach; the scenarios
 // pass --detach, so attach is never reached, but the fake handles it for
-// completeness). stop rewrites the job state to a terminal "done" (the shape a
+// completeness). stop rewrites the job state to a terminal "done" under the
+// session id the entry already had, whichever id it was asked with (the shape a
 // real `claude stop` produces); note that under delete-only teardown a terminal
 // state keeps the instance -- only deleting the session (its job entry gone)
 // makes a later reap reclaim it. A launch also leaves a `running` marker in the
@@ -155,10 +156,11 @@ case "$1" in
     exit 0
     ;;
   stop)
-    sid="$2"
-    short=$(printf '%%s' "$sid" | cut -c1-8)
+    # niwa stops a session by its short id; the entry keeps the full one.
+    short=$(printf '%%s' "$2" | cut -c1-8)
     jobdir="$jobs/$short"
     if [ -f "$jobdir/state.json" ]; then
+      sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$jobdir/state.json")
       printf '{"sessionId":"%%s","template":"bg","state":"done","cwd":""}\n' "$sid" > "$jobdir/state.json"
       rm -f "$jobdir/running"
     fi

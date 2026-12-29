@@ -35,6 +35,9 @@ type PreflightItem struct {
 	Check  removal.CheckName
 	Reason string
 	Answer string
+	// Repair is whether Reason names something a person can repair, after which
+	// the same command can tell. Only an owed wake's item sets it.
+	Repair bool
 	// Sessions are the ids of the sessions a session item holds, each one
 	// workspace.ValidSessionID accepts, so a caller can run niwa stop <id>.
 	Sessions []string
@@ -58,9 +61,10 @@ type PreflightRun struct {
 	deadline  time.Time
 	Out       io.Writer
 	Grace     *sessionlist.GraceWarning
-	// OwedWakes adds what OwedWakeItems finds, for a run with a List. The
-	// verdict-only question leaves it off: the rule it asks too reads the same
-	// from the facts.
+	// OwedWakes adds what OwedWakeItems finds, for a run with a List whose
+	// session store could be read: a store that can't be keeps every instance
+	// with a reason of its own. The verdict-only question leaves it off: the
+	// rule it asks too reads the same from the facts.
 	OwedWakes bool
 	ctx       context.Context // as RemovalGate's
 }
@@ -132,7 +136,7 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	if r.OwedWakes && storeErr == nil {
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			items[dir] = append(items[dir], owedWakeItems(mappings, dir)...)
+			items[dir] = append(items[dir], owedWakeItems(workspaceRoot, mappings, dir, dir, false)...)
 		}
 	}
 
