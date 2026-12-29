@@ -67,7 +67,8 @@
 // state working, one session_cron task in flight), PROCESS ("real" gives each
 // new session, and each session a wake continues in place, a real worker
 // process whose pid the listing shows; it runs for at most a minute) and
-// LINGER (the seconds a real worker process outlives its stop).
+// LINGER (the seconds a real worker process outlives its stop). A file
+// no-process-records there stands for a Claude Code that keeps none.
 //
 // Beside it the stub installs `koto` (koto.sh), which answers the open-question
 // read niwa retask makes before a wake: `session list` names an anchor,
