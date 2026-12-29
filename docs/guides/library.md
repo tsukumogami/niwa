@@ -606,10 +606,10 @@ Claude Code sets, even an empty one. All three calls then give
 `inside-agent-session`, also when niwa can't tell which session it is.
 
 A `CLAUDE_CODE_SESSION_ID` left over from a session is enough for that. This is where
-`niwa dispatch` differs: at a terminal, when no process above it is a sign of an agent
-too, it looks the id up. It holds the caller to the dispatched session the id names,
-or takes it as the person when the id names none. The library doesn't look the id up,
-so it refuses.
+`niwa dispatch` differs: at a terminal outside every instance, when it can read every
+process above it and none is a sign of an agent, it looks the id up. It holds the
+caller to the dispatched session the id names, or takes it as the person when the id
+names none. The library doesn't look the id up, so it refuses.
 
 ### A program inside a dispatch's instance
 
@@ -631,8 +631,8 @@ warns. The folder decides, and not `WorkspaceRoot`, which can name another works
 - A looser mode in the request is refused, and `Allowed` holds what is left.
 - A dispatch launched in `auto` or `dontAsk`, or launched in `bypassPermissions` and
   last seen in one of them, leaves only `plan`. A request has to name it, unless the
-  settings already give it. One launched in `auto` or `dontAsk` and last seen in
-  `default`, `acceptEdits` or `plan` gives the session `plan` without a request.
+  settings already give it. One launched in `auto` or `dontAsk` and last seen in any
+  other mode but `bypassPermissions` gives the session `plan` without a request.
 
 A person can start your app from any terminal, one inside such an instance included,
 and the app keeps that folder. Then every session it prepares is held so. Have the app

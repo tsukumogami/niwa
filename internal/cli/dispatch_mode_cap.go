@@ -20,7 +20,7 @@ import (
 // level and grant caps and names its dispatchers the same way (callerCap),
 // but it reads the mode from each dispatch's launch record, which is where
 // niwa writes the mode a worker was last launched with. The mode the session
-// was last seen in is compared beside it (running_mode.go).
+// was last seen in is compared beside it (internal/dispatchmode).
 //
 // A mode that a flag asked for is refused, before anything is created: the
 // caller named it, so launching with another would ignore what it said. A

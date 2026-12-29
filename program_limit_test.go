@@ -147,6 +147,15 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		defer func() { must(t, os.Rename(folder+".prev", folder)) }()
 		refused(t, "", "mid-refresh")
 		refused(t, "bypassPermissions", "mid-refresh")
+
+		// The outermost instance counts, also from another workspace's inside it.
+		inner := filepath.Join(instance, "all", "app", "nested", "inner")
+		must(t, os.MkdirAll(filepath.Join(inner, ".niwa"), 0o755))
+		must(t, os.WriteFile(filepath.Join(inner, ".niwa", "instance.json"), []byte("{}"), 0o644))
+		must(t, os.Mkdir(filepath.Join(inner, "..", ".niwa"), 0o755))
+		must(t, os.WriteFile(filepath.Join(inner, "..", ".niwa", "workspace.toml"), []byte(w.workspace()), 0o644))
+		t.Chdir(inner)
+		refused(t, "bypassPermissions", "mid-refresh")
 	})
 	t.Run("bypassPermissions, then switched", func(t *testing.T) {
 		session, instance := w.dispatched(t, "bypassPermissions")

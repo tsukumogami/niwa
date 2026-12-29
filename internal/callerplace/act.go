@@ -60,7 +60,8 @@ func Find(root string) Found {
 }
 
 // FindWithoutKeyLookup is Find for a caller that matches the caller key
-// itself: a key counts as an agent's, and the evidence is EvidenceUnmatchedKey.
+// itself, or that takes every key for an agent's: a key counts as an agent's,
+// and the evidence is EvidenceUnmatchedKey.
 // It reads nothing of the workspace.
 func FindWithoutKeyLookup() Found {
 	return find(func(string) string { return "" })

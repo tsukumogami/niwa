@@ -37,8 +37,8 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 		warn("niwa can't tell which folder this program runs in, so the session's permission mode isn't held to that of a dispatch the program may run under")
 		return launchplan.ProgramLimit{}, nil
 	}
-	if !inside {
-		return launchplan.ProgramLimit{}, midRefresh(dir)
+	if err := midRefresh(dir, found.Instance); err != nil || !inside {
+		return launchplan.ProgramLimit{}, err
 	}
 	root, name := found.WorkspaceRoot, filepath.Base(found.Instance)
 	stored, storeErr := workspace.ReadStoredSessions(root)
@@ -93,14 +93,15 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 
 // midRefresh refuses when dir lies in an instance whose workspace is partway
 // through a configuration refresh. config.EnclosingInstance finds such an
-// instance; workspace.FindInstance doesn't (see EnclosingInstance).
-func midRefresh(dir string) error {
+// instance; workspace.FindInstance, whose answer for dir is found or "", doesn't
+// (see EnclosingInstance). Both give the outermost, so they differ only there.
+func midRefresh(dir, found string) error {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return fmt.Errorf("finding out which instance this program runs in: %w", err)
 	}
 	instance := config.EnclosingInstance(resolved)
-	if instance == "" {
+	if instance == "" || instance == found {
 		return nil
 	}
 	return enginebase.Refuse(clidoc.ReasonMidRefresh, "this program runs in the instance %s, whose workspace was left partway through a configuration refresh, so niwa can't tell which dispatch the session is held to", filepath.Base(instance))
