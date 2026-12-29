@@ -376,7 +376,9 @@ case *a.UntoldChanges > 0:
 
 The field is nil for every session whose `State` isn't `AuthorityBound`. One your
 program tied to an instance with [`RegisterSession`](#holding-an-instance) is
-among them, since registering writes no authority record. [The command's
+among them until [`ComposeLaunch`](#starting-the-session) has written its
+records, since registering writes no authority record. After that the field has a
+number, 0 as long as nobody has changed the session's authority. [The command's
 guide](authority-grants.md#niwa-authority-check) says what else makes it unknown,
 when 0 can be wrong and which changes aren't counted.
 
