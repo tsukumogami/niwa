@@ -100,6 +100,13 @@ func TempOfLength(t *testing.T, n int) {
 	dir := filepath.Join(base, strings.Repeat("p", n-len(base)-1))
 	must(t, os.Mkdir(dir, 0o700))
 	t.Setenv("TMPDIR", dir)
+	t.Setenv("GOTMPDIR", "") // t.TempDir() reads it before TMPDIR
+	// Both ways to make one have to end up there, or the test sees another length.
+	for way, got := range map[string]string{"os.TempDir()": os.TempDir(), "t.TempDir()": filepath.Dir(filepath.Dir(t.TempDir()))} {
+		if got != dir || len(got) != n {
+			t.Fatalf("%s makes folders in %s (%d characters), want %s (%d)", way, got, len(got), dir, n)
+		}
+	}
 }
 
 // New builds the fixture under a temporary directory that is removed when t
