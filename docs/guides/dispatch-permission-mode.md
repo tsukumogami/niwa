@@ -272,7 +272,7 @@ any source niwa passes none. Two cases still have one:
   either: it keeps one only for a session whose instance has an authority record
   or that has `NIWA_DISPATCH_MODE` set, as a dispatch leaves both. A composed
   launch leaves all three, so niwa knows that session's mode as it knows a
-  dispatched one's.
+  dispatched one's. The authority it is composed with has no right to dispatch.
 - **`niwa resume`, `niwa retask` and `niwa watch`.** The limit is applied by
   `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
   its recorded mode, or in the one current settings give when that's stricter,

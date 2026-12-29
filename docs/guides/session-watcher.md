@@ -1765,11 +1765,12 @@ can't be read. While an act is under way, both stay whatever became of the
 instances.
 
 A session's instances are the one its marker names, the one its session mapping
-names, and the one of each launch record that holds its id. A program can
-register a session in a second instance, and the marker goes on naming the
-first. Registering a session in an instance writes no launch record. The watcher
-finds an instance without one only while its marker or the session mapping names
-it, and the mapping names the last instance the session was registered in.
+names, and the one of each launch record that holds its id. Until its launch is
+composed, a program can register a session in a second instance, and the marker
+goes on naming the first. Registering a session in an instance writes no launch
+record. The watcher finds an instance without one only while its marker or the
+session mapping names it, and the mapping names the last instance the session was
+registered in.
 
 Another instance made at the same path doesn't count: when its
 `.niwa/authority.json` names another dispatch than the record that led there,

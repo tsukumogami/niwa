@@ -157,11 +157,11 @@ func AuthorityCopyPath(root, dispatchID string) string {
 	return filepath.Join(root, AuthorityCopyDirName, dispatchID+".json")
 }
 
-// WriteAuthorityCopy writes the copy of rec, a record stamped by dispatch or by
-// a launch composed for a program, the way WriteAuthorityRecord writes the
-// record, creating the directory (mode 0700) when it is missing. Like
-// WriteAuthorityRecord it is a launch writer; every later write goes through
-// RewriteAuthorityRecord.
+// WriteAuthorityCopy writes the copy of rec, a record stamped by dispatch, by
+// niwa watch or by a launch composed for a program, the way
+// WriteAuthorityRecord writes the record, creating the directory (mode 0700)
+// when it is missing. Like WriteAuthorityRecord it is a launch writer; every
+// later write goes through RewriteAuthorityRecord.
 func WriteAuthorityCopy(root string, rec authority.Record) error {
 	if !authority.ValidDispatchID(rec.DispatchID) {
 		return fmt.Errorf("copying the authority record: invalid dispatch id")

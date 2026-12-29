@@ -32,9 +32,9 @@ const (
 // dispatch belongs to, empty when no record names one yet.
 //
 // The launch record decides when it names a session, since niwa resume moves it,
-// and only it, to the new id of a session it brought back under one. The lineage
-// entry counts only when no launch record names a session. record says which of
-// the two it was.
+// and not the lineage entry, to the new id of a session it brought back under
+// one. The lineage entry counts only when no launch record names a session.
+// record says which of the two it was.
 func AuthorityRecordSession(root, dispatchID string) (sessionID, record string, err error) {
 	path, err := LaunchRecordPath(root, dispatchID)
 	if err != nil {

@@ -695,13 +695,16 @@ err = niwa.EndHold(ctx, niwa.EndHoldOptions{
 `RegisterSession` takes the `*PreparedInstance` your process got from
 `PrepareInstance`, not a copy built from its fields. It writes a record that your
 program holds the session, and niwa's own record of the session. Until `EndHold`,
-every removal pass leaves the instance whole, and `niwa stop`, `niwa cleanup`,
-`niwa retire`, `niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse
-with `held-by-program`. Apart from a `niwa watch` review, which retask takes too,
-resume and retask take only a session with a launch record, so they give
-`unknown-target` for one you registered and haven't composed a launch for yet. For
-one whose launch you composed, retask gives `invalid-record`, since niwa has no
-short id of a session it didn't start. After the hold, `niwa resume` gives it one.
+every removal pass leaves the instance whole, and `niwa cleanup`, `niwa retire`,
+`niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse with
+`held-by-program`. `niwa stop` stops nothing either: it gives `state-unknown` while
+niwa has no short id of the session, and `held-by-program` once it has one. Apart
+from a `niwa watch` review, which retask takes too, resume and retask take only a
+session with a launch record, so they give `unknown-target` for one you registered
+and haven't composed a launch for yet. For one whose launch you composed, retask
+gives `invalid-record`, since niwa has no short id of a session it didn't start.
+After the hold, a `niwa resume` that finds the job record of the session it started
+gives it one.
 What the hold covers, and how a person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
@@ -726,7 +729,11 @@ registration, which keeps the instance for 30 minutes and no longer. When you
 don't know whether a call got through, make it again: registering what is
 registered already succeeds. After a call that failed or was killed, you can also
 register the session in another instance. Once its launch was composed, a session
-stays in its instance, and another instance needs a new session id.
+stays in its instance, and another instance needs a new session id. That holds when
+its instance is gone too. To go on with a session that has run, end its hold, and a
+person can then run `niwa resume` on it, which restores the instance. In a workspace
+with `[claude] leave_user_config`, `niwa resume` refuses once the instance is gone, so
+end the hold there only when the session needn't go on.
 
 `EndHold` takes plain values, so it works after your program was restarted. It
 removes nothing, and it refuses while a process of the session runs. Ending a hold
@@ -885,6 +892,10 @@ wrong and what to look at. When the process ends by itself before the call
 returns, cancel the call's context and show what the process printed, since the
 hooks may not be at fault.
 
+Neither a failed start nor an error from `ConfirmHooks` ends the hold. If your program
+won't start the session again, end the process and then call `EndHold`. Until the hold
+ends, no removal pass takes the instance, even if the session never started.
+
 A launch gets one answer. A second call for it, or for a copy of it, is refused, also
 when your own context cut the first one short. End every process you started from
 it. Then `ComposeLaunch` gives you a new launch for the same session.
@@ -915,6 +926,9 @@ them. `ComposeLaunch` removes those that are more than an hour old.
 | `hold-ended` | End the process, register the session again, and compose again |
 | `hold-unreadable` | End the process, and have a person repair what the message names |
 | `failed` | End the process, and read the message: it is anything else |
+
+After any of these the instance stays held until you call `EndHold`, unless the hold
+had already ended.
 
 ### How a launch differs from a dispatch
 
