@@ -25,7 +25,8 @@ type composed struct {
 // confirmEvery is how often ConfirmHooks looks for the hooks' marks.
 const confirmEvery = 50 * time.Millisecond
 
-// confirmWithin is how long it waits for them. Only a test changes it.
+// confirmWithin is how long it waits for them. Only a test changes it. The
+// message (notConfirmed), the call's documentation and the guide say it too.
 var confirmWithin = 30 * time.Second
 
 // ConfirmHooks returns nil once niwa's start hooks have run in the session
@@ -33,7 +34,7 @@ var confirmWithin = 30 * time.Second
 // starts in, and one in the settings file of the launch. It waits for both, up to
 // 30 seconds or until ctx ends.
 //
-// Call it once after each start, before sending the session anything. On any
+// Call it once, right after each start and before sending the session anything. On any
 // error, end the process: the session may be running without niwa's hooks. Then
 // compose again for the next start.
 //
@@ -41,8 +42,9 @@ var confirmWithin = 30 * time.Second
 // ctx cut short has used it up too. Copies of a Launch share the one answer.
 //
 // The answer is about the launch, not about a process. Of two processes started
-// from one launch, either one's hooks confirm it. It doesn't show that each hook
-// did its work, or that hooks stay on for the rest of the session.
+// from one launch, either one's hooks confirm it, and so does one hook from each.
+// It doesn't show that each hook did its work, or that hooks stay on for the rest
+// of the session.
 //
 // Every error is an *Error. The reasons are hooks-not-confirmed (a hook didn't
 // report in time, or ctx ended first, and then the error matches ctx's error

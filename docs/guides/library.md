@@ -870,7 +870,7 @@ the other in the settings file of the launch. Hooks can be turned off, and the n
 you named can be gone or too old to report. The session then works, but without what
 the hooks do. `ConfirmHooks` returns nil once both have run.
 
-Call it after every start and before you send the session anything. Keep the
+Call it right after every start and before you send the session anything. Keep the
 session's standard input open meanwhile. The call waits up to 30 seconds, or until
 its context ends.
 
@@ -886,7 +886,7 @@ it. Then `ComposeLaunch` gives you a new launch for the same session.
 A nil doesn't tell you:
 
 - which process ran the hooks. When you start two processes from one launch, the
-  hooks of either confirm it, so start each launch once.
+  hooks of either confirm it, and so does one hook from each. Start each launch once.
 - that each hook did its work, only that it ran.
 - that hooks stay on for the rest of the session.
 
@@ -904,7 +904,7 @@ them. `ComposeLaunch` removes those that are more than an hour old.
 | Reason | What to do |
 |--------|------------|
 | `hooks-not-confirmed` | End the process, have the person fix what the message names, and compose again |
-| `launch-not-composed` | End the process, and pass a launch that niwa composed in this process |
+| `launch-not-composed` | End the process, compose again, and pass what `ComposeLaunch` returned |
 | `launch-answered` | End every process started from the launch, and compose again |
 | `hold-ended` | End the process, register the session again, and compose again |
 | `hold-unreadable` | End the process, and have a person repair what the message names |

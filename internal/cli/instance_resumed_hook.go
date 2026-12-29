@@ -40,6 +40,9 @@ type resumedHookPayload struct {
 // (internal/activity's Entry has the claiming rule). It never fails the
 // session: it always exits 0, prints nothing on standard output, and says
 // on standard error why it wrote nothing, when that's an error.
+//
+// In a composed launch it runs at a first start too, where it records no resume
+// and only reports the start to ConfirmHooks (reportStart).
 var instanceResumedHookCmd = &cobra.Command{
 	Use:           "resumed-hook",
 	Short:         "Internal: SessionStart hook recording a resume in the session-state ledger (reads JSON on stdin)",
@@ -61,7 +64,7 @@ func init() {
 // ledger of the id the session's state lives under (resumedHookTarget). A
 // payload that isn't a resume, an id nothing resolves and an unreadable
 // state file write nothing. The mark of a start a program confirms comes before
-// all that (markStart).
+// all that (reportStart).
 //
 // The entry is written whatever came before it, niwa's own relaunch
 // included: the claim pairs the two, so one relaunch claims one turn. Any
@@ -85,7 +88,7 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return
 	}
-	markStart(p.SessionID, p.Source, launchreg.PlaceLaunch)
+	reportStart(p.SessionID, p.Source, launchreg.PlaceLaunch)
 	if p.HookEventName != launchplan.ResumedHookEvent || p.Source != launchplan.ResumedHookMatcher {
 		return
 	}

@@ -23,13 +23,17 @@ import (
 // StartsDirName is the directory of the launch store the marks are in.
 const StartsDirName = "starts"
 
-// Place is where Claude Code took a start hook from.
+// Place is where Claude Code took a start hook from. Nothing observes that: it is
+// inferred from the command that ran, so each command has to be in that one
+// settings file only.
 type Place string
 
 const (
-	// PlaceFolder is the settings of the folder the session starts in.
+	// PlaceFolder is the settings of the folder the session starts in, which run
+	// niwa instance context.
 	PlaceFolder Place = "folder"
-	// PlaceLaunch is the settings file of the launch.
+	// PlaceLaunch is the settings file of the launch, which runs niwa instance
+	// resumed-hook.
 	PlaceLaunch Place = "launch"
 )
 

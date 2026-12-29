@@ -61,7 +61,9 @@ type Launch struct {
 	// have. No variable's value is in one.
 	Warnings []string
 
-	composed *composed // what ConfirmHooks needs
+	// composed is what ConfirmHooks needs. It stays the last field: String cuts it
+	// off the end of what it prints.
+	composed *composed
 }
 
 // launching is a launch as far as PrepareInstance could work it out. All of it
@@ -113,7 +115,8 @@ type launching struct {
 // that says which session was launched can't be read.
 //
 // Compose once for each start, and confirm it with ConfirmHooks. A call also
-// removes the reports niwa's start hooks left there more than an hour ago.
+// removes the reports niwa's start hooks left in the workspace more than an hour
+// ago.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.
