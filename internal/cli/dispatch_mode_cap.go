@@ -36,7 +36,7 @@ import (
 // (dispatchmode.Held), for what niwa dispatch refuses and prints.
 type modeCap dispatchmode.Held
 
-func (c *modeCap) held() *dispatchmode.Held { return (*dispatchmode.Held)(c) }
+func (c *modeCap) asHeld() *dispatchmode.Held { return (*dispatchmode.Held)(c) }
 
 // why names every mode the rule compares, and what a person can do about it.
 // A session can't widen its own mode, so each way out is a person's.
@@ -76,13 +76,13 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 		return nil
 	}
 	if !authcheck.TakesClaudeModes(flags) {
-		if c.held().Permits(modecap.Bypass) {
+		if c.asHeld().Permits(modecap.Bypass) {
 			return nil
 		}
 		return refuse("only a dispatcher in %s can start a %s worker, since niwa can't compare that agent's sandbox with a permission mode: %s",
 			modecap.Bypass, ag, c.why(""))
 	}
-	if explicit == "" || c.held().Permits(explicit) {
+	if explicit == "" || c.asHeld().Permits(explicit) {
 		return nil
 	}
 	return refuse("--permission-mode %s isn't within the dispatcher's own permission mode, and a worker's never goes past it: %s",
@@ -109,16 +109,16 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source launchplan.Permissi
 		c.noteRunningUnknown(warn)
 		return mode, source
 	}
-	if mode == "" && c.held().Permits(mode) && c.held().LaunchedInBypass() && !c.held().Permits(modecap.Bypass) {
+	if mode == "" && c.asHeld().Permits(mode) && c.asHeld().LaunchedInBypass() && !c.asHeld().Permits(modecap.Bypass) {
 		fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, though no permission mode is set for it, because a worker's mode is held within its dispatcher's: %s\n",
 			modecap.Default, c.why(""))
 		return modecap.Default, source
 	}
-	if c.held().Permits(mode) {
+	if c.asHeld().Permits(mode) {
 		c.noteRunningUnknown(warn)
-		return c.held().Hold(mode), source
+		return c.asHeld().Hold(mode), source
 	}
-	capped := c.held().Hold(mode)
+	capped := c.asHeld().Hold(mode)
 	from := fmt.Sprintf("not in %s, which a worker with no permission mode set starts in", modecap.Default)
 	switch source {
 	case launchplan.PermissionSourceFlag:
@@ -174,6 +174,6 @@ func dispatcherModes(records *dispatchRecords, caller callerSession, cap, anchor
 			c.Dispatchers = append(c.Dispatchers, dispatchmode.Dispatcher{Unknown: origin.unknown})
 		}
 	}
-	c.held().ReadRunning(records.root, records.lookup, modeSessionID(caller))
+	c.asHeld().ReadRunning(records.root, records.lookup, modeSessionID(caller))
 	return c
 }

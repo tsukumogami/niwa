@@ -243,7 +243,7 @@ func TestDispatchModeCap_FlagWithinBeatsWiderSetting(t *testing.T) {
 
 // heldUnder is the widest mode a worker under d alone gets.
 func heldUnder(d dispatchmode.Dispatcher) string {
-	return modecap.Widest((&modeCap{Dispatchers: []dispatchmode.Dispatcher{d}}).held().Modes())
+	return modecap.Widest((&modeCap{Dispatchers: []dispatchmode.Dispatcher{d}}).asHeld().Modes())
 }
 
 // A launch record that fails its checks is no record, whatever mode it holds.

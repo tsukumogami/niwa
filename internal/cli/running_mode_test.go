@@ -227,8 +227,8 @@ func TestRunningMode_CountsAsDefault(t *testing.T) {
 		{"own, launched in bypassPermissions", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Mode: "bypassPermissions"}}, Own: unsure}, "auto"},
 		{"two launch modes that don't compare", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Mode: "auto"}, {Mode: "acceptEdits"}}}, "plan"},
 	} {
-		tt.c.held().RankSeen()
-		if got := modecap.Widest(tt.c.held().Modes()); got != tt.want {
+		tt.c.asHeld().RankSeen()
+		if got := modecap.Widest(tt.c.asHeld().Modes()); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
 	}
@@ -829,8 +829,8 @@ func TestRunningMode_LaunchRecordMissing(t *testing.T) {
 	}
 	d := dispatchmode.Dispatcher{DispatchID: parentDispatchID, Unknown: "its launch record is missing", Running: dispatchmode.Running{Seen: "plan"}}
 	c := &modeCap{Dispatchers: []dispatchmode.Dispatcher{d}}
-	if c.held().Permits("default") || !c.held().Permits("plan") {
-		t.Errorf("held to %v", c.held().Modes())
+	if c.asHeld().Permits("default") || !c.asHeld().Permits("plan") {
+		t.Errorf("held to %v", c.asHeld().Modes())
 	}
 	requireAll(t, d.Describe(), "has no permission mode on record", "counts as default, and niwa last saw it in plan")
 }
