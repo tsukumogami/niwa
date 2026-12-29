@@ -15,7 +15,7 @@ func TestCheckRecordedHooksOfAProgramsLaunch(t *testing.T) {
 	const name = "ws+a-aaaaaaaa"
 	link := workspace.HookNiwaLink("/home/someone/ws", name)
 	render := func(link string) string {
-		raw, err := json.Marshal(map[string]any{ResumedHookEvent: NamedResumedHook(link)})
+		raw, err := json.Marshal(map[string]any{ResumedHookEvent: NamedStartHook(link)})
 		if err != nil {
 			t.Fatal(err)
 		}

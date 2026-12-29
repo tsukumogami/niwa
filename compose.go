@@ -24,7 +24,8 @@ import (
 // exceptions. They show Args.
 //
 // It's for one start. When that fails, compose again for the next one. Starting a
-// session again once it has run isn't covered yet.
+// session again once it has run isn't covered yet. ConfirmHooks takes the pointer
+// ComposeLaunch returned, or a copy of the struct made in this process.
 //
 // Pass Env to the process as it is. A process started without one gets the
 // calling program's own variables, which aren't the session's.
@@ -59,6 +60,8 @@ type Launch struct {
 	// Warnings are what this launch does without that a niwa dispatch's could
 	// have. No variable's value is in one.
 	Warnings []string
+
+	composed *composed // what ConfirmHooks needs
 }
 
 // launching is a launch as far as PrepareInstance could work it out. All of it
@@ -108,6 +111,9 @@ type launching struct {
 // instance-removing (its removal has begun), instance-used (another session was
 // launched in it), hold-unreadable and failed, which it also gives when a record
 // that says which session was launched can't be read.
+//
+// Compose once for each start, and confirm it with ConfirmHooks. A call also
+// removes the reports niwa's start hooks left there more than an hour ago.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.
@@ -163,6 +169,7 @@ func (m *made) compose(reg *registered) (*Launch, launchreg.Composing, error) {
 		StartID:            startID,
 		Warnings:           slices.Clone(p.warnings),
 	}
+	l.composed = &composed{made: m, sessionID: reg.sessionID, startID: startID, settings: l.Settings}
 	warn := func(s string) { l.Warnings = append(l.Warnings, s) }
 	if p.record.Environment != nil {
 		l.PluginDirs = slices.Clone(p.record.Environment.PluginDirs)
@@ -187,7 +194,7 @@ func (m *made) compose(reg *registered) (*Launch, launchreg.Composing, error) {
 	// Env alone.
 	settings := map[string]any{
 		launchplan.HooksKey: map[string]any{
-			launchplan.ResumedHookEvent: launchplan.NamedResumedHook(workspace.HookNiwaLink(m.root, m.name())),
+			launchplan.ResumedHookEvent: launchplan.NamedStartHook(workspace.HookNiwaLink(m.root, m.name())),
 		},
 	}
 	launchplan.ApplyEnv(spec, settings, nil, inFiles)

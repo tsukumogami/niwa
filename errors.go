@@ -26,8 +26,8 @@ type Error struct {
 	// value for.
 	//
 	// Some reasons are the library's own, and no command prints them. The
-	// documentation of PrepareInstance, RegisterSession, EndHold and
-	// ComposeLaunch lists the ones each gives. The others are:
+	// documentation of PrepareInstance, RegisterSession, EndHold,
+	// ComposeLaunch and ConfirmHooks lists the ones each gives. The others are:
 	//   - not-instance-root: the path isn't the absolute path of an
 	//     instance's root
 	//   - session-id-invalid: the session id isn't a lowercase UUID
@@ -37,7 +37,8 @@ type Error struct {
 	Reason string
 	// Err says what went wrong, with credentials and terminal escapes
 	// removed. It is the context's error when the context ended the call, or
-	// wraps it when PrepareInstance has something left to name.
+	// wraps it when PrepareInstance has something left to name or ConfirmHooks
+	// says which hook didn't report.
 	Err error
 }
 

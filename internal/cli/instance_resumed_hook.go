@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
@@ -59,7 +60,8 @@ func init() {
 // session niwa dispatched, appends an outside-resume entry dated now to the
 // ledger of the id the session's state lives under (resumedHookTarget). A
 // payload that isn't a resume, an id nothing resolves and an unreadable
-// state file write nothing.
+// state file write nothing. The mark of a start a program confirms comes before
+// all that (markStart).
 //
 // The entry is written whatever came before it, niwa's own relaunch
 // included: the claim pairs the two, so one relaunch claims one turn. Any
@@ -83,6 +85,7 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return
 	}
+	markStart(p.SessionID, p.Source, launchreg.PlaceLaunch)
 	if p.HookEventName != launchplan.ResumedHookEvent || p.Source != launchplan.ResumedHookMatcher {
 		return
 	}

@@ -64,6 +64,14 @@ const (
 	ReasonHoldEnded = "hold-ended"
 	// ReasonShellMissing: the instance was prepared without the person's shell.
 	ReasonShellMissing = "shell-missing"
+	// ReasonHooksNotConfirmed: niwa's start hooks didn't report that they ran in
+	// the session.
+	ReasonHooksNotConfirmed = "hooks-not-confirmed"
+	// ReasonLaunchNotComposed: the launch isn't one niwa composed in this
+	// process.
+	ReasonLaunchNotComposed = "launch-not-composed"
+	// ReasonLaunchAnswered: the launch was confirmed or refused before.
+	ReasonLaunchAnswered = "launch-answered"
 )
 
 var libraryReasons = []string{
@@ -89,6 +97,9 @@ var libraryReasons = []string{
 	ReasonSessionNotRegistered,
 	ReasonHoldEnded,
 	ReasonShellMissing,
+	ReasonHooksNotConfirmed,
+	ReasonLaunchNotComposed,
+	ReasonLaunchAnswered,
 }
 
 // LibraryReasons returns the words only the library gives.
