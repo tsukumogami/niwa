@@ -5,10 +5,12 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -155,6 +157,7 @@ func TestCallers(t *testing.T) {
 					t.Errorf("now: %s, want %s", is, r.changeIs)
 				}
 			})
+			t.Run("library", func(t *testing.T) { r.judgedAlike(t, !r.agent) })
 		})
 	}
 }
@@ -289,6 +292,47 @@ func (r callerRow) getsBoth(t *testing.T, dispatch, change string) {
 			t.Errorf("authority change gives it %s, want %s", got, change)
 		}
 	})
+	// Dispatch reads the session variable by itself as the session's too.
+	t.Run("library", func(t *testing.T) { r.judgedAlike(t, change == getsPerson) })
+}
+
+// judgedAlike checks that niwa's library and niwa dispatch say the same about
+// whose act the caller's is: the person's, or an agent's.
+func (r callerRow) judgedAlike(t *testing.T, persons bool) {
+	t.Helper()
+	r.become(t)
+	if act := callerplace.WhoseAct(dispatchCaller("")); act.IsPerson() != persons {
+		t.Errorf("dispatch takes it as %+v, want a person's: %v", act, persons)
+	}
+	libraryTakesItAs(t, persons)
+}
+
+// libraryTakesItAs checks that niwa's library takes this process's caller as a
+// person, or refuses it as an agent's session.
+func libraryTakesItAs(t *testing.T, persons bool) {
+	t.Helper()
+	// Both calls are refused in any case: with these options, a caller that isn't
+	// an agent's gets as far as the workspace.
+	bin := t.TempDir()
+	for _, name := range []string{"niwa", "claude"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	_, prepared := niwa.PrepareInstance(t.Context(), niwa.PrepareOptions{NiwaPath: filepath.Join(bin, "niwa"), Env: os.Environ()})
+	for call, err := range map[string]error{
+		"PrepareInstance": prepared,
+		"EndHold":         niwa.EndHold(t.Context(), niwa.EndHoldOptions{}),
+	} {
+		var e *niwa.Error
+		if !errors.As(err, &e) {
+			t.Fatalf("%s gave %v", call, err)
+		}
+		if refused := e.Reason == clidoc.ReasonInsideAgentSession; refused == persons || e.Reason == clidoc.ReasonCallerUnplaced {
+			t.Errorf("%s gives the reason %s (%v); want the caller taken as a person: %v", call, e.Reason, err, persons)
+		}
+	}
 }
 
 // What a dispatch may ask for from a terminal, and what is refused where

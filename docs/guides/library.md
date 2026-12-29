@@ -596,7 +596,6 @@ itself use your process's own, so the two can't differ:
 | `github-api-url-invalid` | Correct or unset `NIWA_GITHUB_API_URL` in your process |
 | `claude-not-found` | Install Claude Code, or put its folder in the `PATH` in `Env` |
 | `inside-agent-session` | Run your program outside an agent's session |
-| `caller-unplaced` | niwa couldn't tell whether an agent runs your program, and the message says why. Start your program another way, such as from a terminal of your own |
 | `folder-missing` | Correct `WorkspaceRoot`: nothing is there |
 | `not-workspace-root` | Name the folder that holds `.niwa/workspace.toml` |
 | `mid-refresh` | Run a niwa command in the workspace, which puts its configuration back, and call again |
@@ -729,7 +728,6 @@ holds that lock from `LockInstance`.
 | `request-invalid` | both | Correct the name in `Holder`: 1 to 64 ASCII letters, digits or any of `.`, `_` and `-` |
 | `session-id-invalid` | both | Give a lowercase UUID |
 | `inside-agent-session` | both | Run your program outside an agent's session |
-| `caller-unplaced` | both | niwa couldn't tell whether an agent runs your program. Start it another way, such as from a terminal of your own |
 | `instance-gone` | `RegisterSession` | Prepare another instance: this one isn't there, or another is at its path |
 | `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
 | `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one |

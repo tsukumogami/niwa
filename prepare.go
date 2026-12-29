@@ -149,11 +149,14 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // The reasons of its error are request-invalid, authority-unsupported,
 // environment-mismatch (a *VariableError), niwa-path-missing,
 // niwa-path-invalid, github-api-url-invalid, claude-not-found,
-// inside-agent-session, caller-unplaced, folder-missing, not-workspace-root,
-// mid-refresh, config-unreadable, config-syntax, config-invalid,
-// global-config-unreadable, global-config-invalid, disk-floor (a
-// *LowDiskError), permission-mode-unsupported and permission-mode-too-loose (a
+// inside-agent-session, folder-missing, not-workspace-root, mid-refresh,
+// config-unreadable, config-syntax, config-invalid, global-config-unreadable,
+// global-config-invalid, disk-floor (a *LowDiskError),
+// permission-mode-unsupported and permission-mode-too-loose (a
 // *PermissionModeError) and failed (a *StepError when a child process failed).
+//
+// The call is the person's unless an agent's session is found behind the
+// program, as a niwa dispatch is, and inside-agent-session refuses it there.
 //
 // Every one but failed is given before anything is created, except that the
 // create can refresh the workspace's configuration, or read a value from a
@@ -391,24 +394,24 @@ func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec
 	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags)
 }
 
-// refuseInsideAgent refuses a program that runs in an agent's session, or may:
-// the session it started could have a looser mode than the agent has, and the
-// hold it ended could be of a session that isn't the agent's to touch. what says
-// what is done only outside one. It reads the names of variables and never a
-// value.
+// refuseInsideAgent refuses a program an agent's session is found behind, by
+// the rule niwa dispatch takes its caller by (callerplace.WhoseAct): the session
+// it started could have a looser mode than the agent has, and the hold it ended
+// could be of a session that isn't the agent's to touch. Any other program's
+// call is the person's, with or without a terminal, and also where niwa couldn't
+// read a process above it. what says what is done only outside an agent's
+// session. The error holds a variable's name and never a value.
 func refuseInsideAgent(what string) error {
-	wayOut := what + " only outside an agent's session"
-	if name := callerplace.OwnAgentVariable(); name != "" {
-		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
-	}
-	switch above := callerplace.Ancestry(); above.Verdict {
-	case callerplace.AncestryNone:
+	act := callerplace.WhoseAct(callerplace.FindWithoutKeyLookup())
+	if act.IsPerson() {
 		return nil
-	case callerplace.AncestryAgent:
-		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s", above.Detail, wayOut)
-	default:
-		return enginebase.Refuse(clidoc.ReasonCallerUnplaced, "niwa can't tell whether this program runs in an agent's session (%s); %s", above.Detail, wayOut)
 	}
+	sign := act.Evidence
+	if sign == callerplace.EvidenceUnmatchedKey {
+		// No workspace was asked whose key it is.
+		sign = config.CallerKeyEnv + " is set"
+	}
+	return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s only outside an agent's session", sign, what)
 }
 
 // settle checks the instance as it was created and sets its permission mode.

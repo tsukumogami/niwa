@@ -18,7 +18,9 @@ import (
 // unless niwa detects an agent session behind it, and then as that session's.
 // What niwa can't tell counts as the person's: grants guard against mistakes,
 // and a scheduled job or an app is as much the person's as a command they
-// typed. niwa watch --once and niwa watch discard judge their caller the same
+// typed. niwa's library judges a program that calls it to prepare an instance,
+// register a session or end a hold the same way, and refuses an agent session.
+// niwa watch --once and niwa watch discard judge their caller the same
 // way, and refuse an agent session; on cron, niwa watch schedule install does
 // too, and runs no first pass for one. Place answers a stricter question for
 // the other commands, which act for a person only when niwa could check

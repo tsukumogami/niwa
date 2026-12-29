@@ -199,6 +199,16 @@ func wantPersonsAct(t *testing.T, launch workspace.LaunchRecord, parts ...string
 	requireAll(t, a.Evidence, parts...)
 }
 
+func TestCallerProgram_CallsTheLibraryAsThePerson(t *testing.T) {
+	runFromProgram(t, "TestCallerProgramHelper_Library")
+	runInBackground(t, "TestCallerProgramHelper_Library")
+}
+
+func TestCallerProgramHelper_Library(t *testing.T) {
+	asCallerHelper(t, "TestCallerProgramHelper_Library")
+	libraryTakesItAs(t, true)
+}
+
 func TestCallerProgram_ChangesAGrantAsThePerson(t *testing.T) {
 	runFromProgram(t, "TestCallerProgramHelper_Change")
 }
@@ -238,7 +248,7 @@ func TestCallerProgramHelper_Change(t *testing.T) {
 // The same program from inside an agent session, started directly and left
 // running in the background after its starter ended.
 func TestCallerProgram_FromASessionIsTheSessions(t *testing.T) {
-	for _, helper := range []string{"TestCallerProgramHelper_SessionLaunch", "TestCallerProgramHelper_SessionChange"} {
+	for _, helper := range []string{"TestCallerProgramHelper_SessionLaunch", "TestCallerProgramHelper_SessionChange", "TestCallerProgramHelper_SessionLibrary"} {
 		runFromProgram(t, helper, config.CallerKeyEnv+"="+callerTestKey, "CLAUDECODE=1")
 		runInBackground(t, helper, config.CallerKeyEnv+"="+callerTestKey, "CLAUDECODE=1")
 	}
@@ -296,6 +306,12 @@ func TestCallerProgramHelper_SessionChange(t *testing.T) {
 	if cp, inst := f.recordFiles(t); cp != cp0 || inst != inst0 {
 		t.Error("the refused change wrote the record")
 	}
+}
+
+// TestCallerProgramHelper_SessionLibrary: the library refuses the session.
+func TestCallerProgramHelper_SessionLibrary(t *testing.T) {
+	asCallerHelper(t, "TestCallerProgramHelper_SessionLibrary")
+	libraryTakesItAs(t, false)
 }
 
 // keyedMappingFor gives the change fixture's session a caller key.
