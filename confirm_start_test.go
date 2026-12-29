@@ -32,7 +32,7 @@ func (w *launchFixture) marksOf(t *testing.T, startID string) []string {
 // before it gets a message, and says which hook it was. The other cases, where
 // both ran, are in TestAComposedLaunchIsADispatchs.
 func TestASessionWithoutNiwasHooksIsEnded(t *testing.T) {
-	built, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
+	built, agent := buildNiwa(t), buildStandIn(t)
 	program, err := outside()
 	must(t, err)
 	const inFolder, inLaunch = "settings of the folder", "settings file niwa wrote"

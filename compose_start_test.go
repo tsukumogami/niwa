@@ -155,7 +155,7 @@ echo $? > "$status"`
 // stand-in gets, and what niwa records, is what niwa dispatch gives it and
 // records for the same request, apart from the differences on the list.
 func TestAComposedLaunchIsADispatchs(t *testing.T) {
-	built, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
+	built, agent := buildNiwa(t), buildStandIn(t)
 	program, err := outside()
 	must(t, err)
 	kinds := map[string]recordedKind{}
