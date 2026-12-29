@@ -126,11 +126,12 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 }
 
 // withdrawKeptReviewTrust withdraws the Claude trust grants a review
-// instance's state records once the removal rule has kept the instance the
-// watch would have destroyed. The destroy would have withdrawn them; a kept
-// review instance holds the PR's content and must not stay trusted while it
-// waits for a later reap. The warnings pass removal.ScrubEvidence on their
-// way to stderr, as a destroy's do (realDestroyInstance).
+// instance's state records once the removal rule, or discard's wait right
+// before the destroy, has kept the instance the watch would have destroyed. The
+// destroy would have withdrawn them; a kept review instance holds the PR's
+// content and must not stay trusted while it waits for a later reap. The
+// warnings pass removal.ScrubEvidence on their way to stderr, as a destroy's do
+// (realDestroyInstance).
 func withdrawKeptReviewTrust(instancePath string) {
 	w := removalpass.NewScrubLineWriter(os.Stderr, 400)
 	defer w.Flush()

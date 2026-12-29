@@ -359,7 +359,7 @@ func TestEveryVariableIsPlanted(t *testing.T) {
 		if !ok {
 			continue
 		}
-		for _, name := range append([]string{spec.Records.HomeEnv, spec.Lineage.ParentSessionEnv, spec.Lineage.SessionRecordEnv}, spec.Lineage.SessionMarkerEnv...) {
+		for _, name := range append([]string{spec.Records.HomeEnv, spec.Lineage.ParentSessionEnv, spec.Lineage.SessionRecordEnv, spec.Lineage.SettingsHomeEnv}, spec.Lineage.SessionMarkerEnv...) {
 			if _, listed := plantedIn[name]; name != "" && !listed {
 				t.Errorf("%s's sessions have %s: add it to the list named plantedIn", ag, name)
 			}

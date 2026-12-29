@@ -33,13 +33,24 @@ const (
 // whole life, so it must follow niwa upgrades rather than pin the binary
 // that dispatched it.
 func ResumedHook(niwaPath string) []any {
+	return resumedHook(workspace.GuardedNiwaHookCommand(niwaPath, resumedHookSuffix))
+}
+
+// NamedResumedHook is ResumedHook for a session in an instance a program
+// prepared: it runs the niwa the program named, by the instance's link
+// (workspace.HookNiwaLink), as the instance's own hooks do.
+func NamedResumedHook(link string) []any {
+	return resumedHook(workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
+}
+
+func resumedHook(command string) []any {
 	return []any{
 		map[string]any{
 			"matcher": ResumedHookMatcher,
 			"hooks": []any{
 				map[string]any{
 					"type":    "command",
-					"command": workspace.GuardedNiwaHookCommand(niwaPath, resumedHookSuffix),
+					"command": command,
 					"timeout": resumedHookTimeout,
 				},
 			},

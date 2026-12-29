@@ -136,7 +136,7 @@ func CheckRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthro
 		return recordFieldError("environment", err)
 	}
 	if rec.Settings != "" {
-		if err := checkRecordedSettings(rec.Settings, allowed, profile, rec.DispatchMode, launchPath); err != nil {
+		if err := checkRecordedSettings(rec.Settings, rec.InstanceName, allowed, profile, rec.DispatchMode, launchPath); err != nil {
 			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
 		}
 	} else if profile.Name != "" {
@@ -373,7 +373,7 @@ func CheckRecordedEnv(env map[string]string, allowed func(string) bool, profile 
 // names in the tool-name grammar equal to the profile's drop_tools, and each
 // other key equal to the profile's value. With the zero profile none of them
 // is admitted.
-func checkRecordedSettings(doc string, allowed func(string) bool, profile Profile, mode, launchPath string) error {
+func checkRecordedSettings(doc, instanceName string, allowed func(string) bool, profile Profile, mode, launchPath string) error {
 	dec := json.NewDecoder(strings.NewReader(doc))
 	var keys map[string]json.RawMessage
 	if err := dec.Decode(&keys); err != nil {
@@ -428,7 +428,7 @@ func checkRecordedSettings(doc string, allowed func(string) bool, profile Profil
 				return err
 			}
 		case HooksKey:
-			if err := CheckRecordedHooks(raw); err != nil {
+			if err := CheckRecordedHooks(raw, instanceName); err != nil {
 				return err
 			}
 		default:
@@ -519,6 +519,9 @@ func wakeWatcherOnShape(v string) bool {
 	return config.ValidWakeWatcherOn(v) && hostdir.IsWakeOnPathShape(v)
 }
 
+// namedHookPrefix starts the command workspace.NamedNiwaHookCommand gives.
+const namedHookPrefix = "[ -x '"
+
 // CheckRecordedHooks admits a recorded settings document's hooks value only
 // when it is exactly the resumed hook dispatch emits, alone: one SessionStart
 // entry, as ResumedHook renders it, for a fallback niwa path that is
@@ -526,7 +529,11 @@ func wakeWatcherOnShape(v string) bool {
 // one niwa held when it dispatched, which an upgrade may since have moved, so
 // it isn't required to be this niwa's; the hook runs it only when PATH holds
 // no niwa. Anything else, the first-read guard's entry included, refuses.
-func CheckRecordedHooks(raw json.RawMessage) error {
+//
+// The hook of a launch composed for a program is admitted too, as
+// NamedResumedHook renders it, for the link of the record's own instance. The
+// link's root isn't compared either, for the reason sessionStateDirShape gives.
+func CheckRecordedHooks(raw json.RawMessage, instanceName string) error {
 	bad := fmt.Errorf("key %q must hold only the resumed hook dispatch emits", HooksKey)
 	var hooks map[string][]struct {
 		Hooks []struct {
@@ -541,6 +548,10 @@ func CheckRecordedHooks(raw json.RawMessage) error {
 		return bad
 	}
 	cmd := entries[0].Hooks[0].Command
+	named := strings.HasPrefix(cmd, namedHookPrefix)
+	if named {
+		_, cmd, _ = strings.Cut(cmd, "; ")
+	}
 	prefix := "command -v niwa >/dev/null 2>&1 && exec niwa " + resumedHookSuffix + "; exec '"
 	suffix := "' " + resumedHookSuffix
 	if !strings.HasPrefix(cmd, prefix) || !strings.HasSuffix(cmd, suffix) || len(cmd) < len(prefix)+len(suffix) {
@@ -552,7 +563,14 @@ func CheckRecordedHooks(raw json.RawMessage) error {
 		path.Clean(niwaPath) != niwaPath || !niwaBinaryName(path.Base(niwaPath)) {
 		return bad
 	}
-	if !SameJSON(raw, map[string]any{ResumedHookEvent: ResumedHook(niwaPath)}) {
+	hook := ResumedHook(niwaPath)
+	if named {
+		if !workspace.IsHookNiwaLink(niwaPath, instanceName) {
+			return bad
+		}
+		hook = NamedResumedHook(niwaPath)
+	}
+	if !SameJSON(raw, map[string]any{ResumedHookEvent: hook}) {
 		return bad
 	}
 	return nil

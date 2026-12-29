@@ -67,17 +67,24 @@ name and --source together are a usage error.
 
 For each review, discard takes the same steps in the same order. It checks
 first: the workspace's pass lock, the instance's lock, the record's handle
-and instance path, the workspace's pre-removal check, and niwa's removal rule
-about the instance and the session's job directory. Then it withdraws every
+and instance path, who has the review's session open, the workspace's
+pre-removal check, and niwa's removal rule about the instance and the
+session's job directory. Then it withdraws every
 need the review raised that is still open to a person, and confirms with
 koto that none is left open; a need a person already answered isn't
 withdrawn, and discard says so. It records the pull request as handled, ends
 the review's koto wait, stops the review's Claude Code session and removes it
-from the agent view, waits up to 10 seconds for the session's own processes
-(its hooks, proved by the session id in their environment) to leave the
-instance, destroys the instance, and deletes the session mapping and, last,
-the staged record. Discard never waits for or stops any other process; one in
-the instance keeps it, with a line saying why.
+from the agent view, destroys the instance, and deletes the session mapping
+and, last, the staged record.
+
+Right before it removes the session, and again before it destroys the
+instance, discard waits for the session's own processes to end, asks the
+removal rule, and asks who has the session open. The two waits together take
+at most 10 seconds. The session's own are its background worker, a process
+with the session id in its environment, such as a hook, and a terminal
+attached with claude attach. One that is still there after that keeps the
+review. Any other process in the instance or the session's job directory
+keeps it at once. Discard ends none of them; the reason names the process.
 
 Nothing is forced, and claude rm is never asked to discard unpushed work. A
 review that fails a check is left whole. One whose later step fails stays
@@ -86,18 +93,23 @@ to do only the steps that remain. With --source, discard goes on to the rest.
 It exits 1 if any review was kept, and 0 otherwise.
 
 The rule is asked before the session is touched, so unpushed work in the
-instance or in the session's job directory keeps the whole review. It is
-asked again after the stop, and once more when the session is gone. If that
-last time keeps the instance, for a process still running in it, say, the
-review stays staged and discard exits 1.
+instance or in the session's job directory keeps the whole review. A review
+kept after the stop stays staged, with its session stopped or already
+removed, and discard exits 1. The reason says which.
 
 A review whose session another program has open is kept with its instance,
-and the reason begins open-elsewhere. Close the session in that program, then
-run discard again. While the review's own job still runs, the reason can
-instead be that Claude Code lists the session under another id.
+and the reason begins open-elsewhere. When niwa can't tell, it is kept too,
+and the reason begins open-elsewhere-unknown and says what to clear. Discard
+asks before it stops anything, so such a review is left as it was. Close the
+session in that program, then run discard again. Where Claude Code has no
+sessions folder, niwa can never tell; discard then goes on only once the
+review's instance and its session's job entry are gone, and says so. While
+the review's own job still runs, the reason can instead be that Claude Code
+lists the session under another id.
 
 A review staged without its session id is discarded once Claude Code lists no
-session in its instance. Until then discard keeps it, since niwa can't prove
+session in its instance, after a warning that niwa can't ask whether another
+program has that session open. Until then discard keeps it, since niwa can't prove
 which session is the review's, and names each session with its job directory
 and whether unpushed work was found there. Removing a session in Claude Code's
 agent view deletes its job directory, so save any work first, then remove the session and
@@ -596,6 +608,19 @@ type discarder struct {
 	// step is the step discardWhy is on, or stopped at.
 	step string
 
+	// handle is the one the review discardWhy is on is filed under.
+	handle string
+	// sessions is that review's session, under every id it is known by.
+	sessions []removalpass.OpenSession
+	// worker is that session's background worker, as noteWorker recorded it.
+	worker []removal.Process
+	// waitLeft is what is left of discardSettleWait for that review.
+	waitLeft time.Duration
+
+	// untold is set when that review's instance is gone and niwa couldn't tell
+	// whether its session is open, as openNow last found it.
+	untold bool
+
 	// edited is the edited settings files of the review discardWhy is on, as
 	// takeEditedSettings found them. Each time the rule is asked it is given
 	// this list, so a file edited later keeps the review.
@@ -630,9 +655,9 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // d.step names the step it is on (clidoc.WatchDiscardSteps):
 //
 //  1. checks: the instance lock, the registered holds, a document record's own
-//     checks, the session id, the pre-removal command and the removal rule
-//     without its liveness
-//     check. A review any of them keeps is left whole.
+//     checks, the session id, who has the session open, the pre-removal command
+//     and the removal rule without its liveness check. A review any of them
+//     keeps is left whole.
 //  2. needs: every need open on the review's koto anchor is withdrawn and
 //     koto confirms none is left open (withdrawReviewNeeds). A review kept
 //     here is whole.
@@ -641,9 +666,12 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //     later one's mark (handledByLaterReview). For a review with an older list
 //     see olderReview.
 //  4. wait: the review's koto wait is ended.
-//  5. session: claude stop and claude rm, with the rule asked in between.
+//  5. session: claude stop and claude rm. In between, the wait for the session's
+//     processes, the rule, and who has the session open (settleBeforeRm).
 //  6. instance: for a document the decision read on the stopped session, then
-//     the whole rule, then the destroy.
+//     the same wait, the whole rule and who has the session open
+//     (settleBeforeDestroy), then the destroy. For a review whose instance was
+//     gone, only who has the session open is asked once more (openNow).
 //  7. mapping: the review's watch mapping.
 //  8. record: the staged record, last, so the review keeps its handle until
 //     nothing else is left.
@@ -661,6 +689,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	rec := row.rec
 	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded, d.sessionEnded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil, false
+	d.handle, d.sessions, d.worker, d.waitLeft, d.untold = row.handle, nil, nil, discardSettleWait, false
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
@@ -676,17 +705,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		}
 		defer release()
 	}
-	hold := programHoldFunc(d.root, rec.InstancePath, rec.SessionID)
-	if hold.Reason == "" && !present {
-		// A held session's record is kept when its folder is missing, and the
-		// hold may be registered under another session id of that instance. The
-		// ids are read from its job entries, and two that disagree keep it too.
-		hold = removalpass.OpenHold(removalpass.OpenQuestion{
-			Root: d.root, Instance: rec.InstancePath, JobsDir: defaultJobsDir(), RegisteredOnly: true, Now: time.Now(),
-			Sessions: []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}},
-		})
-	}
-	if hold.Reason != "" {
+	if hold := programHoldFunc(d.root, rec.InstancePath, rec.SessionID); hold.Reason != "" {
 		return removalpass.KeepWhy{Reason: programHoldText(hold), Answer: hold.Answer}
 	}
 
@@ -718,6 +737,11 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	} else if d.src.DiscardsSession && (!workspace.ValidSessionID(rec.SessionID) || !watch.IsSafeHandle(rec.ShortID)) {
 		return removalpass.FailedWhy(d.unusableSessionWhy(rec))
 	}
+	// Asked for a missing folder too: its session may still be open, or held
+	// under another id.
+	if why := d.openNow(rec, present); why.Reason != "" {
+		return why
+	}
 	// Read before the pre-removal command runs, which may move the draft.
 	older := readOlderReview(rec)
 	if present {
@@ -743,7 +767,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		// instance only.
 		if !unrecorded {
 			if rows, err := removalpass.ListClaudeSessionsFunc(d.ctx); err == nil && sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
-				return discardOpenElsewhere("")
+				return discardOpenElsewhere(rows, rec, "")
 			}
 		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
@@ -823,19 +847,19 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 			return removalpass.HeldWhy("its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it")
 		}
 	}
-	// The session is stopped, but a hook it started can still be finishing
-	// in the instance, and the rule keeps an instance any live process sits
-	// in. Discard waits a short, fixed time for the session's own processes,
-	// proved by the session id in their environment, before it asks the
-	// whole rule. It stops nothing, and the rule is asked the same way after.
-	if present && d.src.DiscardsSession {
-		d.waitDiscardedSessionHooks(stagedLabel(rec), row.handle, rec.InstancePath, recordSessionIDs(rec))
-	}
 	if present {
-		if why := d.keptAfterSession(rec); why.Reason != "" {
-			why.Reason = "its session is gone, but the removal rule kept its instance, so its record stays: " + why.Reason
+		if why := d.settleBeforeDestroy(rec); why.Reason != "" {
 			return why
 		}
+	}
+	if !present {
+		if why := d.openNow(rec, present); why.Reason != "" {
+			why.Reason += " (its instance is gone; its record stays)"
+			return why
+		}
+	}
+	if d.untold {
+		fmt.Fprintf(d.out, "niwa watch: found no sessions folder of Claude Code, and went on with %s (handle %s) because its instance is gone\n", stagedLabel(rec), row.handle)
 	}
 	record := ""
 	if present {
@@ -1010,26 +1034,20 @@ func instanceLiveness(rec watch.StagedRecord) removal.Liveness {
 
 // keptAfterSession asks the whole removal rule, liveness included, about the
 // review's instance once its session is gone, and returns why the rule keeps
-// it. A kept instance loses its Claude trust grants, as a destroy would have
-// withdrawn them: no session is left to need them, and it holds the pull
-// request's content.
+// it.
 func (d *discarder) keptAfterSession(rec watch.StagedRecord) removalpass.KeepWhy {
-	why := d.otherSessionsWhy(rec)
-	if why.Reason == "" {
-		why = d.ruleKeeps(rec, instanceLiveness(rec), true)
+	if why := d.otherSessionsWhy(rec); why.Reason != "" {
+		return why
 	}
-	if why.Reason != "" {
-		withdrawKeptReviewTrust(rec.InstancePath)
-	}
-	return why
+	return d.ruleKeeps(rec, instanceLiveness(rec), true)
 }
 
 // ruleKeeps asks the removal rule about the review with the liveness given,
 // the draft and the edited settings files the person discards left out, and
 // the session's build cache with them, and returns why the rule keeps it or
 // couldn't be asked. The rule's liveness check counts only when countLiveness
-// is set. A person asked for the discard, so only a registered hold keeps the
-// review, not a process with its session open.
+// is set. Who has the session open is asked apart, last (settle), so here only
+// a registered hold counts.
 func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, countLiveness bool) removalpass.KeepWhy {
 	u := rollbackUnit{
 		InstancePath:   rec.InstancePath,
@@ -1065,11 +1083,10 @@ func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, cou
 
 // removeSession stops the review's Claude Code session when it is running and
 // removes it from the agent view, never with the option that discards unpushed
-// work. A session that was running could have written work since the rule was
-// asked, so the rule is asked again between the two, when Claude Code still
-// lists the session: one that left the listing on its own has nothing left to
-// stop or remove, and no claude rm runs for it. It returns why the session was
-// kept, or "".
+// work. What the session's processes wrote since the rule was asked is judged
+// again right before the removal, once they are gone (settleBeforeRm). One that
+// left the listing on its own has nothing left to stop or remove, and no claude
+// rm runs for it. It returns why the session was kept, or "".
 //
 // A session another program has open is kept, with its instance: the listing
 // is asked before the stop and again after it, since the program's row says
@@ -1080,7 +1097,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 		return removalpass.FailedWhy("Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
-		return discardOpenElsewhere("")
+		return discardOpenElsewhere(rows, rec, "")
 	}
 	row, listed := findSessionRow(rows, rec.SessionID)
 	if !listed {
@@ -1089,7 +1106,9 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 	if row.ID != rec.ShortID {
 		return removalpass.HeldWhy(fmt.Sprintf("Claude Code lists its session under %s, not %s", safeText(row.ID), rec.ShortID))
 	}
-	if row.Running() {
+	running := row.Running()
+	if running {
+		d.noteWorker(row.PID)
 		if err := stopSessionFunc(d.ctx, rec.ShortID); err != nil {
 			return removalpass.FailedWhy("Claude Code's stop of " + rec.ShortID + " failed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
@@ -1104,16 +1123,16 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 		}
 		if sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
 			d.noteLeftStopped(rec)
-			return discardOpenElsewhere("; niwa had already stopped the session's background job, and the session is still open in the other program")
+			return discardOpenElsewhere(rows, rec, "; niwa had already stopped the session's background job, and the session is still open in the other program")
 		}
 		if stopped == waitGone {
 			d.sessionEnded = true
 			return removalpass.KeepWhy{}
 		}
-		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
-			d.noteLeftStopped(rec)
-			return why
-		}
+	}
+	if why := d.settleBeforeRm(rec, running); why.Reason != "" {
+		d.noteLeftStopped(rec)
+		return why
 	}
 	// All of it, the instance's too: claude rm can delete a worktree there.
 	record, err := removalpass.RecordLeftoversLetGo(d.root, rec.InstancePath, d.letGo)
@@ -1152,9 +1171,16 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 }
 
 // discardOpenElsewhere is why discard keeps a review whose session another
-// program has open. after says what discard had already done to it.
-func discardOpenElsewhere(after string) removalpass.KeepWhy {
-	return removalpass.HeldWhy(retaskOpenElsewhere + ": another program has its session open" + after + "; close it in that program, then run discard again")
+// program has open by the listing rows. after says what discard had already done
+// to it.
+func discardOpenElsewhere(rows []removalpass.ClaudeSessionRow, rec watch.StagedRecord, after string) removalpass.KeepWhy {
+	who := "another program"
+	for _, r := range rows {
+		if r.SessionID == rec.SessionID && r.PID > 0 {
+			who = fmt.Sprintf("another program (process %d)", r.PID)
+		}
+	}
+	return removalpass.HeldWhy(retaskOpenElsewhere + ": " + who + " has its session open" + after + "; close it in that program, then run discard again")
 }
 
 // noteLeftStopped records a session discard leaves stopped, for report.

@@ -4,14 +4,17 @@
 // does. It talks to no model and needs no login.
 //
 // Each start is one JSON line in the file runs.jsonl beside the program: its
-// arguments, its environment and its working directory.
+// arguments, its environment and its working directory. The first message of a
+// session its caller holds is in the file first-message there.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -86,6 +89,19 @@ func newSession(beside string) (string, error) {
 
 func claude(args []string, beside, dir string) error {
 	jobs := filepath.Join(os.Getenv("HOME"), ".claude", "jobs")
+	// A session its caller holds gets its first message on standard input and
+	// leaves no job.
+	if i := slices.Index(args, "--session-id"); i >= 0 && i+1 < len(args) {
+		message, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600); err != nil {
+			return err
+		}
+		fmt.Println("started " + args[i+1])
+		return nil
+	}
 	switch args[0] {
 	case "--version":
 		fmt.Println("2.1.332 (Claude Code)")

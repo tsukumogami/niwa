@@ -24,6 +24,7 @@ var niwaFiles = foldedSet(
 	"instance.json",
 	"keep.json",
 	"launch-plugins.json",
+	"launch-settings.json",
 	"marketplaces",
 	"pids",
 	"plugin",

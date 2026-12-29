@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -534,7 +536,7 @@ func TestRekeyStopOldRecordThatCannotGo(t *testing.T) {
 // launching.
 func TestRekeyStopFailedCapture(t *testing.T) {
 	f := newRekeyFixture(t)
-	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+	resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 		return "", "", errors.New("no record appeared")
 	}
 	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
@@ -741,5 +743,74 @@ func TestRekeyRepairNeedsTheListing(t *testing.T) {
 	f.refusesRunning(t, resumeTestInstance)
 	if !f.mapped(resumeTestSessionID) || f.launchRecordID(t) != resumeTestSessionID {
 		t.Error("the records changed without a listing")
+	}
+}
+
+// A program can't register the old id again while a move to a new one isn't
+// finished, and the next niwa resume still finishes the move.
+func TestRekeyStopRegisteringTheOldID(t *testing.T) {
+	for _, stop := range rekeyStops {
+		if !stop.moved {
+			continue
+		}
+		t.Run(stop.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			f.stopAt(t, stop.name)
+			key, err := launchreg.NewCallerKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = launchreg.Register(t.Context(), launchreg.Registering{
+				Root: f.root, Instance: f.instancePath(), SessionID: resumeTestSessionID, DispatchID: resumeTestDispatchID,
+				CallerKey: key, Agent: string(agent.AgentClaude), Program: holdTestProgram, CopyID: "copy-1",
+			})
+			var refusal *enginebase.Refusal
+			if !errors.As(err, &refusal) || refusal.Reason != clidoc.ReasonInstanceUsed || !strings.Contains(refusal.Detail, lifecycleNewID) {
+				t.Errorf("registering the old id gave %v, want %s naming %s", err, clidoc.ReasonInstanceUsed, lifecycleNewID)
+			}
+			if _, err := launchreg.ReadHolder(f.root, resumeTestSessionID); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the refused registration left a hold: %v", err)
+			}
+			f.runsNow(lifecycleNewID)
+			f.refusesRunning(t, resumeTestSessionID)
+			f.settled(t)
+		})
+	}
+}
+
+// A resume that couldn't write the launch record leaves the old id in it, so a
+// change for the new one is refused. Running niwa resume again with the id the
+// refusal names settles that. The new id wouldn't: no launch record names it.
+func TestRekeyStopAuthorityChange(t *testing.T) {
+	f := newRekeyFixture(t)
+	check := func() error {
+		t.Helper()
+		c, err := resolveDispatchedSession(f.root, authorityChangeCommand, lifecycleNewID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkRecordSession(f.root, c)
+	}
+
+	write := launchreg.WriteLaunchRecord
+	t.Cleanup(func() { launchreg.WriteLaunchRecord = write })
+	launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("no space left on device") }
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "run niwa resume "+resumeTestSessionID+" again") {
+		t.Errorf("after the resume: %v", err)
+	}
+
+	launchreg.WriteLaunchRecord = write
+	f.runsNow(lifecycleNewID)
+	f.refusesRunning(t, lifecycleNewID)
+	if got := f.launchRecordID(t); got != resumeTestSessionID {
+		t.Fatalf("a resume by the new id moved the record to %s", got)
+	}
+	f.refusesRunning(t, resumeTestSessionID)
+	f.settled(t)
+	if err := check(); err != nil {
+		t.Errorf("after running it again: %v", err)
 	}
 }

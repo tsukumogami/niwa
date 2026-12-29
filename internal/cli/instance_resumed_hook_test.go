@@ -524,7 +524,7 @@ func TestCheckResumeHooks(t *testing.T) {
 	// under another name resumes what it dispatched.
 	admitted := []string{"/usr/local/bin/niwa", "/home/someone/.tsuku/tools/niwa 1/bin/niwa", "/opt/build/" + filepath.Base(self)}
 	for _, p := range admitted {
-		if err := launchplan.CheckRecordedHooks(render(map[string]any{"SessionStart": launchplan.ResumedHook(p)})); err != nil {
+		if err := launchplan.CheckRecordedHooks(render(map[string]any{"SessionStart": launchplan.ResumedHook(p)}), ""); err != nil {
 			t.Errorf("path %q refused: %v", p, err)
 		}
 	}
@@ -550,7 +550,7 @@ func TestCheckResumeHooks(t *testing.T) {
 		"not an object":        json.RawMessage(`[]`),
 	}
 	for name, raw := range refused {
-		if err := launchplan.CheckRecordedHooks(raw); err == nil {
+		if err := launchplan.CheckRecordedHooks(raw, ""); err == nil {
 			t.Errorf("%s: admitted %s", name, raw)
 		}
 	}

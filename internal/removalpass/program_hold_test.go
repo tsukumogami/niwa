@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -472,6 +473,43 @@ func TestHold_FolderAwayAndBack(t *testing.T) {
 		_, out := f.pass(t, PassActAll, f.pastTheWait())
 		if f.there(t, f.instance) == end {
 			t.Errorf("ended %v: the pass kept the instance: %v\n%s", end, end, out)
+		}
+	}
+}
+
+// Once the hold of a launched session has ended, a pass takes its instance, and
+// leaves it while work in it isn't saved.
+func TestHold_ALaunchedSessionsInstance(t *testing.T) {
+	for _, unsaved := range []bool{false, true} {
+		f := newHeldFixture(t)
+		must(t, os.Remove(workspace.AuthorityRecordPath(f.instance)))
+		key, err := launchreg.NewCallerKey()
+		must(t, err)
+		must(t, launchreg.Register(t.Context(), launchreg.Registering{
+			Root: f.root, Instance: f.instance, SessionID: heldSession, DispatchID: heldDispatch, CallerKey: key,
+			Agent: "claude", Program: "a.program", CopyID: "copy-1",
+		}))
+		must(t, launchreg.Compose(t.Context(), launchreg.Composing{
+			Root: f.root, Instance: f.instance, SessionID: heldSession, DispatchID: heldDispatch,
+			Launch: workspace.LaunchRecord{Agent: "claude"},
+		}))
+		if unsaved {
+			repo := filepath.Join(f.instance, "tools", "repo")
+			must(t, os.MkdirAll(repo, 0o755))
+			must(t, exec.Command("git", "-C", repo, "init", "-q").Run())
+			must(t, os.WriteFile(filepath.Join(repo, "work.txt"), []byte("work"), 0o644))
+		}
+		if _, out := f.pass(t, PassActAll, f.pastTheWait()); !f.there(t, f.instance) {
+			t.Fatalf("a pass took the instance during the hold:\n%s", out)
+		}
+		prev := launchreg.ListProcesses
+		t.Cleanup(func() { launchreg.ListProcesses = prev })
+		launchreg.ListProcesses = func(context.Context, string) *removal.Listing { return &removal.Listing{} }
+		must(t, launchreg.EndHold(t.Context(), launchreg.Ending{
+			Root: f.root, Instance: f.instance, SessionID: heldSession, Program: "a.program", CopyID: "copy-1", ClaudeDir: f.claude,
+		}))
+		if _, out := f.pass(t, PassActAll, f.pastTheWait()); f.there(t, f.instance) != unsaved {
+			t.Errorf("after the hold, with unsaved work %v, the instance is there: %v\n%s", unsaved, !unsaved, out)
 		}
 	}
 }

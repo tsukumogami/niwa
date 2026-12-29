@@ -1967,15 +1967,15 @@ Each entry of `reviews`:
 | `outcome` | `discarded` or `kept` |
 | `step` | Only for a kept review: the step that kept it (below) |
 | `answer` | Only for a kept review: `held` when something was found that keeps it, `could-not-check` when a check or a step couldn't finish |
-| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
+| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, and `open-elsewhere-unknown: ` when niwa can't tell, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
 | `left` | Only for a kept review: what wasn't removed, of `session`, `instance`, `mapping` and `record` |
 
 The steps run in this order, and a review stops at the first one that keeps
 it:
 
 1. `checks`: the pass lock, the instance's lock, the handle, the instance's
-   path, the session, the pre-removal command and the removal rule. A review
-   kept here is whole.
+   path, the session, who has it open, the pre-removal command and the removal
+   rule. A review kept here is whole.
 2. `needs`: every need open on the review's koto anchor is withdrawn, and
    koto is asked to confirm none is left open. A need a person already
    answered isn't withdrawn, and discard says so. koto that can't be run or
@@ -1989,9 +1989,12 @@ it:
    given another commit, the pull request stays recorded at that commit.
    Nothing has been removed yet.
 4. `wait`: the review's koto wait is ended.
-5. `session`: the Claude Code session is stopped and removed.
-6. `instance`: the removal rule is asked once more and the instance is
-   destroyed.
+5. `session`: the Claude Code session is stopped. Discard waits for its
+   processes, asks the removal rule and who has the session open, and then
+   removes the session.
+6. `instance`: the same wait and questions once more, for the instance, which is
+   then destroyed. Where the instance was already gone, discard only asks once
+   more who has the session open, and a refusal then gives this step too.
 7. `mapping`: the session mapping is deleted. A document session has none, so
    its `left` never names it.
 8. `record`: the staged record is deleted, last, so the review keeps its
@@ -2181,7 +2184,8 @@ The change is written to the workspace root's copy of the
 session's authority record first and the instance's copy second, under the
 record's lock; another writer holding that lock for more than five seconds
 gives `concurrency`. A session whose record can't be changed refuses with
-`target-unusable`. A request where every addition is already held, every
+`target-unusable`. So does one whose instance belongs to another session once the
+lock is held, and one for which niwa can't read which session that is. A request where every addition is already held, every
 removal already not held and the level already the one asked for changes
 nothing: `changed` and `entry` are `null` and the notice is `none`.
 
@@ -2888,7 +2892,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset, kept clear | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa cleanup`, also an agent that asked for `--confirm` where there was something to confirm; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys; for `niwa kept clear`, an agent session that named an entry not yet due, which only a person clears |
 | `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for `niwa stop` and `niwa cleanup`, only a caller with a sign of an agent, such as `CODEX_THREAD_ID`, that niwa can't place, or one with no terminal whose use couldn't be recorded in `~/.niwa/unattended.log`, since any other is a person there too; for `niwa cleanup --confirm`, also a caller at a terminal with a process above it that niwa couldn't read, where there was something to confirm; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
-| `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
+| `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, its instance belongs to another session by now, the record that says which session it belongs to can't be read, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
 | `past-ceiling` | authority change | `niwa authority change` was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed |

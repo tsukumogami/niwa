@@ -103,7 +103,7 @@ func TestCallerStandingBesideEveryCall(t *testing.T) {
 		return asked(ctx, s, nil)
 	}
 	// TestPrepareInstanceBesideEveryCall and TestRegisteringAndEndingBesideEveryCall
-	overlapsEvery(t, append(slices.Collect(maps.Keys(calls)), "PrepareInstance", "RegisterSession", "EndHold"))
+	overlapsEvery(t, append(slices.Collect(maps.Keys(calls)), "PrepareInstance", "RegisterSession", "ComposeLaunch", "EndHold"))
 	for name, call := range calls {
 		alone := map[string]string{}
 		for _, s := range []fixturews.Session{w.Running, w.Stopped} {

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/testutil/holderstub"
@@ -511,32 +510,6 @@ func TestOpenElsewhere_TheFolderIsMissing(t *testing.T) {
 				p.assertCleared(t, p.free, run(p, t, p.free))
 				dropHold(t, p.root, retaskTestOtherSID)
 				p.assertCleared(t, p.held, run(p, t, p.held))
-			})
-		}
-	}
-}
-
-// A person's discard doesn't ask about processes, whether the review's folder is
-// there or not.
-func TestOpenElsewhere_DiscardGoesAhead(t *testing.T) {
-	for state := range openStates {
-		for _, missing := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/folder missing %v", state, missing), func(t *testing.T) {
-				d := newDiscardEnv(t, threeStagedPRs())
-				d.destroyForReal()
-				open, free := d.recordFor(t, 2), d.recordFor(t, 3)
-				openedBy(t, state, d.jobsDir, open.SessionID)
-				for _, rec := range []watch.StagedRecord{open, free} {
-					if missing {
-						if err := os.RemoveAll(rec.InstancePath); err != nil {
-							t.Fatal(err)
-						}
-					}
-					res, errOut, code := d.discardJSON(t, rec.Handle)
-					if code != 0 || res.Outcome != clidoc.WatchDiscarded || !pathGone(rec.InstancePath) {
-						t.Errorf("exit %d, %+v; want it discarded\n%s", code, res, errOut)
-					}
-				}
 			})
 		}
 	}

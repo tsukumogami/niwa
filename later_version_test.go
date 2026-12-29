@@ -54,6 +54,16 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 			_, err := RegisterSession(ctx, registrable(t, w, "ws+registered", "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a"), besideOptions())
 			return err
 		},
+		"ComposeLaunch": func() error {
+			opts := besideOptions()
+			opts.SessionID = "66666666-6666-4666-8666-666666666666"
+			reg, err := RegisterSession(ctx, registrable(t, w, "ws+composed", "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"), opts)
+			if err != nil {
+				return err
+			}
+			_, err = ComposeLaunch(ctx, reg)
+			return err
+		},
 		"EndHold": func() error {
 			inst := registrable(t, w, "ws+ended", "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b")
 			opts := besideOptions()

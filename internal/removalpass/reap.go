@@ -351,9 +351,9 @@ func UnreadMayName(mappings []workspace.SessionMapping, unread []error, instance
 
 // RepairRecordStep is what a person does about the session records in unread,
 // then the first of them, why it can't be read and how many more there are.
-// Removing the file is safe only once no session uses the instance it named:
-// without the record that instance reads as one no session owns, and the next
-// command may remove it. Some callers cut the reason at 200 characters, so the
+// Removing the file is safe only once no session needs it, and a stopped one does
+// while it's to be woken or resumed: without the record its instance reads as one
+// no session owns, and the next command may remove it. Some callers cut the reason at 200 characters, so the
 // step comes first and is short enough to leave the file's name whole
 // (TestDamagedRecord_TheReapLineNamesTheFile).
 func RepairRecordStep(unread []error) string {
@@ -361,7 +361,7 @@ func RepairRecordStep(unread []error) string {
 	if n := len(unread) - 1; n > 0 {
 		more = fmt.Sprintf("; %d more like it", n)
 	}
-	return "repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: " +
+	return "repair the file, or remove it from the root's .niwa/sessions once no live or stopped session needs it: " +
 		unread[0].Error() + more
 }
 

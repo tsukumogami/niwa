@@ -35,6 +35,19 @@ func HookNiwaLink(workspaceRoot, instanceName string) string {
 	return filepath.Join(hookNiwaDir(workspaceRoot, instanceName), hookNiwaLinkName)
 }
 
+// IsHookNiwaLink reports whether path is what HookNiwaLink gives for the
+// instance named instanceName in some workspace.
+func IsHookNiwaLink(path, instanceName string) bool {
+	if _, err := hookNiwaSubs(instanceName); err != nil || !filepath.IsAbs(path) {
+		return false
+	}
+	root := path
+	for range 4 { // the link, its instance's folder, hook-niwa and the launch store
+		root = filepath.Dir(root)
+	}
+	return path == HookNiwaLink(root, instanceName)
+}
+
 func hookNiwaDir(workspaceRoot, instanceName string) string {
 	return filepath.Join(LaunchDir(workspaceRoot), hookNiwaDirName, instanceName)
 }

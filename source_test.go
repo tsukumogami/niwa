@@ -144,6 +144,7 @@ var notRunByTheLibrary = func() map[string]string {
 		fallback = "the writer when a caller gives none; PrepareInstance's create gives its reporter's, and only niwa's commands make worktrees"
 	)
 	return map[string]string{
+		"compose.go startEnv: NiwaBinEnv":                                        "the name of a variable it drops; it isn't read",
 		"internal/config/discover.go Discover: os.Stderr":                        "written to when it puts a configuration back; the library looks with config.DiscoverReadOnly",
 		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           create,
 		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": create,
@@ -479,8 +480,8 @@ var sharedParts = map[string]parts{
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
 			CheckStartDirTrust ComposePath ComposeResourceAttributes DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
-			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
-			PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
+			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NamedResumedHook NiwaOwnTreeResolved
+			PathErrCause PluginDirArgs PluginManifestPath ProgramAttributes ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
 			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
@@ -489,7 +490,7 @@ var sharedParts = map[string]parts{
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
 			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
-			hookEntries identityPattern niwaBinaryName notRegularError.Error recordTokenRe recordedPath sessionStateDirShape
+			hookEntries identityPattern niwaBinaryName notRegularError.Error recordTokenRe recordedPath resumedHook sessionStateDirShape
 			splitInheritedAttributes tooLargeError.Error wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
 			"ApplyEnv":                    "applyLaunchEnv",
@@ -543,8 +544,8 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CheckHolder CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID
-			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			CheckHolder Compose CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID NewStartID
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending SettingsPath StrictRecord WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
 			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",
@@ -588,7 +589,7 @@ var sharedParts = map[string]parts{
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
 			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine ForceDestroyStep GateAnswerOf
-			GlobalConfigPathUnder GoneInstanceHold GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
+			GlobalConfigPathUnder GoneInstanceHold GoneReviewHold GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
 			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
@@ -598,7 +599,7 @@ var sharedParts = map[string]parts{
 			MissingConfigReason
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep NewOpenRecords
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
-			OpenHold OrderByReached OrderStoredMappings OverKillWait OwedWakeItems PassDeadline PassReviewKeeps PathWithin PreflightKept
+			OpenHold OrderByReached OrderStoredMappings OverKillWait OwedWakeItems OwedWakeItemsAt PassDeadline PassReviewKeeps PathWithin PreflightKept
 			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadOpenRecordsFunc ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
@@ -609,16 +610,16 @@ var sharedParts = map[string]parts{
 			ResumedTie Run
 			RunDestroyScan RunningHereWhy RunningSessionReason RunningSessionsIn SameSessionMapping SanitizeOnReapText
 			SanitizeRemovalGateText ScrubDisagreement ScrubGateText ScrubOnReapText SelectBackstopTargets SelectReapTargets
-			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionsEnded
-			SessionsRootedAtInstance SettleStoredMapping SettleStoredMappings StagedRemainsReason StagedReviewLabel
+			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionOwnsProcessFunc SessionsEnded
+			SessionsRootedAtInstance SettleSession SettleStoredMapping SettleStoredMappings SettleWait StagedRemainsReason StagedReviewLabel StatesUnlisted
 			StoppedActivity StoppedLiveness StoppedLivenessOf StoppedSessionRow StringAt SweepLaunchRecords TrimTreeFunc
 			TryApplyLockFunc UnitSessionFacts UnitSessionFactsFunc UnownedWhy UnplacedDirectory UnplacedMapping
 			UnplacedRunningSession UnreadMayName ValidReapKey ValidSessionIDs VerbDestroy VerdictAnswer VerdictMarkJSON
 			VerdictPassFunc VerdictRequestLimit Verdicts VerdictsDocument VerdictUnitDeadline VetAnswer VetBeforeRemoval
-			VetRemedy WithAnswer WithClaudeCalls WithContinuedRemovalSession WithheldReason WithRemovalSession WithStagedRemains WorkspaceKeptSet
+			VetRemedy WaysOnFromWake WithAnswer WithClaudeCalls WithContinuedRemovalSession WithheldReason WithRemovalSession WithStagedRemains WorkspaceKeptSet
 			WorktreeRemover WriteRemovalRecord WriteRemovalRecordFunc .Act .Ask .askQuestion .Backstop .Candidate .Check
 			.ConfirmsSession
-			.CheckEnded .Declared .DeleteMapping .FinalSayMode .Flush .HeadPR .Keeps .Label .LastMarkedSessionCheck
+			.CheckEnded .Declared .DeleteMapping .FinalSayMode .Flush .HeadPR .Keeps .KnownAs .Label .LastMarkedSessionCheck
 			.LastSessionCheck .Load .MarkedSessions .NotReached .Open .PlaceJobDirs .Recheck .RecheckJobDirs .RecordUnit
 			.Remaining .RemoveChecked .RepoForkInfo .RoundTrip .SessionMode .SessionStep .Setup .Stopped .TakeUnit .ToRemove
 			.TurnedAway .VerdictLabel .Vet .Waits .WaitsConnected .Warn .WithJobDirs AnsweredRefusal.Error
