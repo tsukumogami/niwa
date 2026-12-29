@@ -769,8 +769,10 @@ const (
 // a program, whose sha256 the session's mapping records. A dispatch from that
 // session at the workspace root is identified by the mapping its key matches,
 // never by the agent's own session variables, which the caller sets. Only
-// dispatch and the library's ComposeLaunch set it; every launch removes an
-// inherited value, so a child never carries its dispatcher's key.
+// dispatch and the library's ComposeLaunch give a session one. `niwa resume`
+// and `niwa retask` bring it back with the settings the session was launched
+// with. Every launch removes an inherited value, so a child never carries its
+// dispatcher's key.
 const CallerKeyEnv = "NIWA_CALLER_KEY"
 
 // DispatchProfileEnv marks a launch made with a dispatch profile: `niwa

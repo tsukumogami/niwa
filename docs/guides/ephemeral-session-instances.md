@@ -1422,8 +1422,8 @@ while the workspace stands, `niwa reap`, or another command that reaps, can drop
 record of a session Claude Code no longer lists. `niwa resume` doesn't look for the
 folder where it is now: it makes a new instance at the old path, without the work that
 was never pushed. Moving the folder back doesn't bring the wake back. Before you move
-it, make its clones independent as above, those elsewhere that borrow from it first,
-because they can't read their history once the mirrors are gone.
+it, make its clones independent as above, because they can't read their history once the
+mirrors are gone. Those elsewhere that borrow from it come first.
 A linked git worktree in the folder needs `git worktree repair` with its new path, run
 in the clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what

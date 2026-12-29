@@ -32,9 +32,9 @@ func (l oneListing) Version(context.Context) (string, error) { return "2.1.332 (
 // once the second hold has ended too.
 //
 // The registrations, the ends of the hold and the watcher's passes are the real
-// ones. No call composes a registered session's launch yet, so its launch record
-// is written by hand, and so are the lines of the resumed turn and the start of
-// the watcher's act, which would need a Claude Code to run.
+// ones. The test composes no launch, so the session's launch record is written
+// by hand, and so are the lines of the resumed turn and the start of the
+// watcher's act, which would need a Claude Code to run.
 func TestOwedWake_OfASessionHeldAgain(t *testing.T) {
 	for name, k := range map[string]struct {
 		rows oneListing
