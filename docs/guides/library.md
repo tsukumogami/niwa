@@ -789,8 +789,12 @@ if err := niwa.ConfirmHooks(ctx, l); err != nil {
 }
 var sent error
 if l.FirstMessage != "" {
+	id := make([]byte, 16) // a new random UUID for each message
+	_, _ = rand.Read(id)   // of crypto/rand; it never returns an error
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
 	sent = json.NewEncoder(in).Encode(map[string]any{ // one line, with its newline
 		"type":               "user",
+		"uuid":               fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
 		"message":            map[string]any{"role": "user", "content": l.FirstMessage},
 		"parent_tool_use_id": nil,
 	})
@@ -813,7 +817,9 @@ and send `FirstMessage`, unless it is empty.
 Talk to Claude Code in a way that keeps the session open until its first message
 comes, such as streamed JSON input. With plain text input the session can end before
 that. The line the example sends has the form that the documentation of Claude Code's
-Agent SDK shows. It hasn't been run against Claude Code's command line yet.
+Agent SDK describes for a user message. Its `uuid` is yours to choose, a new one for
+each message; that documentation says how a result names the messages it answers.
+Claude Code 2.1.358 accepted a line of this form as a first message.
 
 Read what the session prints all the while, or it can come to a stop with its output
 full.

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -24,10 +25,15 @@ type started struct {
 // session is open before it gets a message.
 var streamed = []string{"--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"}
 
-// userMessage is a message for the session, as one line of its input.
+// userMessage is a message for the session, as one line of its input, with a new
+// random UUID of its own.
 func userMessage(text string) any {
+	id := make([]byte, 16)
+	_, _ = rand.Read(id) // it never returns an error
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
 	return map[string]any{
 		"type":               "user",
+		"uuid":               fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
 		"message":            map[string]string{"role": "user", "content": text},
 		"parent_tool_use_id": nil,
 	}
