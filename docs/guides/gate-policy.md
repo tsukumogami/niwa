@@ -2769,7 +2769,8 @@ catch:
 
 - a path built when the line runs (`cat "$(printf ...)"`), or one in a
   variable the gate can't read;
-- a script or a program outside the list that reads the file itself;
+- a script that reads the file itself;
+- a program the gate doesn't know as a reader, which isn't judged;
 - a copy of the file under another name;
 - a search or a print of a whole folder (`grep -r <word> .`);
 - a Codex worker, which runs no gate;
