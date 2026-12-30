@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -227,6 +228,70 @@ func TestAnActsUnconfirmedStopBesideAnOlderMark(t *testing.T) {
 				pass(t, h.w)
 				h.wantNoMark(t)
 			})
+		}
+	}
+}
+
+// A session that holds both, an owed wake for a stop that wasn't confirmed and
+// an older mark, is finished or gone, and the instance its marker names is gone
+// or another dispatch's. While its second instance is there, nothing is let go:
+// the pass takes the later stop as having taken effect and leaves its mark in
+// place of both. With none of its instances there, the marker and the state go.
+func TestASecondInstanceKeepsAnOwedWakeBesideAnOlderMark(t *testing.T) {
+	later := armAt.Add(-30 * time.Minute)
+	for name, c := range map[string]struct {
+		set func(*actHarness)
+		why string
+	}{
+		"finished": {(*actHarness).finish, DropFinished},
+		"gone":     {(*actHarness).goAway, DropEntryGone},
+	} {
+		for _, retaken := range []bool{false, true} {
+			for _, second := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, first retaken %v, second there %v", name, retaken, second), func(t *testing.T) {
+					h, instance := newMarkHarness(t, delivered)
+					h.w.cfg.InstanceRetaken = func(Marker) bool { return retaken }
+					h.w.cfg.OtherInstance = func(Marker) (bool, error) { return second, nil }
+					if !retaken {
+						if err := os.Remove(instance); err != nil {
+							t.Fatal(err)
+						}
+					}
+					wantKept := func(when string, want bool) {
+						t.Helper()
+						marker, state := len(watchedIDs(t, h.home)) == 1, exists(statePath(h))
+						if marker != want || state != want {
+							t.Fatalf("%s: marker there %v, state there %v, want both %v", when, marker, state, want)
+						}
+					}
+					h.seed(t, UnstickState{DroppedWake: olderMark(), PendingWake: &PendingWake{StoppedAt: later, TurnID: "turn-1", Class: ClassPermissionPrompt, UnconfirmedStop: true}})
+
+					// Both are still in the state at this question only when the
+					// pass couldn't write what it found.
+					if got := h.w.keepsWatching(Marker{SessionID: sessA, Instance: instance}); got != second {
+						t.Fatalf("kept with both in the state: %v, want %v", got, second)
+					}
+					if st := h.state(t); st.PendingWake == nil || st.DroppedWake == nil {
+						t.Fatalf("state = %+v, want both still in it", st)
+					}
+
+					c.set(h)
+					pass(t, h.w)
+					wantKept("after a pass", second)
+					if !second {
+						return
+					}
+					h.wantMark(t, c.why, later, "turn-1", false)
+					pass(t, h.w)
+					wantKept("after another", true)
+					h.wantMark(t, c.why, later, "turn-1", false)
+					h.wantRequests(t, "for a wake that was given up on", 0)
+
+					second = false
+					pass(t, h.w)
+					wantKept("with the second gone too", false)
+				})
+			}
 		}
 	}
 }
