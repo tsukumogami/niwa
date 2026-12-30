@@ -128,7 +128,9 @@ func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 	w, opts := prepareHere(t)
 	for name, value := range map[string]string{
 		"THEIRS": "planted-variable", "PASSED_THROUGH": "planted-and-passed",
-		"ONLY_THE_PROGRAMS": "planted-in-the-program", "CLAUDE_CODE_SIMPLE": "1", "NIWA_BIN": "/planted-session/niwa",
+		"ONLY_THE_PROGRAMS": "planted-in-the-program", "NIWA_BIN": "/planted-session/niwa",
+		// Left out by name, so an empty value goes too.
+		"CLAUDE_CODE_SIMPLE": "1", "CLAUDE_CODE_SAFE_MODE": "",
 	} {
 		must(t, os.Setenv(name, value))
 	}
@@ -145,14 +147,19 @@ func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 		t.Error("the launch lost the task or a variable")
 	}
 	for _, kv := range l.Env {
-		for _, name := range []string{"ONLY_THE_PROGRAMS", "CLAUDE_CODE_SIMPLE", "NIWA_BIN"} {
+		for _, name := range []string{"ONLY_THE_PROGRAMS", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "NIWA_BIN"} {
 			if strings.HasPrefix(kv, name+"=") {
 				t.Errorf("the launch has the variable %s", name)
 			}
 		}
 	}
-	if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.Contains(s, "CLAUDE_CODE_SIMPLE") }) {
-		t.Errorf("no warning names the variable left out: %q", l.Warnings)
+	for name, says := range map[string]string{
+		"CLAUDE_CODE_SIMPLE":    "it turns off Claude Code's hooks, niwa's with them",
+		"CLAUDE_CODE_SAFE_MODE": "so the session doesn't run in safe mode, which turns off Claude Code's hooks, niwa's with them",
+	} {
+		if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.HasPrefix(s, name+" ") && strings.Contains(s, says) }) {
+			t.Errorf("no warning says that %s is left out and %q: %q", name, says, l.Warnings)
+		}
 	}
 	for _, v := range []any{opts, opts.Request, inst, *inst, reg, *reg, l, *l} {
 		leavesOut(t, v, "planted")
@@ -298,7 +305,7 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	refused(t.Context(), reg, "instance-gone")
 
 	reasons := slices.Sorted(maps.Keys(given))
-	if documented := composeReasons(t); !slices.Equal(reasons, documented) {
+	if documented := reasonsIn(t, "compose.go", "ComposeLaunch"); !slices.Equal(reasons, documented) {
 		t.Errorf("the call gave the reasons %q, and its documentation lists %q", reasons, documented)
 	}
 	if listed := listedReasons(string(contents(t, filepath.Join(niwa.Checkout, libraryPage))), "ComposeLaunch"); !slices.Equal(reasons, listed) {
@@ -306,13 +313,13 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	}
 }
 
-// composeReasons is the reasons in the documentation of ComposeLaunch, sorted.
-func composeReasons(t *testing.T) []string {
+// reasonsIn is the reasons in the documentation of call in file, sorted.
+func reasonsIn(t *testing.T, file, call string) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(niwa.Checkout, "compose.go"), nil, parser.ParseComments|parser.SkipObjectResolution)
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(niwa.Checkout, file), nil, parser.ParseComments|parser.SkipObjectResolution)
 	must(t, err)
 	for _, d := range f.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "ComposeLaunch" {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == call {
 			_, list, _ := strings.Cut(fn.Doc.Text(), "The reasons are")
 			list, _, _ = strings.Cut(list, ".\n")
 			list = regexp.MustCompile(`\([^)]*\)`).ReplaceAllString(list, "")
@@ -321,6 +328,6 @@ func composeReasons(t *testing.T) []string {
 			return reasons
 		}
 	}
-	t.Fatal("ComposeLaunch isn't in compose.go")
+	t.Fatalf("%s isn't in %s", call, file)
 	return nil
 }

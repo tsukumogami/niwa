@@ -769,8 +769,10 @@ const (
 // a program, whose sha256 the session's mapping records. A dispatch from that
 // session at the workspace root is identified by the mapping its key matches,
 // never by the agent's own session variables, which the caller sets. Only
-// dispatch and the library's ComposeLaunch set it; every launch removes an
-// inherited value, so a child never carries its dispatcher's key.
+// dispatch and the library's ComposeLaunch give a session one. `niwa resume`
+// and `niwa retask` bring it back with the settings the session was launched
+// with. Every launch removes an inherited value, so a child never carries its
+// dispatcher's key.
 const CallerKeyEnv = "NIWA_CALLER_KEY"
 
 // DispatchProfileEnv marks a launch made with a dispatch profile: `niwa
@@ -785,10 +787,11 @@ const DispatchProfileEnv = "NIWA_DISPATCH_PROFILE"
 // talk to, DispatchModeAuto for every other dispatch. Every dispatch sets it,
 // in the launch settings env and the process environment, and every launch
 // removes an inherited value, so it only ever holds what the launching
-// dispatch decided. It is a contract other tools read (a question guard lets
-// a session's opening turn ask only when it is exactly "interactive"), so the
-// name and both values are fixed. It names the mode the session was
-// dispatched in, not a mode it may be switched to later.
+// dispatch decided. A launch the library's ComposeLaunch works out for a
+// program has DispatchModeAuto. It is a contract other tools read (a question
+// guard lets a session's opening turn ask only when it is exactly
+// "interactive"), so the name and both values are fixed. It names the mode the
+// session was dispatched in, not a mode it may be switched to later.
 const DispatchModeEnv = "NIWA_DISPATCH_MODE"
 
 // The two values DispatchModeEnv takes.
@@ -834,7 +837,9 @@ const (
 // regular file. niwa sets KOTO_WAKE_WATCHER to KotoWakeWatcherNiwa and
 // KOTO_WAKE_WATCHER_ON to the absolute path of ~/.niwa/wake/on on every
 // launch, whether or not the switch is on, and drops any inherited value of
-// either. A koto that doesn't know the names ignores them.
+// either. A launch the library's ComposeLaunch works out has neither, because
+// niwa can't wake a session a program holds. A koto that doesn't know the names
+// ignores them.
 //
 // Like the koto dispatcher names they are not in LaunchSettingsEnvNames: a
 // workspace that passes one through [session.dispatch_env] keeps loading, and

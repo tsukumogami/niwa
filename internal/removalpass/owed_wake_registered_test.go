@@ -95,6 +95,50 @@ func TestOwedWake_OfASessionRegisteredElsewhere(t *testing.T) {
 	}
 }
 
+// A program composes the launch of the session it holds, and the session is owed
+// a wake once the hold has ended. The passes are real ones: the hold keeps the
+// instance, then the wake alone does, and then nothing. A session mapping can be
+// gone, and the launch record is then the only one that names the instance.
+func TestOwedWake_OfAComposedSession(t *testing.T) {
+	for name, mapped := range map[string]bool{"with its mapping": true, "with its launch record alone": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			swap(t, &launchreg.ListProcesses, func(context.Context, string) *removal.Listing { return &removal.Listing{} })
+			// A program's instance has no authority record before its launch is composed.
+			must(t, os.Remove(workspace.AuthorityRecordPath(f.instance)))
+			key, err := launchreg.NewCallerKey()
+			must(t, err)
+			must(t, launchreg.Register(t.Context(), launchreg.Registering{Root: f.root, Instance: f.instance, SessionID: heldSession,
+				DispatchID: heldDispatch, CallerKey: key, Agent: "claude", Program: "a.program", CopyID: "copy-1"}))
+			must(t, launchreg.Compose(t.Context(), launchreg.Composing{Root: f.root, Instance: f.instance, SessionID: heldSession, DispatchID: heldDispatch,
+				Launch: workspace.LaunchRecord{Schema: workspace.LaunchRecordSchema, Agent: "claude", Settings: "{}", Env: map[string]string{}}}))
+			f.owe(t, f.instance)
+			if !mapped {
+				must(t, workspace.DeleteSessionMapping(f.root, heldSession))
+				f.leaveTranscriptElsewhere(t)
+			}
+			// kept runs a pass and checks that it leaves the instance, for this reason.
+			kept := func(why string, never string) {
+				t.Helper()
+				if _, said := f.pass(t, PassActAll, f.pastTheWait()); !f.there(t, f.instance) || !strings.Contains(said, why) || strings.Contains(said, never) {
+					t.Fatalf("the instance is there: %v; want it kept because %q, and not because %q:\n%s", f.there(t, f.instance), why, never, said)
+				}
+			}
+			kept("a.program", owedAWake)
+
+			must(t, launchreg.EndHold(t.Context(), launchreg.Ending{
+				Root: f.root, Instance: f.instance, SessionID: heldSession, Program: "a.program", CopyID: "copy-1", ClaudeDir: f.claude}))
+			f.assertOwed(t, f.instance)
+			kept(owedAWake, "a.program")
+
+			must(t, observe.RemoveUnstickState(f.home(), heldSession))
+			if _, said := f.pass(t, PassActAll, f.pastTheWait()); f.there(t, f.instance) {
+				t.Errorf("with nothing owed the instance is still there:\n%s", said)
+			}
+		})
+	}
+}
+
 // The rule a failed dispatch's rollback and the watch's two removals share keeps
 // the instance too, whether or not a mapping names the session.
 func TestOwedWake_InJudgeByRule(t *testing.T) {
@@ -159,6 +203,13 @@ func (f *heldFixture) launchedOnly(t *testing.T) {
 	t.Helper()
 	must(t, workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{
 		DispatchID: heldDispatch, SessionID: heldSession, Agent: "claude", InstanceName: filepath.Base(f.instance), WrittenAt: f.made}))
+	f.leaveTranscriptElsewhere(t)
+}
+
+// leaveTranscriptElsewhere has the session's transcript name a folder outside the
+// workspace in place of the instance.
+func (f *heldFixture) leaveTranscriptElsewhere(t *testing.T) {
+	t.Helper()
 	from := sessionlist.TranscriptPath(f.home(), f.instance, heldSession, heldSession)
 	data, err := os.ReadFile(from)
 	must(t, err)

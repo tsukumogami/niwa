@@ -5,7 +5,7 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Eleven calls exist so far:
+These calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
@@ -25,6 +25,7 @@ Eleven calls exist so far:
   neither while your program needs them.
 - `ComposeLaunch` says how to start that session, and writes the records niwa keeps
   of a launch.
+- `ConfirmHooks` says whether niwa's hooks ran in the session you started from it.
 - `EndHold` ends the hold once the session is over.
 
 `*SessionList`, `*Verdict`, `*Authority` and `*GateRecord`, the answers of
@@ -766,13 +767,16 @@ err = niwa.EndHold(ctx, niwa.EndHoldOptions{
 `RegisterSession` takes the `*PreparedInstance` your process got from
 `PrepareInstance`, not a copy built from its fields. It writes a record that your
 program holds the session, and niwa's own record of the session. Until `EndHold`,
-every removal pass leaves the instance whole, and `niwa stop`, `niwa cleanup`,
-`niwa retire`, `niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse
-with `held-by-program`. Apart from a `niwa watch` review, which retask takes too,
-resume and retask take only a session with a launch record, so they give
-`unknown-target` for one you registered and haven't composed a launch for yet. For
-one whose launch you composed, retask gives `invalid-record`, since niwa has no
-short id of a session it didn't start. After the hold, `niwa resume` gives it one.
+every removal pass leaves the instance whole, and `niwa cleanup`, `niwa retire`,
+`niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse with
+`held-by-program`. `niwa stop` stops nothing either: it gives `state-unknown` while
+niwa has no short id of the session, and `held-by-program` once it has one. Apart
+from a `niwa watch` review, which retask takes too, resume and retask take only a
+session with a launch record, so they give `unknown-target` for one you registered
+and haven't composed a launch for yet. For one whose launch you composed, retask
+gives `invalid-record`, since niwa has no short id of a session it didn't start.
+After the hold, a `niwa resume` that finds the job record of the session it started
+gives it one.
 What the hold covers, and how a person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
@@ -797,7 +801,11 @@ registration, which keeps the instance for 30 minutes and no longer. When you
 don't know whether a call got through, make it again: registering what is
 registered already succeeds. After a call that failed or was killed, you can also
 register the session in another instance. Once its launch was composed, a session
-stays in its instance, and another instance needs a new session id.
+stays in its instance, and another instance needs a new session id. That holds when
+its instance is gone too. To go on with a session that has run, end its hold, and a
+person can then run `niwa resume` on it, which restores the instance. In a workspace
+with `[claude] leave_user_config`, `niwa resume` refuses once the instance is gone, so
+end the hold there only when the session needn't go on.
 
 `EndHold` takes plain values, so it works after your program was restarted. It
 removes nothing, and it refuses while a process of the session runs. Ending a hold
@@ -841,12 +849,35 @@ if err != nil {
 for _, w := range l.Warnings {
 	fmt.Println("warning:", w)
 }
-cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print")...)
+cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print", "--verbose",
+	"--input-format", "stream-json", "--output-format", "stream-json")...)
 cmd.Dir, cmd.Env = l.Dir, l.Env
-cmd.Stdin = strings.NewReader(l.FirstMessage)
-if err := cmd.Run(); err != nil {
+cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+in, err := cmd.StdinPipe()
+if err != nil {
 	return err
 }
+if err := cmd.Start(); err != nil {
+	return err
+}
+if err := niwa.ConfirmHooks(ctx, l); err != nil {
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	return err
+}
+var sent error
+if l.FirstMessage != "" {
+	id := make([]byte, 16) // a new random UUID for each message
+	_, _ = rand.Read(id)   // of crypto/rand; it never returns an error
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	sent = json.NewEncoder(in).Encode(map[string]any{ // one line, with its newline
+		"type":               "user",
+		"uuid":               fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
+		"message":            map[string]any{"role": "user", "content": l.FirstMessage},
+		"parent_tool_use_id": nil,
+	})
+}
+return errors.Join(sent, in.Close(), cmd.Wait())
 ```
 
 `ComposeLaunch` takes the `*Registration` your process got from `RegisterSession`,
@@ -858,7 +889,18 @@ folder that `Args` names.
 Start `Program` in `Dir` with exactly the variables in `Env`. A process started
 without them gets your program's own, which aren't the session's. `Args` has no
 prompt and no `--`, so you can add the flags that choose how your program talks to
-Claude Code. Then send `FirstMessage`, unless it is empty.
+Claude Code. Then [confirm that niwa's hooks ran](#confirming-that-niwas-hooks-ran),
+and send `FirstMessage`, unless it is empty.
+
+Talk to Claude Code in a way that keeps the session open until its first message
+comes, such as streamed JSON input. With plain text input the session can end before
+that. The line the example sends has the form that the documentation of Claude Code's
+Agent SDK describes for a user message. Its `uuid` is yours to choose, a new one for
+each message; that documentation says how a result names the messages it answers.
+Claude Code 2.1.358 accepted a line of this form as a first message.
+
+Read what the session prints all the while, or it can come to a stop with its output
+full.
 
 Put no secret in a launch's arguments.
 
@@ -904,6 +946,61 @@ A `Launch` holds the session's variables and the task. Printing, logging and
 encoding it leave both out, as they do for `PrepareOptions` and
 [with the same exceptions](#what-not-to-log). They show `Args`.
 
+### Confirming that niwa's hooks ran
+
+niwa puts two hooks into every session it prepares, and Claude Code runs them when
+the session starts. One is in the settings of the folder the session starts in, and
+the other in the settings file of the launch. Hooks can be turned off, and the niwa
+you named can be gone or too old to report. The session then works, but without what
+the hooks do. `ConfirmHooks` returns nil once both have run.
+
+Call it right after every start and before you send the session anything. Keep the
+session's standard input open meanwhile. The call waits up to 30 seconds, or until
+its context ends.
+
+On any error, end the process and show the person the message. It says what is
+wrong and what to look at. When the process ends by itself before the call
+returns, cancel the call's context and show what the process printed, since the
+hooks may not be at fault.
+
+Neither a failed start nor an error from `ConfirmHooks` ends the hold. If your program
+won't start the session again, end the process and then call `EndHold`. Until the hold
+ends, no removal pass takes the instance, even if the session never started.
+
+A launch gets one answer. A second call for it, or for a copy of it, is refused, also
+when your own context cut the first one short. End every process you started from
+it. Then `ComposeLaunch` gives you a new launch for the same session.
+
+A nil doesn't tell you:
+
+- which process ran the hooks. When you start two processes from one launch, the
+  hooks of either confirm it, and so does one hook from each. Start each launch once.
+- that each hook did its work, only that it ran.
+- that hooks stay on for the rest of the session.
+
+The hook in the folder's settings hasn't been seen yet in a session that a program
+started directly. Claude Code's documentation says that it runs there. If
+`ConfirmHooks` keeps saying that only this one didn't report, and `niwa apply` in the
+folder doesn't help, report it to niwa.
+
+The hooks report by leaving files in the `.niwa-launch/starts/` folder of the
+workspace's root. The files are empty, and your program neither reads nor writes
+them. `ComposeLaunch` removes those that are more than an hour old.
+
+### Why ConfirmHooks refuses
+
+| Reason | What to do |
+|--------|------------|
+| `hooks-not-confirmed` | End the process, have the person fix what the message names, and compose again |
+| `launch-not-composed` | End the process, compose again, and pass what `ComposeLaunch` returned |
+| `launch-answered` | End every process started from the launch, and compose again |
+| `hold-ended` | End the process, register the session again, and compose again |
+| `hold-unreadable` | End the process, and have a person repair what the message names |
+| `failed` | End the process, and read the message: it is anything else |
+
+After any of these the instance stays held until you call `EndHold`, unless the hold
+had already ended.
+
 ### How a launch differs from a dispatch
 
 The session gets what `niwa dispatch` gives one for the same request, except that:
@@ -916,13 +1013,17 @@ The session gets what `niwa dispatch` gives one for the same request, except tha
   workspace's `[session.dispatch_env]` passes through included. The session has them
   from `Env`, so a variable of the same name in the person's Claude Code settings wins
   over one passed through.
-- The hook in its settings that records a resume runs the niwa you named, through the
-  instance's link, and the one on `PATH` only when the link is of no use. A
-  dispatch's looks on `PATH` first.
+- The hook in its settings that records a resume runs at a first start too, for
+  `ConfirmHooks`. It runs the niwa you named, through the instance's link, and the
+  one on `PATH` only when the link is of no use. A dispatch's looks on `PATH` first.
 - `SHELL` is the shell you named, and so is `CLAUDE_CODE_SHELL` when
   `PrepareOptions.Env` had one.
-- `CLAUDE_CODE_SIMPLE` is left out with a warning, since it turns off Claude Code's
-  hooks and niwa's with them. An inherited `NIWA_BIN` is left out too.
+- `CLAUDE_CODE_SIMPLE` and `CLAUDE_CODE_SAFE_MODE` are left out, each with a warning,
+  since either one turns off Claude Code's hooks and niwa's with them. So the session
+  doesn't run in safe mode, even when the second is set. niwa can't confirm a session
+  that runs in safe mode: if a program adds the variable to the session's environment
+  itself, `ConfirmHooks` [refuses with `hooks-not-confirmed`](#why-confirmhooks-refuses),
+  because niwa's hooks didn't run. An inherited `NIWA_BIN` is left out too.
 - It has neither `KOTO_WAKE_WATCHER` nor `KOTO_WAKE_WATCHER_ON`, because niwa can't
   wake a session a program holds.
 - Its authority is the strictest level, with no grant and no right to dispatch,
@@ -962,8 +1063,9 @@ writer's error as it is. The `Reason` of a `*niwa.Error` is a string, and the
 library has no constants for it. The value is the one `niwa sessions --json`
 gives for the same refusal, or one only the library has. `PrepareInstance` has
 [a list of its own](#why-prepareinstance-refuses), and so do
-[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse) and
-[`ComposeLaunch`](#why-composelaunch-refuses). The other calls give these:
+[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse),
+[`ComposeLaunch`](#why-composelaunch-refuses) and
+[`ConfirmHooks`](#why-confirmhooks-refuses). The other calls give these:
 
 | Reason | When |
 |--------|------|

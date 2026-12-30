@@ -480,7 +480,7 @@ var sharedParts = map[string]parts{
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
 			CheckStartDirTrust ComposePath ComposeResourceAttributes DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
-			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NamedResumedHook NiwaOwnTreeResolved
+			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NamedStartHook NiwaOwnTreeResolved
 			PathErrCause PluginDirArgs PluginManifestPath ProgramAttributes ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
@@ -544,8 +544,8 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CheckHolder Compose CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID NewStartID
-			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending SettingsPath StrictRecord WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			CheckHolder Compose CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses MarkStart MissingMarks NewCallerKey MarkerClock NewDispatchID NewStartID
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending SettingsPath StrictRecord TryMark ValidStartID WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
 			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",

@@ -7,8 +7,8 @@
 // -launches a workspace's launch records, with -gate-record a session's guarded
 // steps as niwa gate record --json does, and with -standing who is running it.
 // With -prepare it creates an instance for a session, with -program and -copy it
-// registers -session there too, with -start it also composes the session's launch
-// and starts it, and with -end it ends that hold.
+// registers -session there too, with -start it also composes the session's launch,
+// starts it and confirms that niwa's hooks ran in it, and with -end it ends that hold.
 //
 // niwa's compatibility check builds the copy of it the last release holds
 // against the code that is about to be released. A change here never makes
@@ -51,6 +51,7 @@ func main() {
 	flag.StringVar(&o.program, "program", "", "with -prepare or -end, the name of the program that holds -session")
 	flag.StringVar(&o.copyID, "copy", "", "with -program, which copy of the program it is")
 	flag.BoolVar(&o.start, "start", false, "with -program, start the session and print what was started")
+	flag.StringVar(&o.ready, "ready", "", "with -start, a line the session's process prints once its start hooks are over")
 	flag.StringVar(&o.end, "end", "", "end the hold on the instance with this root")
 	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict, the authority or the gate record to this file, one per line")
 	flag.StringVar(&o.warnings, "warnings", "", "write the answer's warnings to this file, one per line")
@@ -78,7 +79,7 @@ func main() {
 type options struct {
 	workspace, verdict, lock, holder, fields, warnings string
 	authority, session, launches, record, claim        string
-	prepare, program, copyID, end                      string
+	prepare, program, copyID, end, ready               string
 	points                                             []string
 	hold, start                                        bool
 }

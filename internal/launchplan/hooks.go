@@ -21,6 +21,7 @@ const (
 	resumedHookSuffix  = ResumedHookCommand + " >/dev/null"
 	ResumedHookEvent   = "SessionStart"
 	ResumedHookMatcher = "resume"
+	namedStartMatcher  = "startup|" + ResumedHookMatcher
 	resumedHookTimeout = 15
 )
 
@@ -33,20 +34,28 @@ const (
 // whole life, so it must follow niwa upgrades rather than pin the binary
 // that dispatched it.
 func ResumedHook(niwaPath string) []any {
-	return resumedHook(workspace.GuardedNiwaHookCommand(niwaPath, resumedHookSuffix))
+	return resumedHook(ResumedHookMatcher, workspace.GuardedNiwaHookCommand(niwaPath, resumedHookSuffix))
 }
 
-// NamedResumedHook is ResumedHook for a session in an instance a program
+// NamedStartHook is ResumedHook for a session in an instance a program
 // prepared: it runs the niwa the program named, by the instance's link
-// (workspace.HookNiwaLink), as the instance's own hooks do.
-func NamedResumedHook(link string) []any {
-	return resumedHook(workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
+// (workspace.HookNiwaLink), as the instance's own hooks do. It runs at a first
+// start too, where the command leaves the mark the library's ConfirmHooks looks
+// for. What it records of a resume it records at a resume only.
+func NamedStartHook(link string) []any {
+	return resumedHook(namedStartMatcher, workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
 }
 
-func resumedHook(command string) []any {
+// namedResumedHook is NamedStartHook as launches were composed with it before
+// it ran at a first start. Only CheckRecordedHooks still needs it.
+func namedResumedHook(link string) []any {
+	return resumedHook(ResumedHookMatcher, workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
+}
+
+func resumedHook(matcher, command string) []any {
 	return []any{
 		map[string]any{
-			"matcher": ResumedHookMatcher,
+			"matcher": matcher,
 			"hooks": []any{
 				map[string]any{
 					"type":    "command",

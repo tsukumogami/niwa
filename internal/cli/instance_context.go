@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -24,7 +27,8 @@ import (
 // layout -- what the directory is, its repos, how worktrees are named -- as
 // SessionStart additionalContext. For a dispatched session resuming, cleared
 // or compacted, the session's authority block follows the layout. Outside an
-// instance it prints nothing.
+// instance it prints nothing. It also reports a start to ConfirmHooks
+// (reportStart).
 var instanceContextCmd = &cobra.Command{
 	Use:           "context",
 	Short:         "Internal: print session-start context for an instance root (SessionStart hook)",
@@ -39,12 +43,32 @@ var instanceContextCmd = &cobra.Command{
 		raw, _ := io.ReadAll(io.LimitReader(cmd.InOrStdin(), guardStdinLimit))
 		var payload instanceHookPayload
 		_ = json.Unmarshal(raw, &payload)
+		// Before anything that can fail: the mark says that the hook ran.
+		reportStart(payload.SessionID, payload.Source, launchreg.PlaceFolder)
 		return writeInstanceContext(cmd.OutOrStdout(), workspace.HookAnchor(), payload)
 	},
 }
 
 func init() {
 	instanceCmd.AddCommand(instanceContextCmd)
+}
+
+// reportStart leaves the mark that niwa's start hook from place ran in this start of
+// a session a program holds, for the library's ConfirmHooks to find. Any other
+// session has no start's id, as in a dispatched one, or no holder record, and
+// gets none. A clear or a compaction is no start. The hook says nothing of a mark
+// it can't write, since what it prints can reach the session. ConfirmHooks finds
+// the reason itself: the hold, the store, or a write of its own that fails too.
+func reportStart(sessionID, source string, place launchreg.Place) {
+	startID := os.Getenv(config.StartIDEnv)
+	if !launchreg.ValidStartID(startID) || source != "startup" && source != launchplan.ResumedHookMatcher {
+		return
+	}
+	found, ok, err := workspace.FindInstance(workspace.HookAnchor())
+	if err != nil || !ok {
+		return
+	}
+	_ = launchreg.MarkStart(found.WorkspaceRoot, found.Instance, sessionID, startID, place)
 }
 
 // writeInstanceContext writes the SessionStart JSON for the instance at or

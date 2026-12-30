@@ -102,6 +102,8 @@ type Composing struct {
 // taken back, the ones before it stay too. The hold and the session's own mapping
 // stay.
 //
+// Once all is written it removes old marks of start hooks (removeOldMarks).
+//
 // The instance's lock is held throughout. It isn't waited for: a taken one is an
 // error that wraps the lock's.
 func Compose(ctx context.Context, c Composing) error {
@@ -137,18 +139,14 @@ func Compose(ctx context.Context, c Composing) error {
 			return why
 		}
 	}
+	removeOldMarks(c.Root, time.Now())
 	return nil
 }
 
 // checkHeld refuses a session the instance isn't held for by this launch.
 func (c Composing) checkHeld() error {
-	h, err := ReadHolder(c.Root, c.SessionID)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return unreadable(c.SessionID, err)
-	case h.Holds() && h.DispatchID == c.DispatchID && workspace.CanonicalPath(h.Instance) == c.Instance:
-		return nil
+	if held, err := heldFor(c.Root, c.Instance, c.SessionID, c.DispatchID); held || err != nil {
+		return err
 	}
 	return enginebase.Refuse(clidoc.ReasonHoldEnded, "session %s isn't held in %s any more", c.SessionID, c.Instance)
 }

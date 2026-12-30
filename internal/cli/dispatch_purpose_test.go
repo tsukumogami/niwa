@@ -22,7 +22,7 @@ func withPurpose(value string) func(t *testing.T) {
 
 // TestDispatchPurposeContract pins what readers match on: the flag and its
 // two values in the help, the variable's name, its place among the names
-// niwa owns in a launch's settings env, and the attribute's name and place.
+// niwa owns in a launch's settings env, and the attribute's name.
 func TestDispatchPurposeContract(t *testing.T) {
 	f := dispatchCmd.Flags().Lookup("purpose")
 	if f == nil || f.Value.Type() != "string" || f.DefValue != "" {

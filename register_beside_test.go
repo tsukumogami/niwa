@@ -77,6 +77,21 @@ func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 		"RemovalVerdict": func(s fixturews.Session) (string, error) { return asked(ctx, s, nil) },
 		"ReadGateRecord": func(s fixturews.Session) (string, error) { return recorded(ctx, s.ID) },
 	}
+	// A start of another held session, both of whose hooks have reported. Each
+	// call confirms a launch of its own.
+	const confirmedSession = "77777777-7777-4777-8777-777777777777"
+	other := registrable(t, w, "ws+confirmed", "0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d0d")
+	opts := besideOptions()
+	opts.SessionID = confirmedSession
+	_, err := RegisterSession(ctx, other, opts)
+	must(t, err)
+	startID := strings.Repeat("cd", 16)
+	for _, p := range []launchreg.Place{launchreg.PlaceFolder, launchreg.PlaceLaunch} {
+		must(t, launchreg.MarkStart(w.Root, other.Path, confirmedSession, startID, p))
+	}
+	calls["ConfirmHooks"] = func(fixturews.Session) (string, error) {
+		return "", ConfirmHooks(ctx, &Launch{composed: &composed{made: other.made, sessionID: confirmedSession, startID: startID}})
+	}
 	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
 		recordSteps(t, s)
 	}

@@ -16,7 +16,8 @@ import (
 )
 
 // thirdDispatch made the instance third. Only a launch record leads the watcher
-// there. The tests write that record by hand, since RegisterSession writes none.
+// there. The tests write that record by hand: RegisterSession writes none, and
+// they compose no launch.
 const thirdDispatch = "00000000-0000-4000-8000-000000000004"
 
 func (p twoPlaces) third() string { return filepath.Join(p.root, "third") }

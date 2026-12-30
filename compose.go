@@ -24,7 +24,8 @@ import (
 // exceptions. They show Args.
 //
 // It's for one start. When that fails, compose again for the next one. Starting a
-// session again once it has run isn't covered yet.
+// session again once it has run isn't covered yet. ConfirmHooks takes the pointer
+// ComposeLaunch returned, or a copy of the struct made in this process.
 //
 // Pass Env to the process as it is. A process started without one gets the
 // calling program's own variables, which aren't the session's.
@@ -61,6 +62,10 @@ type Launch struct {
 	// have, and, when PermissionModeFrom is dispatcher, why the mode isn't the
 	// one the settings give. No variable's value is in one.
 	Warnings []string
+
+	// composed is what ConfirmHooks needs. It stays the last field: String cuts it
+	// off the end of what it prints.
+	composed *composed
 }
 
 // launching is a launch as far as PrepareInstance could work it out. All of it
@@ -110,6 +115,10 @@ type launching struct {
 // instance-removing (its removal has begun), instance-used (another session was
 // launched in it), hold-unreadable and failed, which it also gives when a record
 // that says which session was launched can't be read.
+//
+// Compose once for each start, and confirm it with ConfirmHooks. A call also
+// removes the reports niwa's start hooks left in the workspace more than an hour
+// ago.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.
@@ -165,6 +174,7 @@ func (m *made) compose(reg *registered) (*Launch, launchreg.Composing, error) {
 		StartID:            startID,
 		Warnings:           slices.Clone(p.warnings),
 	}
+	l.composed = &composed{made: m, sessionID: reg.sessionID, startID: startID, settings: l.Settings}
 	warn := func(s string) { l.Warnings = append(l.Warnings, s) }
 	if p.record.Environment != nil {
 		l.PluginDirs = slices.Clone(p.record.Environment.PluginDirs)
@@ -179,9 +189,14 @@ func (m *made) compose(reg *registered) (*Launch, launchreg.Composing, error) {
 		warn(err.Error())
 	}
 	shaped, _ := launchplan.ShapeEnv(p.env, inEnv)
-	var simple bool
-	if l.Env, simple = startEnv(shaped, p.shell, startID); simple {
-		warn(simpleEnv + " is left out of the launch's variables: it turns off Claude Code's hooks, niwa's with them")
+	var hooksOff []string
+	l.Env, hooksOff = startEnv(shaped, p.shell, startID)
+	for _, name := range hooksOff {
+		why := ": it turns off Claude Code's hooks, niwa's with them"
+		if name == safeModeEnv {
+			why = ", so the session doesn't run in safe mode, which turns off Claude Code's hooks, niwa's with them"
+		}
+		warn(name + " is left out of the launch's variables" + why)
 	}
 
 	// The settings file and the launch record are files, so they're made from
@@ -189,7 +204,7 @@ func (m *made) compose(reg *registered) (*Launch, launchreg.Composing, error) {
 	// Env alone.
 	settings := map[string]any{
 		launchplan.HooksKey: map[string]any{
-			launchplan.ResumedHookEvent: launchplan.NamedResumedHook(workspace.HookNiwaLink(m.root, m.name())),
+			launchplan.ResumedHookEvent: launchplan.NamedStartHook(workspace.HookNiwaLink(m.root, m.name())),
 		},
 	}
 	launchplan.ApplyEnv(spec, settings, nil, inFiles)
@@ -266,23 +281,27 @@ func variable(env []string, name string) string {
 }
 
 const (
-	// simpleEnv turns Claude Code's hooks off, and niwa's with them.
-	simpleEnv = "CLAUDE_CODE_SIMPLE"
+	// simpleEnv and safeModeEnv each turn Claude Code's hooks off, and niwa's with
+	// them.
+	simpleEnv   = "CLAUDE_CODE_SIMPLE"
+	safeModeEnv = "CLAUDE_CODE_SAFE_MODE"
 	// claudeShellEnv is the shell Claude Code prefers over SHELL.
 	claudeShellEnv = "CLAUDE_CODE_SHELL"
 )
 
 // startEnv is shaped, the caller's variables with niwa's, with those every
-// composed launch sets, and whether it had to leave out CLAUDE_CODE_SIMPLE. An
-// inherited NIWA_BIN is left out too: the instance's settings name the niwa to
-// run, and that one is another session's.
-func startEnv(shaped []string, shell, startID string) (env []string, simple bool) {
+// composed launch sets, and the names of those it had to leave out because they
+// turn Claude Code's hooks off. An inherited NIWA_BIN is left out too: the
+// instance's settings name the niwa to run, and that one is another session's.
+func startEnv(shaped []string, shell, startID string) (env, hooksOff []string) {
 	ownShell := false
 	for _, kv := range shaped {
 		switch name, _, _ := strings.Cut(kv, "="); name {
 		case "SHELL", workspace.NiwaBinEnv:
-		case simpleEnv:
-			simple = true
+		case simpleEnv, safeModeEnv:
+			if !slices.Contains(hooksOff, name) {
+				hooksOff = append(hooksOff, name)
+			}
 		case claudeShellEnv:
 			ownShell = true
 		default:
@@ -293,7 +312,7 @@ func startEnv(shaped []string, shell, startID string) (env []string, simple bool
 	if ownShell {
 		env = append(env, claudeShellEnv+"="+shell)
 	}
-	return append(env, config.StartIDEnv+"="+startID), simple
+	return append(env, config.StartIDEnv+"="+startID), hooksOff
 }
 
 // planLaunch works out the launch of the instance's session, once settle has

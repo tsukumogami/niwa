@@ -94,13 +94,14 @@ type EnvShape struct {
 	// internal/cli's wakeRecordedEnv).
 	SessionStateDir string
 	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key dispatch
-	// or a composed launch minted for this session (launchreg.NewCallerKey).
-	// Only those two fill it; a value that isn't a well-formed key sets
-	// nothing, and an inherited value is removed either way, so a worker never
-	// carries its dispatcher's key. It goes in both halves, as the other
-	// identity values do: a background worker gets its environment from the
-	// daemon and the settings document, not from the process niwa starts.
-	// EnvValues leaves it out of the launch record's Env.
+	// minted for this session (launchreg.NewCallerKey), or PrepareInstance
+	// for a program's. Only dispatch and a composed launch fill it; a value
+	// that isn't a well-formed key sets nothing, and an inherited value is
+	// removed either way, so a worker never carries its dispatcher's key. It
+	// goes in both halves, as the other identity values do: a background
+	// worker gets its environment from the daemon and the settings document,
+	// not from the process niwa starts. EnvValues leaves it out of the launch
+	// record's Env.
 	CallerKey string
 	// StagedSession and KotoHome are a staged document session's marker
 	// (config.StagedSessionEnv) and its koto store (config.KotoHomeEnv). Only

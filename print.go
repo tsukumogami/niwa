@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 )
 
 // The types that hold the person's variables or the task print, encode and log
@@ -111,7 +112,8 @@ func (o PrepareOptions) GobEncode() ([]byte, error) { return o.MarshalJSON() }
 func (l Launch) String() string {
 	l.Env = hiddenVariables(l.Env)
 	l.FirstMessage = hiddenText(l.FirstMessage)
-	return fmt.Sprintf("%+v", plainLaunch(l))
+	l.composed = nil // an address, and nobody else's business
+	return strings.TrimSuffix(fmt.Sprintf("%+v", plainLaunch(l)), " composed:<nil>}") + "}"
 }
 
 // GoString is String.

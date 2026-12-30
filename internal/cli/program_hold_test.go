@@ -487,7 +487,7 @@ func TestProgramHold_KeepsAComposedSessionFromResume(t *testing.T) {
 		Mode: config.DispatchModeAuto, SessionStateDir: workspace.SessionStateDir(f.root), CallerKey: key,
 	}
 	settings := map[string]any{launchplan.HooksKey: map[string]any{
-		launchplan.ResumedHookEvent: launchplan.NamedResumedHook(workspace.HookNiwaLink(f.root, resumeTestInstance)),
+		launchplan.ResumedHookEvent: launchplan.NamedStartHook(workspace.HookNiwaLink(f.root, resumeTestInstance)),
 	}}
 	launchplan.ApplyEnv(spec, settings, nil, shape)
 	text, _ := launchplan.RenderSettings(settings)

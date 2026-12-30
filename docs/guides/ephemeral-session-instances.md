@@ -1423,7 +1423,7 @@ record of a session Claude Code no longer lists. `niwa resume` doesn't look for 
 folder where it is now: it makes a new instance at the old path, without the work that
 was never pushed. Moving the folder back doesn't bring the wake back. Before you move
 it, make its clones independent as above, because they can't read their history once the
-mirrors are gone.
+mirrors are gone. Those elsewhere that borrow from it come first.
 A linked git worktree in the folder needs `git worktree repair` with its new path, run
 in the clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what
@@ -1434,10 +1434,12 @@ A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. When an instance stops it first, the
 refusal names the directory's wake as well. No `--force` applies to such a directory:
-move it out of the workspace root, its git clones as above, and then run the same
-command again. That gives up the wake, and resuming the session there. The refusal names every such directory, since a wake owed
-for work in one that is gone keeps the others. While niwa can't read the workspace's
-session store or can't list the watcher's state files, it can't tell for any of them.
+make its git clones independent as above, those elsewhere that borrow from it first,
+move it out of the workspace root, and then run the same command again. That gives up
+the wake, and resuming the session there. The refusal names every such directory,
+since a wake owed for work in one that is gone keeps the others. While niwa can't
+read the workspace's session store or can't list the watcher's state files, it can't
+tell for any of them.
 The refusal then names the store or the state files' folder: make it readable and run
 the command again. The next run can name wakes and damaged files that this one couldn't
 see. There's no need to remove a directory.
@@ -1843,16 +1845,16 @@ file for each session. While a program holds a session:
   files, and keeps the session's own records.
 - `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
   `niwa watch discard` refuse the instance, with the reason `held-by-program` where
-  they print one. No flag waives it, `--force` included.
+  they print one. No flag waives it, `--force` included. (Stop gives `state-unknown`
+  while niwa has no short id of the session.)
 - `niwa resume` and `niwa retask` refuse the session with the same reason, since
   they would give it a second process. (Retask gives `invalid-record` for a session
   whose launch a program composed, since niwa has no short id of it.) Nothing is
   stopped or started first, and `--interrupt` doesn't waive it. A wake niwa sends
   itself, such as the notice of an authority change, isn't sent either. When the
-  instance's folder is gone,
-  `niwa resume` still refuses while a program holds a session in that instance,
-  whichever session it is, and restores nothing. It knows the instance by the
-  dispatch id in the launch record or by its path.
+  instance's folder is gone, `niwa resume` still refuses while a program holds a
+  session in that instance, whichever session it is, and restores nothing. It knows
+  the instance by the dispatch id in the launch record or by its path.
 - When `niwa watch` finds the hold on a review, it doesn't continue the review,
   and when `niwa watch open` finds it, open keeps the review and says what holds
   it ([the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says
@@ -4197,7 +4199,9 @@ settings document it passed, and the environment names and values it set for
 the worker. The directory is 0700 and each record 0600. A value whose name the
 session lists would refuse as a credential is never written. The record is
 written once the session mapping is, atomically; a write that fails prints one
-warning and the dispatch goes on.
+warning and the dispatch goes on. The library's
+[`ComposeLaunch`](library.md#starting-the-session) writes a record there too, for a
+session a program starts, and fails when it can't.
 
 The store sits outside every instance and outside `.niwa/`, so the launch record
 outlasts `niwa destroy` and the on-reap command. It's there so a worker can be
