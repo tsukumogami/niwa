@@ -47,6 +47,7 @@ const (
 	WhyAttemptsUnreadable     DecisionReason = "attempts-unreadable"
 	WhyActivityUnreadable     DecisionReason = "activity-unreadable"
 	WhyUnattributedUnreadable DecisionReason = "unattributed-unreadable"
+	WhyTurnInDoubt            DecisionReason = "turn-in-doubt"
 	WhyAgeUnknown             DecisionReason = "age-unknown"
 	WhyInteractive            DecisionReason = "interactive"
 	WhyHeld                   DecisionReason = "held"
@@ -260,6 +261,18 @@ type SessionFacts struct {
 	Wait                     Fact[bool]
 	LastPersonActivity       Fact[time.Time]
 	LastUnattributedActivity Fact[time.Time]
+	// TurnInDoubt says why LastUnattributedActivity isn't OK: a wake is owed,
+	// or may be, and niwa can't tell whether the last such turn was a person's.
+	TurnInDoubt bool
+}
+
+// UnattributedUnknown is the reason word for a LastUnattributedActivity that
+// isn't OK.
+func (f SessionFacts) UnattributedUnknown() DecisionReason {
+	if f.TurnInDoubt {
+		return WhyTurnInDoubt
+	}
+	return WhyUnattributedUnreadable
 }
 
 // PromptOwner says whether something other than a person in the session owns
@@ -355,7 +368,7 @@ func Decide(in DecideInput) (Decision, DecisionReason) {
 	case !in.Facts.LastPersonActivity.OK:
 		return DecisionCantTell, WhyActivityUnreadable
 	case !in.Facts.LastUnattributedActivity.OK:
-		return DecisionCantTell, WhyUnattributedUnreadable
+		return DecisionCantTell, in.Facts.UnattributedUnknown()
 	case in.FirstSeen.IsZero():
 		return DecisionCantTell, WhyAgeUnknown
 	}
@@ -456,6 +469,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes, and what a stop's line needs) or the host's act history couldn't be read; the file is left as it is"},
 	{WhyActivityUnreadable, DecisionCantTell, "when a person was last active in the session couldn't be read"},
 	{WhyUnattributedUnreadable, DecisionCantTell, "the time of the session's last unattributed turn, a human-labelled turn niwa can give to neither a person nor a program, couldn't be read"},
+	{WhyTurnInDoubt, DecisionCantTell, "the watcher owes the session a wake, and niwa can't tell whether a person was there, because the session's last unattributed turn came within two minutes of a prompt of niwa's, so the wake isn't sent"},
 	{WhyAgeUnknown, DecisionCantTell, "the kept state holds no first-seen time for the dialog"},
 	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`)"},
 	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds"},

@@ -310,6 +310,7 @@ func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via 
 		}
 	})
 	c.absorb(sub)
+	c.keepReads(sub)
 	for _, w := range sub.writes {
 		if c.keepFilledNameIn(w, via, false) {
 			continue

@@ -42,6 +42,10 @@ const (
 	RepoDelete      Kind = "repo-delete"
 	ForgeSettings   Kind = "forge-settings"
 	GateWrite       Kind = "gate-write"
+	// SecretRead is a command or a tool that prints a file that can hold a
+	// secret. The gate finds it from Commands and Reads; Classify never
+	// reports one.
+	SecretRead Kind = "secret-read"
 	// Script is a run of a named script entry point (Options.Scripts),
 	// matched by file name.
 	Script Kind = "script"
@@ -57,7 +61,7 @@ const (
 // part of it: it is a watch-guard recogniser, not a gate operation.
 var Catalog = []Kind{
 	PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush,
-	ProtectedPush, ForcePush, RepoDelete, ForgeSettings, GateWrite, Script,
+	ProtectedPush, ForcePush, RepoDelete, ForgeSettings, GateWrite, SecretRead, Script,
 }
 
 // The kinds a gh call or a git call could reach, for an unresolved gh or git
@@ -462,6 +466,11 @@ type Result struct {
 	Commands   []Command
 	Writes     []WriteTarget
 	Refs       []RefTarget
+	// Reads are the commands of the line that print a file (ReadWords) whose
+	// name Commands doesn't show, with the name written in: a word that holds
+	// $HOME or $PWD, or a for loop's variable, once per item. An input
+	// redirect is one too, as a command named ReadRedirect.
+	Reads []Command
 	// Gone are the targets that go from their place as a whole, each with its
 	// Fate. They are in Writes or RedirectGlobs too, without it. A glob operand
 	// is only in Commands, as for Writes (FateOf).
@@ -752,6 +761,7 @@ func (c *classifier) addWalk(first *classifier) {
 	}
 	c.merge(first)
 	c.cmds = append(first.cmds, c.cmds...)
+	c.reads = append(first.reads, c.reads...)
 	c.writes = append(first.writes, c.writes...)
 	c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
 	c.patternWords = append(first.patternWords, c.patternWords...)

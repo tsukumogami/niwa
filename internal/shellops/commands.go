@@ -3460,6 +3460,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		argvW[0] = NonLiteral
 	}
 	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Dest: copyDest(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
+	c.noteRead(c.cmds[len(c.cmds)-1], sc, nameVia)
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its

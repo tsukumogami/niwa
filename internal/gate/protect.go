@@ -1,6 +1,8 @@
 package gate
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -267,10 +270,11 @@ var fWake = foldKey("wake")
 // ClaudeSessionWrite returns ReasonSessionEnv when p lies in Claude Code's
 // session-env directory, ReasonSessionRecords when it lies in its sessions
 // directory, either one under home's .claude, the account home's or
-// CLAUDE_CONFIG_DIR, and "" otherwise. It is matched as written and with
-// every symlink resolved, as WakeWrite is; a relative p whose directory isn't
-// known matches neither. It only picks the reason: whether p is protected is
-// ProtectedWrite's to say.
+// CLAUDE_CONFIG_DIR, ReasonSettingsUnread when nothing but its settings
+// file's name protects it (anchors.settingsUnread), and "" otherwise. It is
+// matched as written and with every symlink resolved, as WakeWrite is; a
+// relative p whose directory isn't known matches none. It only picks the
+// reason: whether p is protected is ProtectedWrite's to say.
 func ClaudeSessionWrite(p string, env PathEnv) string {
 	if p == "" {
 		return ""
@@ -293,6 +297,14 @@ func ClaudeSessionWrite(p string, env PathEnv) string {
 			}
 		}
 	}
+	if a.settingsUnread {
+		read := *a
+		read.settingsUnread = false
+		env.built = &read
+		if !ProtectedWrite(p, env) {
+			return ReasonSettingsUnread
+		}
+	}
 	return ""
 }
 
@@ -310,6 +322,62 @@ func sameSessionReason(matches []string, env PathEnv) string {
 		}
 	}
 	return r
+}
+
+// SecretFileWrite returns ReasonSettingsFile when p is one of Claude Code's
+// settings files (settings*.json or remote-settings.json in a .claude
+// directory or CLAUDE_CONFIG_DIR) or the launch settings in a .niwa directory,
+// ReasonServersFile when it is an .mcp.json, and ReasonSecretsFile when it is
+// another protected file that can hold a secret: the machine config and
+// provider credentials in niwa's config directory, Claude Code's .claude.json,
+// or gh's configuration directory and what is in it. It returns "" otherwise.
+// It is matched as written and with every symlink resolved; a relative p whose
+// directory isn't known is matched by its names alone, as ProtectedWrite
+// matches it. It only picks the reason: whether p is protected is
+// ProtectedWrite's to say.
+func SecretFileWrite(p string, env PathEnv) string {
+	if p == "" {
+		return ""
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return secretFile(splitFold(filepath.Clean(p)), nil)
+	}
+	a := newAnchors(env)
+	for _, q := range append(resolved, written) {
+		if r := secretFile(splitFold(q), a); r != "" {
+			return r
+		}
+	}
+	return ""
+}
+
+// secretFile is SecretFileWrite for one folded path. a is nil for a path
+// nobody can place.
+func secretFile(cs []string, a *anchors) string {
+	last := len(cs) - 1
+	if last < 0 {
+		return ""
+	}
+	in := func(dirs []string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool { return slices.Equal(cs[:last], splitFold(d)) })
+	}
+	name, parent := cs[last], ""
+	if last > 0 {
+		parent = cs[last-1]
+	}
+	switch {
+	case isSettings(name) && (parent == fClaude || a != nil && in(a.settingsDirs)),
+		name == fLaunchSettings && parent == fNiwa:
+		return ReasonSettingsFile
+	case name == fMCP:
+		return ReasonServersFile
+	case (name == fMachineConfig || name == fProviderAuth) && a != nil && in(a.configDirs):
+		return ReasonSecretsFile
+	case a != nil && slices.ContainsFunc(a.secretPaths, func(p string) bool { return within(cs, splitFold(p)) }):
+		return ReasonSecretsFile
+	}
+	return ""
 }
 
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
@@ -505,8 +573,14 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				// that one, and keeps the general reason otherwise.
 				op.Reason = sessionReason
 			}
-			if op.Reason == "" && !encloses && !globOver && stop == "" && lifts == nil && full == nil && LinkUnread(target, e) {
-				op.Reason = ReasonLinkUnread
+			// No role lifts interpreter code, so what one could lift another
+			// way doesn't change that reason.
+			noLift := stop == "" && lifts == nil && full == nil
+			if op.Reason == "" && !encloses && !globOver && (noLift || shellops.IsInterpreterVia(w.Via)) {
+				// Of a glob, target is the one match the reason shows.
+				if op.Reason = SecretFileWrite(target, e); op.Reason == "" && noLift && LinkUnread(target, e) {
+					op.Reason = ReasonLinkUnread
+				}
 			}
 			if encloses || hasGlob(w.Path) && !globOver && enclosesProtected(target, e) {
 				op.Holds, op.HoldsRepo = heldName(target, e)
@@ -853,6 +927,12 @@ var (
 	// fRemoteSettings is the settings file Claude Code keeps an account's
 	// settings in.
 	fRemoteSettings = foldKey(remoteSettings)
+	// fLaunchSettings is the launch settings document in an instance's
+	// .niwa; fMachineConfig and fProviderAuth are niwa's files in its config
+	// directory.
+	fLaunchSettings = foldKey("launch-settings.json")
+	fMachineConfig  = foldKey("config.toml")
+	fProviderAuth   = foldKey("provider-auth.toml")
 	fJSON           = foldKey(".json")
 	fNiwaBin        = foldKey("niwa")
 	// GNU parallel's config names: it reads options from config and
@@ -973,7 +1053,11 @@ func patternProtected(cs []string) bool {
 // the one after it, and only a dot name starts a protected pair). As the
 // shells read a pattern by default, only a component that starts with a dot
 // matches a name that does, so * and ** never stand for .niwa or .git.
-func globMayProtect(cs []string) bool {
+func globMayProtect(cs []string) bool { return globMayBe(cs, patternMayBeProtected) }
+
+// globMayBe reports whether test holds for some reading of cs, read as
+// globMayProtect says. Past eight ** it says yes without asking.
+func globMayBe(cs []string, test func(cs []string) bool) bool {
 	var squeezed []string
 	stars := 0
 	for _, c := range cs {
@@ -988,18 +1072,18 @@ func globMayProtect(cs []string) bool {
 	if stars > 8 {
 		return true
 	}
-	return mayProtect(squeezed, 0)
+	return mayBe(squeezed, 0, test)
 }
 
-// mayProtect tries each ** in cs from i on as none and as one name.
-func mayProtect(cs []string, i int) bool {
+// mayBe tries each ** in cs from i on as none and as one name.
+func mayBe(cs []string, i int, test func(cs []string) bool) bool {
 	for ; i < len(cs); i++ {
 		if cs[i] == "**" {
 			none := append(append([]string{}, cs[:i]...), cs[i+1:]...)
-			return mayProtect(none, i) || mayProtect(cs, i+1)
+			return mayBe(none, i, test) || mayBe(cs, i+1, test)
 		}
 	}
-	return patternMayBeProtected(cs)
+	return test(cs)
 }
 
 // patternMayBeProtected is patternProtected with each component one that
@@ -1108,9 +1192,24 @@ type anchors struct {
 	// settingsDirs are directories whose settings*.json are protected
 	// (Claude Code's user directory when it isn't named .claude).
 	settingsDirs []string
+	// configDirs are the directories niwa's machine config and provider
+	// credentials are in. They're among trees too; this list only picks the
+	// reason for a file there (SecretFileWrite).
+	configDirs []string
+	// secretPaths are the .claude.json files and gh's configuration
+	// directory. They're among files and trees too; this list, as
+	// configDirs, only picks the reason.
+	secretPaths []string
 	// pathDirs are the PATH directories, where a file named niwa is
 	// protected.
 	pathDirs []string
+	// settingsUnread: a .claude folder whose links are followed can't be
+	// listed, so a file anywhere with a settings file's name may be where one
+	// of them leads, and is protected.
+	settingsUnread bool
+	// secrets lists the existing files a read is refused for, by identity
+	// (anchors.readSecrets), once however many reads ask.
+	secrets func() []secretIdentity
 }
 
 func newAnchors(env PathEnv) *anchors {
@@ -1118,6 +1217,7 @@ func newAnchors(env PathEnv) *anchors {
 		return env.built
 	}
 	a := &anchors{env: env}
+	a.secrets = sync.OnceValue(a.readSecrets)
 	addTree := func(base string, parts ...string) {
 		if base != "" && filepath.IsAbs(base) {
 			a.trees = append(a.trees, filepath.Join(append([]string{base}, parts...)...))
@@ -1148,6 +1248,16 @@ func newAnchors(env PathEnv) *anchors {
 	// outside home: its [[instance_roles]] give roles, so it is guarded
 	// wherever it is, and home's stays guarded too.
 	addTree(env.NiwaConfigDir)
+	for _, d := range []string{filepath.Join(h, ".config", "niwa"), filepath.Join(env.AccountHome, ".config", "niwa"), env.NiwaConfigDir} {
+		if filepath.IsAbs(d) {
+			a.configDirs = append(a.configDirs, d)
+		}
+	}
+	for _, p := range []string{filepath.Join(h, ".config", "gh"), filepath.Join(h, ".claude.json"), filepath.Join(env.ClaudeConfigDir, ".claude.json")} {
+		if filepath.IsAbs(p) {
+			a.secretPaths = append(a.secretPaths, p)
+		}
+	}
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
 	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
@@ -1254,6 +1364,8 @@ func newAnchors(env PathEnv) *anchors {
 	a.niwaDirs = withResolved(a.niwaDirs)
 	a.files = withResolved(a.files)
 	a.settingsDirs = withResolved(a.settingsDirs)
+	a.configDirs = withResolved(a.configDirs)
+	a.secretPaths = withResolved(a.secretPaths)
 	a.pathDirs = withResolved(a.pathDirs)
 	return a
 }
@@ -1285,7 +1397,8 @@ func (a *anchors) addLinkTargets(base string) {
 			a.trees = append(a.trees, filepath.Join(t, d))
 		}
 	}
-	settings, _ := filepath.Glob(filepath.Join(claude, "settings*.json"))
+	settings, unread := settingsFiles(claude)
+	a.settingsUnread = a.settingsUnread || unread
 	for _, p := range settings {
 		if t, ok := target(p); ok {
 			a.files = append(a.files, t)
@@ -1316,6 +1429,34 @@ func (a *anchors) addLinkTargets(base string) {
 			a.trees = append(a.trees, t)
 		}
 	}
+}
+
+// settingsFiles lists the settings files directly in dir, by the names
+// isSettings knows. A dir that doesn't exist or isn't a directory has none.
+// unread is set when dir can't be listed for any other reason; found then has
+// the ones read before that and the usual names, which may not exist.
+func settingsFiles(dir string) (found []string, unread bool) {
+	info, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || err == nil && !info.IsDir() {
+		return nil, false
+	}
+	var names []string
+	if err == nil {
+		var entries []os.DirEntry
+		entries, err = os.ReadDir(dir)
+		for _, e := range entries {
+			if isSettings(foldKey(e.Name())) {
+				names = append(names, e.Name())
+			}
+		}
+	}
+	if unread = err != nil && !errors.Is(err, fs.ErrNotExist); unread {
+		names = append(names, "settings.json", "settings.local.json", remoteSettings)
+	}
+	for _, n := range names {
+		found = append(found, filepath.Join(dir, n))
+	}
+	return found, unread
 }
 
 func withResolved(ps []string) []string {
@@ -1382,6 +1523,9 @@ func (a *anchors) covers(q string) bool {
 	}
 	if len(t) > 0 {
 		parent, base := t[:len(t)-1], t[len(t)-1]
+		if a.settingsUnread && isSettings(base) {
+			return true
+		}
 		for _, d := range a.settingsDirs {
 			dt := splitFold(d)
 			if isSettings(base) && len(parent) == len(dt) && within(parent, dt) {
@@ -1468,7 +1612,8 @@ func protectedIn(dir string) string {
 }
 
 // sameFile reports whether the existing file at p is one of the concrete
-// protected files under another name (a hard link).
+// protected files under another name (a hard link), or may be one that niwa
+// can't list.
 func (a *anchors) sameFile(p string) bool {
 	info, err := os.Stat(p)
 	if err != nil || !info.Mode().IsRegular() {
@@ -1479,19 +1624,21 @@ func (a *anchors) sameFile(p string) bool {
 	if n, ok := linkCount(info); ok && n < 2 {
 		return false
 	}
-	for _, f := range a.concreteFiles() {
+	files, unread := a.concreteFiles()
+	for _, f := range files {
 		if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
 			return true
 		}
 	}
 	linked, _ := a.linkedCopy(info)
-	return linked
+	return linked || unread
 }
 
 // LinkUnread reports whether a write to p, a path ProtectedWrite protects, is
-// refused only because p has another name and there are too many launch record
-// copies to tell whether it is one of theirs. It decides only the reason's
-// wording, which then doesn't say p is protected.
+// refused only because p has another name and niwa can't tell whether it is
+// one of the launch record copies, of which there are too many, or a settings
+// file, in a folder it can't list. It decides only the reason's wording, which
+// then doesn't say p is protected.
 func LinkUnread(p string, env PathEnv) bool {
 	written, resolved, ok := pathReadings(p, env.Cwd)
 	if !ok {
@@ -1507,7 +1654,8 @@ func LinkUnread(p string, env PathEnv) bool {
 		if i == 0 || err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		for _, f := range a.concreteFiles() {
+		files, unlisted := a.concreteFiles()
+		for _, f := range files {
 			if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
 				return false
 			}
@@ -1516,7 +1664,8 @@ func LinkUnread(p string, env PathEnv) bool {
 		if linked && sure {
 			return false
 		}
-		unread = unread || linked
+		n, ok := linkCount(info)
+		unread = unread || linked || unlisted && (!ok || n > 1)
 	}
 	return unread
 }
@@ -1561,9 +1710,10 @@ func (a *anchors) linkedCopy(info os.FileInfo) (linked, sure bool) {
 // concreteFiles lists the protected files that exist, bounded by
 // maxAnchorFiles: the file anchors, the instance's and workspace root's
 // settings and authority record, the niwa binaries on PATH, and the files
-// in the protected trees and the instance's .claude directory.
-func (a *anchors) concreteFiles() []string {
-	out := append([]string(nil), a.files...)
+// in the protected trees and the instance's .claude directory. unread is set
+// when one of the folders with settings files can't be listed.
+func (a *anchors) concreteFiles() (out []string, unread bool) {
+	out = append(out, a.files...)
 	// Both Claude Code config directories are listed, CLAUDE_CONFIG_DIR's
 	// and home's .claude, for the reason given where the trees are added.
 	// The instance's and workspace root's .claude below are project
@@ -1577,10 +1727,8 @@ func (a *anchors) concreteFiles() []string {
 			dir = filepath.Join(base, ".claude")
 			out = append(out, filepath.Join(base, ".niwa", "authority.json"), filepath.Join(base, ".niwa", "workspace.toml"))
 		}
-		if m, err := filepath.Glob(filepath.Join(dir, "settings*.json")); err == nil {
-			out = append(out, m...)
-		}
-		out = append(out, filepath.Join(dir, remoteSettings))
+		settings, un := settingsFiles(dir)
+		out, unread = append(out, settings...), unread || un
 	}
 	for _, d := range a.pathDirs {
 		out = append(out, filepath.Join(d, "niwa"))
@@ -1592,7 +1740,7 @@ func (a *anchors) concreteFiles() []string {
 			out = append(out, f)
 		}
 	}
-	return out
+	return out, unread
 }
 
 // treeFiles lists the regular files under trees, in order, stopping after
@@ -1760,13 +1908,14 @@ func (env PathEnv) expandGlob(pattern, cwd string) (matches []string, over bool)
 
 // expandGlob expands a glob path against the filesystem the way a shell
 // would, with case folded and leading dots matched (both only widen the
-// set). over is set when it reads more than MaxGlobEntries directory
-// entries or finds more than MaxGlobMatches matches. A pattern holding a ..
-// is expanded as written, the .. going up from where a link leads, and
-// cleaned, with the bounds applied to each.
+// set). A relative pattern is expanded in cwd, whose own name is no pattern.
+// over is set when it reads more than MaxGlobEntries directory entries or
+// finds more than MaxGlobMatches matches. A pattern holding a .. is expanded
+// as written, the .. going up from where a link leads, and cleaned, with the
+// bounds applied to each.
 func expandGlob(pattern, cwd string) (matches []string, over bool) {
 	if !filepath.IsAbs(pattern) {
-		pattern = joinRaw(cwd, pattern)
+		pattern = joinRaw(escapeGlob(cwd), pattern)
 	}
 	clean := filepath.Clean(pattern)
 	matches, over = expandGlobPath(clean)
@@ -1802,7 +1951,7 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 // counts against one budget (globReader.maxCost).
 func expandGlobShared(pattern, cwd string, g *globReader) (matches []string, over bool) {
 	if !filepath.IsAbs(pattern) {
-		pattern = joinRaw(cwd, pattern)
+		pattern = joinRaw(escapeGlob(cwd), pattern)
 	}
 	matches, over = expandGlobWith(filepath.Clean(pattern), g)
 	if over || !HasDotDot(pattern) {

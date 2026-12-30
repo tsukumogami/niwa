@@ -155,7 +155,8 @@ func (c *classifier) addHomeWrite(p, dir, via string) {
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true, Removes: c.removing, Fate: c.fate})
 }
 
-// homeWriter reports a command whose writes homeWrites reads. find, fd and
+// homeWriter reports a command whose writes homeWrites reads, or one that
+// prints a file (readers). find, fd and
 // xargs count with the command they run: the shell fills in that command's
 // words before they start, so find . -exec rm -f "$HOME"/x \; removes the
 // home directory's x. A write that names an input in a directory
@@ -165,6 +166,9 @@ func homeWriter(base string) bool {
 	case writers[base], base == "sed", base == "gsed", base == "gofmt", base == "rsync":
 		return true
 	case runsFilled(base):
+		return true
+	}
+	if _, reads := readers[base]; reads {
 		return true
 	}
 	switch interpreterFamily(base) {
@@ -199,6 +203,7 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 		}
 	})
 	c.absorb(sub)
+	c.keepReads(sub)
 	prev, fate := c.removing, c.fate
 	for _, w := range sub.writes {
 		if c.keepFilledNameIn(w, via, true) {

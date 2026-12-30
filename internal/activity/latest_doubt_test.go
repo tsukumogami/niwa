@@ -120,3 +120,30 @@ func TestLatestDoubtOnlyForAnAmbiguousClaim(t *testing.T) {
 		}
 	}
 }
+
+// The unattributed turn in doubt counts at the last turn from it on that is in
+// doubt too or that niwa's entry claims, and one that is in no doubt has no such
+// time.
+func TestLatestUnattributedDoubt(t *testing.T) {
+	sent := ago(time.Hour)
+	turns := typedAt(ago(5*time.Hour)) + typedAt(sent.Add(5*time.Second)) + typedAt(sent.Add(90*time.Second))
+	resumed := Entry{At: sent.Add(time.Second), OutsideResume: true}
+	for name, tc := range map[string]struct {
+		content string
+		later   []Entry
+		want    time.Time
+	}{
+		"two turns in the wake's window":        {turns, nil, sent.Add(90 * time.Second)},
+		"a later turn that nothing claims":      {turns + typedAt(ago(10*time.Minute)), nil, sent.Add(90 * time.Second)},
+		"a later turn that niwa's entry claims": {turns + typedAt(ago(10*time.Minute)), ProgramEntries(ago(11 * time.Minute)), ago(10 * time.Minute)},
+		"one turn alone":                        {typedAt(ago(5*time.Hour)) + typedAt(sent.Add(5*time.Second)), nil, time.Time{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := scanWritten(t, tc.content, readNow)
+			ledger := append(append(ProgramEntries(sent), resumed), tc.later...)
+			if got := LatestUnattributedDoubt(res, Unattributed(res, readNow, ledger...), readNow, ledger...); !got.Equal(tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

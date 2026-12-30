@@ -60,7 +60,7 @@ func stricter(a, b string) string {
 var floorKind = map[Kind]string{
 	PRMerge: "deny", IssueClose: "ask", ReleaseCreate: "ask", ReleaseWorkflow: "ask",
 	PRClose: "allow", Script: "allow", TagPush: "allow", ProtectedPush: "allow",
-	ForcePush: "ask", RepoDelete: "deny", ForgeSettings: "deny", GateWrite: "deny",
+	ForcePush: "ask", RepoDelete: "deny", ForgeSettings: "deny", GateWrite: "deny", SecretRead: "deny",
 }
 
 // gateFiles are the protected paths the rows write to.

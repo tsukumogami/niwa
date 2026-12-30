@@ -54,10 +54,11 @@ func TestGateWriteReasonsFitWithTheLongestPath(t *testing.T) {
 		}
 	}
 	texts := []string{
-		reasonGateWrite, reasonLinkUnread, reasonParallelUnplaced, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite, reasonParallelConfig,
+		reasonSettingsRead, reasonServersRead, reasonServersWrite, reasonServersInterpreter,
+		reasonGateWrite, reasonSettingsWrite, reasonSecretsWrite, reasonSettingsInterpreter, reasonSecretsInterpreter, reasonLinkUnread, reasonParallelUnplaced, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite, reasonParallelConfig,
 		reasonParallelName, reasonLineDir, reasonLineBounds, reasonUnknownName, reasonGateWriteEncloses,
 		reasonGateWriteInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval, reasonGateWriteTilde, reasonGateWriteSpace,
-		reasonGateWriteFullPath, reasonGateWriteLiftable, reasonGlobOver, reasonGlobOverLiftable, reasonParallelLiftable,
+		reasonSettingsUnread, reasonGateWriteFullPath, reasonGateWriteLiftable, reasonGlobOver, reasonGlobOverLiftable, reasonParallelLiftable,
 		niwaLift.stopBefore + stop + niwaLift.stopAfter, parallelLift.stopBefore + stop + parallelLift.stopAfter,
 		findWordReason(shellops.Operation{FindWord: 99, FindChar: '('}),
 		findWordReason(shellops.Operation{FindWord: 99}),

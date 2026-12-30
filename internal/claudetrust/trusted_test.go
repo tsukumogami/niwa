@@ -3,6 +3,7 @@ package claudetrust
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -170,5 +171,45 @@ func TestIsTrusted_PrefersLegacyFile(t *testing.T) {
 	}
 	if trusted, known := IsTrustedItself(Env{Home: home}, dir); trusted || !known {
 		t.Errorf("legacy file present: IsTrustedItself got trusted=%v known=%v, want what the legacy file says", trusted, known)
+	}
+}
+
+// TestUntrustedThemselves: the directories without an entry of their own come
+// back in order, and nothing does when the config is missing or unreadable.
+func TestUntrustedThemselves(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	env := Env{Home: home}
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	for _, d := range []string{a, b} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootKey, err := Key(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusting := func(dir string) string {
+		return `{"projects":{"` + dir + `":{"hasTrustDialogAccepted":true}}}`
+	}
+	gone := filepath.Join(root, "gone")
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"no config file", "", nil},
+		{"none trusted", `{}`, []string{b, a}},
+		{"one trusted", trusting(filepath.Join(rootKey, "a")), []string{b}},
+		{"only the parent trusted", trusting(rootKey), []string{b, a}},
+		{"not JSON", `{`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.body != "" {
+				writeConfig(t, home, tc.body)
+			}
+			if got := UntrustedThemselves(env, b, gone, a); !slices.Equal(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

@@ -1,0 +1,8 @@
+exit: 0
+-- stdout --
+Resumed session 11111111-2222-4333-8444-555555555555
+  instance: $ROOT/rs+work-0123abcd
+  session name: work-0123abcd
+  permission mode: dontAsk
+-- stderr --
+niwa resume: launching with --permission-mode dontAsk instead of the recorded default, because current policy gives dontAsk, which never asks

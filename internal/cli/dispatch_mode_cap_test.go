@@ -485,53 +485,59 @@ func TestDispatchModeCap_DispatchLeavesItsDispatchersRecord(t *testing.T) {
 	}
 }
 
-// A worker narrowed to a mode resume and retask refuse hears so in the line
-// that narrows it. One narrowed to a mode they can order doesn't.
-func TestDispatchModeCap_SaysWhenTheWorkerCantBeResumed(t *testing.T) {
-	for mode, noted := range map[string]bool{"auto": true, "dontAsk": true, "acceptEdits": false, "default": false, "plan": false} {
-		t.Run(mode, func(t *testing.T) {
-			got := dispatchUnder(t, mode, "bypassPermissions", "", false)
+// A worker narrowed to a mode that current policy won't let it keep hears so in
+// the line that narrows it, which says to continue its work with a new dispatch.
+// Under bypassPermissions it may keep any mode, so the line says nothing more.
+func TestDispatchModeCap_SaysWhenRetaskWontWakeTheWorker(t *testing.T) {
+	const note = "niwa retask won't wake this worker"
+	for _, tc := range []struct{ dispatcher, policy, want string }{
+		{"auto", "acceptEdits", ". niwa retask won't wake this worker while current policy gives acceptEdits, which niwa can't rank against auto; continue its work with a new dispatch"},
+		{"acceptEdits", "auto", ". niwa retask won't wake this worker while current policy gives auto, which niwa can't rank against acceptEdits; continue its work with a new dispatch"},
+		{"auto", "default", ". niwa retask won't wake this worker while current policy gives default, which is stricter; continue its work with a new dispatch"},
+		{"acceptEdits", "dontAsk", ". niwa retask won't wake this worker while current policy gives dontAsk, which never asks; continue its work with a new dispatch"},
+		{"dontAsk", "auto", ""},
+		{"default", "auto", ""},
+		{"auto", "bypassPermissions", ""},
+		{"dontAsk", "bypassPermissions", ""},
+		{"acceptEdits", "bypassPermissions", ""},
+		{"plan", "bypassPermissions", ""},
+	} {
+		t.Run(tc.dispatcher+" policy "+tc.policy, func(t *testing.T) {
+			got := dispatchUnder(t, tc.dispatcher, tc.policy, "", false)
 			lines := capLines(got.stderr)
-			if got.err != nil || got.mode != mode || len(lines) != 1 {
-				t.Fatalf("launched in %q, %v, want %s and one line\n%s", got.mode, got.err, mode, got.stderr)
+			if got.err != nil || got.mode != tc.dispatcher || len(lines) != 1 {
+				t.Fatalf("launched in %q, %v, want %s and one line\n%s", got.mode, got.err, tc.dispatcher, got.stderr)
 			}
-			note := "niwa resume and niwa retask refuse a worker launched in " + mode
-			if strings.Contains(lines[0], note) != noted {
-				t.Errorf("the line says %q: %v, want %v\n%s", note, !noted, noted, lines[0])
+			if tc.want == "" && strings.Contains(lines[0], note) || !strings.HasSuffix(lines[0], tc.want) {
+				t.Errorf("the line should end in %q\n%s", tc.want, lines[0])
 			}
 		})
 	}
 }
 
-// resume and retask take the mode from the record and current policy, and
-// only ever tighten it, so running one on itself can't raise a session's
-// mode, whatever the machine setting says by then. A recorded auto or dontAsk
-// isn't one they can order: TestResume_RefusesAModeItCantOrder and
-// TestRetask_RefusesAModeItCantOrder.
-func TestStricterPermissionMode_NeverRaisesARecordedMode(t *testing.T) {
-	order := claudeLaunchSpec().PermissionModes
-	for _, recorded := range append([]string{""}, order...) {
-		for _, current := range append([]string{"", "auto", "dontAsk"}, order...) {
-			if mode, _ := launchplan.StricterPermissionMode(order, recorded, current); !modecap.Permits([]modecap.Dispatcher{{Mode: recorded}}, mode) {
-				t.Errorf("recorded %q under current policy %q gives %q", recorded, current, mode)
+// wakeNote speaks exactly where retask refuses, by the same hand-written table
+// retask is held to, and gives the reason retask's refusal gives.
+func TestWakeNote_MatchesTheWakeTable(t *testing.T) {
+	for _, row := range wakeModeTable {
+		for policy, cell := range row.cells {
+			got := wakeNote(row.recorded, policy)
+			if cell == wakeModeWakes {
+				if got != "" {
+					t.Errorf("narrowed to %q from %q: %q, but retask wakes it", row.recorded, policy, got)
+				}
+				continue
+			}
+			want := ". niwa retask won't wake this worker while current policy gives " + displayMode(policy) + ", " +
+				wakeModeRelation(row.recorded, policy) + "; continue its work with a new dispatch"
+			if got != want {
+				t.Errorf("narrowed to %q from %q: %q, want %q", row.recorded, policy, got, want)
 			}
 		}
 	}
 }
 
-// wakeNote asks modecap which modes resume and retask can order, and they ask
-// the launch spec, so the two have to name the same ones.
-func TestWakeNote_MatchesTheModesResumeCanOrder(t *testing.T) {
-	order := claudeLaunchSpec().PermissionModes
-	for _, mode := range config.DispatchPermissionModes {
-		if got, want := wakeNote(mode) == "", slices.Contains(order, mode); got != want {
-			t.Errorf("%s: no note %v, but resume can order it: %v", mode, got, want)
-		}
-	}
-}
-
-// check reports auto and dontAsk, which dispatch launches in but resume can't
-// order. A mode Claude Code doesn't have stays unrecorded.
+// check reports auto and dontAsk, which dispatch launches in but which don't
+// compare with every other mode. A mode Claude Code doesn't have stays unrecorded.
 func TestRecordLaunchPermission_EveryClaudeMode(t *testing.T) {
 	rec := workspace.LaunchRecord{Agent: string(agent.AgentClaude)}
 	for _, mode := range config.DispatchPermissionModes {

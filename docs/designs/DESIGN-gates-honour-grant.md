@@ -399,11 +399,12 @@ Key assumptions:
 
 niwa owns a fixed catalog of operations it can recognise in a parsed command:
 `pr-merge`, `pr-close`, `issue-close`, `release-create`, `release-workflow`,
-`tag-push`, `protected-push`, `force-push`, `repo-delete`, `forge-settings` and `gate-write`,
+`tag-push`, `protected-push`, `force-push`, `repo-delete`, `forge-settings`, `gate-write`
+and `secret-read`,
 plus `script`, the operation a match on a named script entry point gives,
 carrying the authority its `[gate.scripts]` key names. Each carries the
 verdict a session niwa didn't dispatch gets, defaulting to today's
-(`force-push` asks, `repo-delete`, `forge-settings` and `gate-write` deny, `script` allows).
+(`force-push` asks, `repo-delete`, `forge-settings`, `gate-write` and `secret-read` deny, `script` allows).
 The workspace's `[gate]` table, beside `[authority]` in `workspace.toml`,
 maps each operation to an authority or to `deny`, `ask` or `allow`, lists
 plain command rules by argv prefix (`curl`, `gh alias set`, `niwa reap`,
@@ -429,7 +430,7 @@ close, a release, or a deny or ask rule. With `[gate]` absent, niwa applies a bu
 floor and warns. The floor maps `pr-merge` to `merge-pr`, `pr-close` and
 `issue-close` to `close-issue`, and `release-create`, `release-workflow`
 and `tag-push` to `cut-release`, and keeps every other operation's built-in
-default (`force-push` ask, `repo-delete`, `forge-settings` and `gate-write` deny,
+default (`force-push` ask, `repo-delete`, `forge-settings`, `gate-write` and `secret-read` deny,
 `protected-push` allow). Its built-in script names are `merge-exec.sh`,
 `land-merge.sh` and `coord-merge.sh` under `merge-pr`, so a dispatched
 session without the grant is still denied the merge script, as today; its
@@ -777,6 +778,7 @@ Claude Code PreToolUse (Bash, Monitor, Edit, Write, MultiEdit, NotebookEdit, ^mc
        niwa gate hook -C dirname($0) < payload            (3 s kill)
          Bash, Monitor: shellops.Classify(command)
          Edit, Write...: protected-path check on file_path
+         Read: secret-read check on file_path, where the hook runs for it
          mcp__*: [gate.tools] lookup
            -> operations [{kind, resolved, could_be, via, argv}]
          gate policy ([gate], overlay, machine)            (in process)
@@ -817,7 +819,7 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session -C <i
   no filesystem access except through the `Identify` it's given, and
   decides nothing.
 - `internal/gate` (new): the deciding half of the catalog (each operation's
-  undispatched verdict and allowed mappings; `gate-write`, `forge-settings` and `repo-delete`
+  undispatched verdict and allowed mappings; `gate-write`, `secret-read`, `forge-settings` and `repo-delete`
   accept only `deny`), the `Policy` type that `internal/config` builds from
   `[gate]` (config imports gate, never the reverse), the protected-path
   resolver (symlinks, inode, case, glob), the tool-payload classifier, the
@@ -980,6 +982,7 @@ force-push       = "ask"
 repo-delete      = "deny"
 forge-settings   = "deny"
 gate-write       = "deny"
+secret-read      = "deny"
 # protected-push is recognised but not mapped here: the forge holds main.
 # An unmapped operation takes its floor mapping, or, where the floor maps
 # none, its built-in default for every session (protected-push: allow);
@@ -1079,7 +1082,10 @@ workflows' own tag filters; `protected-push` is an explicit destination naming a
 `protected` branch; `force-push` is `--force`, `-f`, `--force-with-lease` or
 a `+` refspec; `repo-delete` is `gh repo delete` and a `gh api` DELETE on
 `repos/<o>/<r>`; `gate-write` is a write to a protected path (below);
-`script` is a command word, or the script operand of a shell, `source` or
+`secret-read` is a command or a `Read` call that prints a Claude Code settings
+file, an `.mcp.json` or `.niwa/launch-settings.json`, but for the `jq` forms
+that print key names, or, for the first and the last, one plain key other than
+`env`; `script` is a command word, or the script operand of a shell, `source` or
 `.`, whose file name is a `[gate.scripts]` entry (matching rules above).
 `niwa dispatch` whose harness isn't literally `claude` (from `--harness`,
 `NIWA_DISPATCH_HARNESS`, or unset with a non-Claude default) is a fixed
@@ -1120,7 +1126,8 @@ command word in a script position (a path ending in `.sh`, or a shell's
 operand), since the workspace's list is what failed to load. A tool-server
 call (`mcp__*`) always could be gated when policy can't load, and an
 edit-tool call could be when its path matches the built-in protected
-patterns.
+patterns. A `secret-read`, by a command or by `Read`, needs no policy to be
+known, so it fails too.
 
 `niwa reap`'s scratch-workspace allowance stays a niwa built-in refinement of
 the `niwa reap` rule, as it is niwa's own command.
@@ -1226,7 +1233,7 @@ ask back where someone is. A `not-dispatched` session keeps today's ask.
 Undispatched verdicts, defaulting to today's: `pr-merge` deny,
 `issue-close`, `release-create` and `release-workflow` ask, and `pr-close`,
 script entry points, `tag-push` and `protected-push` allow; `force-push`
-ask; `repo-delete`, `forge-settings` and `gate-write` deny. The exemption
+ask; `repo-delete`, `forge-settings`, `gate-write` and `secret-read` deny. The exemption
 lifts `pr-merge` alone to allow in an instance named by
 `gate_exempt_instances`, unless the operation carries a `via` mark (found
 through an assignment, shell text or a file-name match on a non-literal
@@ -1384,12 +1391,19 @@ classify any.
 | Any other tool on an unlisted server | not gated | dispatch's `--mcp-server` narrowing decides whether it's reachable |
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` on the gate's own files | protected paths, `gate-write` | denied to every session |
 | A Bash redirect or listed write-capable command whose literal target is one of the gate's own files | `gate-write` | denied; a non-literal target is a named residual |
+| `Read`, or a Bash command that prints a file, on a settings file, an `.mcp.json` or `.niwa/launch-settings.json` | `secret-read` | denied to every session, but for the `jq` reads that print key names, or one plain key other than `env`; `Read` only where the workspace registers the hook for it |
 | `Monitor` with a command | classified as a Bash command | yes |
 | The released `merge-exec.sh` run any way, renamed path included | the script's own `check -C <instance>`; an unmapped id, no instance or a failed call is unresolved and refuses | yes while niwa is reachable; with niwa missing, the marker test refuses a dispatched session; a session hiding niwa and working outside any instance, a borrowed id of a holding session, or an edited copy is out of reach |
 | A Codex-dispatched worker | out of reach: Codex has no PreToolUse hook; starting one is gated instead: `niwa dispatch` whose harness (`--harness`, `NIWA_DISPATCH_HARNESS`, or the configured default) isn't literally `claude` gets an ask verdict from a fixed rule in the `niwa` recogniser, as `codex` itself does from the command table | escalated with the per-session identity; a Codex worker the owner starts holds the shared token unguarded |
 | A tool that runs commands and isn't registered (a future one) | out of reach until registered | the shim's matcher list is dot-niwa config |
 | `gh api` or the REST API called from inside a script or program | out of reach | forge rules, then a per-session identity |
 | An undeclared or agent-written script, a `gh` or git alias, git config push settings, a snapshot function shadowing `gh` | out of reach | forge rules, then a per-session identity |
+
+`secret-read` reverses an earlier choice, that the gate judges writes and keeps
+no list of reads. niwa writes the values a session gets, secrets among them,
+into these files, and a command that prints one puts them into the transcript.
+The list stays at three kinds of file. It stops a read that prints a secret by
+accident, not one set on getting it: the guide lists what it doesn't catch.
 
 ### Latency
 
@@ -1415,7 +1429,8 @@ shim's fallback.
    <its own directory>` with the payload on stdin.
 2. niwa finds the instance from `-C`, loads policy, and classifies: a Bash
    or `Monitor` command through `shellops.Classify`, an edit tool's path
-   against the protected paths, a tool-server call through `[gate.tools]`.
+   against the protected paths, a `Read` call's path against the files that
+   can hold a secret, a tool-server call through `[gate.tools]`.
 3. Operations with no authority are decided by policy alone. If any needs an
    authority or is unresolved, or the verdict so far would be ask, niwa binds
    the session (`check` with a point per authority), applies the dispatch

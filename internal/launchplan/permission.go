@@ -1,9 +1,8 @@
 package launchplan
 
 import (
-	"slices"
-
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/modecap"
 )
 
 // PermissionSource says which rung of DerivePermissionMode chose the mode a
@@ -59,32 +58,56 @@ func DerivePermissionMode(explicit, host, recorded string, flags agentplan.Launc
 	return "", PermissionSourceNone
 }
 
-// StricterPermissionMode returns the mode to launch with, and whether it is
-// current rather than recorded. order is strictest first. An empty mode is
-// the agent's default, which ranks as "default" when the order holds it.
-// Both modes must be in order or empty: the caller checks the recorded mode
-// and the host's, and DerivePermissionMode adds only "bypassPermissions" from
-// the posture. A mode outside order would rank as the most permissive.
+// ModeAtWake decides how a worker launched in recorded comes back when current
+// policy gives a new dispatch current. kept says that it may go on in
+// the recorded mode, which is all a retask can give it. mode is what a resume
+// launches it with: the recorded mode when it is kept, else current policy's
+// where that is no looser than the recorded one, else "default", which is no
+// looser than either. "" is a launch that passed no mode, and counts as
+// "default". Both modes must be ones Claude Code has, or "".
 //
-// A downgrade to an empty current mode launches with "default" spelled out
-// rather than with no flag: with no flag the agent falls back to whatever
-// default mode its own settings name, which could be the permissive mode the
-// downgrade exists to take away.
-func StricterPermissionMode(order []string, recorded, current string) (string, bool) {
-	rank := func(m string) int {
-		if m == "" {
-			m = "default"
+// Looser is about which steps run without a person's answer. Broad allow rules
+// in Claude Code's settings are the exception: auto ignores them, and they
+// count again in the default or dontAsk that stands in for it.
+//
+// mode is "" only for a worker recorded with none that is kept under a policy
+// other than auto. Everywhere else the mode is spelled out, "default"
+// included: with no flag the agent takes the default mode its own settings
+// name, which could be the looser one this exists to keep away.
+func ModeAtWake(recorded, current string) (mode string, kept bool) {
+	if noLooser(recorded, current) {
+		if recorded == "" && current == autoMode {
+			return modecap.Default, true
 		}
-		if i := slices.Index(order, m); i >= 0 {
-			return i
-		}
-		return len(order)
+		return recorded, true
 	}
-	if rank(current) < rank(recorded) {
-		if current == "" && slices.Contains(order, "default") {
-			return "default", true
-		}
-		return current, true
+	if current != "" && noLooser(current, recorded) {
+		return current, false
 	}
-	return recorded, false
+	return modecap.Default, false
+}
+
+const (
+	autoMode = "auto"
+	neverAsk = "dontAsk"
+	planMode = "plan"
+)
+
+// noLooser reports whether a worker launched in limit may come back in mode.
+// It is the rule a dispatcher's worker is held to (modecap.Permits), and two
+// more pairs which that rule, about what one session may start, leaves out:
+//   - default under auto. It asks a person where auto decides for itself.
+//   - dontAsk under everything but plan. It denies whatever default would ask
+//     about, so it runs only what default runs without asking.
+//
+// default isn't taken under dontAsk in return: a worker in default stops at a
+// prompt, and on a machine set never to ask nobody may be there to answer it.
+func noLooser(mode, limit string) bool {
+	if modecap.Permits([]modecap.Dispatcher{{Mode: limit}}, mode) {
+		return true
+	}
+	if mode == neverAsk {
+		return limit != planMode
+	}
+	return limit == autoMode && (mode == "" || mode == modecap.Default)
 }

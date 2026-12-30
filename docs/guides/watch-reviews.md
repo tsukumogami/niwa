@@ -1825,9 +1825,9 @@ documents included; they stay pending.
 session name its workflow addresses the acceptance question to. That `live/`
 directory is the only place it can write outside its instance. koto's trust and
 identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
-`.host-id.*` and `prompt-uses/`) are denied to its Bash by the sandbox. Before the launch, niwa
-writes `config.toml` there itself, read-only and holding only comments, so
-koto reads an empty config and takes its defaults: the sandbox can then bind
+`.host-id.*`, `home-id.json` and `prompt-uses/`) are denied to its Bash by the
+sandbox. Before the launch, niwa writes `config.toml` there itself, read-only
+and holding only comments, so koto reads an empty config and takes its defaults: the sandbox can then bind
 the file read-only instead of putting an unreadable placeholder at a missing
 path, which koto would fail on. `niwa watch decide` accepts that file only
 while it's exactly what niwa wrote, and leaves it out of `decided/`. Your own
@@ -2002,7 +2002,8 @@ works in this order:
 2. It checks for tampering. The instance's settings must still be the ones
    niwa wrote at staging, and `live/` must hold no link, no hard-linked or
    non-regular file, none of koto's trust or identity names, and no answer
-   already aimed at a question. A refusal here leaves the session running.
+   already aimed at a question, nor a copy of one. A refusal here
+   leaves the session running.
 3. It stops the session with `claude stop`. Then it lists processes until none
    has a working directory or an open file in the instance or `live/`, killing
    what's left for up to five rounds. A process group is killed only when every
@@ -2010,9 +2011,10 @@ works in this order:
    at a time. Then it runs the tamper check again: a pass before the stop
    says nothing about changes the session made after it, and only on the
    stopped session does a pass hold.
-4. It copies `live/` into a fresh `decided/` beside it and runs the same
+4. It copies `live/` into a fresh `deciding/` beside it and runs the same
    checks on the copy. The copy also must hold no decision niwa didn't
-   record, and the question must still be open. For `accept`, it exports the
+   record, and the question must still be open. Once every check has passed,
+   `deciding/` is renamed to `decided/`. For `accept`, it then exports the
    instance clone's `docs/` tree to `~/.niwa/w-<key>/watch-drafts/<handle>/`.
 5. It records the decision and the answer in `decided/`. koto runs with only
    `HOME`, `KOTO_HOME` set to `decided/` and `KOTO_WORKFLOWS_DIR` set to a
@@ -2027,9 +2029,13 @@ works in this order:
    seals `live/` read-only.
 
 Each copy follows no link and refuses anything over 4096 entries or 64 MiB.
-A workflow state copied out of `live/` names its template under
-`live/cache/`, so decide rewrites that path to the copy's own `cache/`. A
-state that names a template anywhere else is `store-tampered`.
+A workflow's log copied out of `live/` names its template under `live/cache/`,
+in the event that started the workflow, so decide rewrites that path to the
+`cache/` of the place the copy is used at: the snapshot's own, or the one in
+`decided/`. A template named without a folder is in the session's own folder,
+which the copy has too, and its name stays as it is. A log that names a template
+anywhere else is `store-tampered`, and so is one with a line that isn't exactly
+one event, unless it's the last and was cut short.
 
 The export holds the draft and nothing else. Only files under `docs/` are
 read, links and other non-regular files are skipped, a file with more than one
@@ -2059,20 +2065,85 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
+| `failed` | Any other error. One is an interrupted decide that this call may not finish; nothing was changed | Read the message. For an interrupted decide, see [Finishing an interrupted decide](#finishing-an-interrupted-decide) |
 
 A `store-tampered` refusal for tampering that is already there when decide
 starts comes before the stop, and so do a `staged-earlier` refusal and a
 `copy-limit` refusal for a `live/` already over 4096 entries: the session keeps running, the record is
 left as it is, and the message says the session was left running. A refusal after
-the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
-`decided/` and export, and leaves the record undecided. The session stays
+the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the copy
+and the export, and leaves the record undecided. The session stays
 stopped, and the message says so. Running decide on a handle that's already decided
 records no new decision. It finishes any step an earlier run left undone (the
-answer, the mark, the pins, the seal) and reports `already-decided`. A
-`decided/` that holds no decision is an unfinished run's: decide removes it,
-with any export, and starts over.
+answer, the mark, the pins, the seal) and reports `already-decided`. While the
+record isn't marked yet, only the recorded verb does that (see [Finishing an
+interrupted decide](#finishing-an-interrupted-decide)). When that
+run can't tell whether the question is still open (koto's read fails or prints
+something niwa can't use, or koto lists more than one question for the session),
+it stops with `koto-failed` before the mark, the pins and the seal, and keeps
+`decided/`. The message gives the cause and says that the decision stands, that
+its question may still be open, and that running the command again tries once
+more. With more than one question, running it again may not be enough: look at
+the questions in `decided/` first.
+
+An older niwa passed over a failed read and marked the record without the
+question or its answer. Decide on such a handle still answers the question if
+it's open, and then adds its asker, the question and the answer to the record.
+The record keeps its decider, even when somebody else runs the command that
+gives the answer. If the question isn't open any more, those fields stay empty.
+A record that names its answer has no open question left, so decide doesn't ask
+koto for one.
+
+A `deciding/` is a copy an unfinished run left before its checks had passed.
+The next decide removes it, whatever else it does. A `decided/` that holds no
+decision is an unfinished run's too: decide removes it, with any export, and
+starts over. When koto can't list the decisions in
+`decided/`, or lists one it can't read, niwa can't tell what is recorded there.
+Decide then stops with `koto-failed`, and removes, stops and records nothing:
+fix the cause it names and run it again. When a file is
+damaged, look in the staged session's folder in `decided/`: decisions are in
+`ctx/koto/decisions/`, answers under `ctx/koto/aimed/`. A wrong file mode can be
+put right there. Damaged content only comes back from a backup of `decided/`,
+since `live/` never held the decision, and until then niwa keeps the draft. The
+one exception is a copy that broke off before it reached the staged
+session's state file. koto can't list that one either, but no decision can be
+in it, so decide starts over. It takes `decided/` for such a copy only when the
+state file is missing and the session's `ctx/koto/decisions/` is missing or
+empty.
 
 `niwa watch open` refuses a decided document, since its session is over.
+
+### Finishing an interrupted decide
+
+A decide that stops after it recorded the decision, and before it marked the
+staged record, is finished by running it again. That takes the verb it
+recorded, and for `accept` the export has to be in
+`~/.niwa/w-<key>/watch-drafts/<handle>/`. `decided/` also has to hold exactly
+one decision. Any other call is refused with `failed` and changes nothing. The
+message names `decided/` and what is missing, and the recorded outcome when
+there is a single one. A pass and `niwa watch discard` name that outcome too.
+The same holds for a decide that an older niwa left unfinished.
+
+If the recorded outcome is your decision, run decide with that verb. If it
+isn't, or the export is missing:
+
+- **`accepted` is recorded and you want to discard.** Finish with `accept`,
+  publish nothing, and remove the instance with `niwa destroy`. It refuses
+  while the draft is unsaved work there: move out what you want to keep, then
+  name the instance with `--force`, which deletes the rest. The next pass
+  deletes the record; `decided/` and the export stay until you remove them.
+  Nothing is published unless you do it.
+- **`discarded` is recorded and you want to accept.** First copy the draft out
+  of the instance, then finish with `discard` and publish your copy. Keep that
+  order: the next pass destroys the instance.
+- **The export is missing, there is more than one decision, or you want the
+  record itself to be right.** Move `decided/` out of the handle's store,
+  `~/.niwa/w-<key>/watch-koto/<handle>/`, yourself. While `live/` is still
+  there, decide then starts over and makes every check again. If a pass has
+  removed `live/`, decide can't start over: move the draft out of the instance
+  and run `niwa watch discard <handle>`.
+
+In the first two, koto's record keeps the outcome that was recorded first.
 
 ### What a pass removes and keeps of a staged draft
 
@@ -2093,9 +2164,13 @@ Before it removes an undecided draft whose session ended, the pass asks koto,
 as decide does, whether `decided/` holds a decision. One there means a decide
 recorded the decision and stopped before marking the record. The pass then
 treats the draft as decided: it removes `live/`, keeps `decided/`, the record
-and the instance, and says to run `niwa watch decide <handle>` again, which
-finishes the run and reports `already-decided`. When koto can't say, nothing
-is removed until a later pass can.
+and the instance, names the recorded outcome and gives the decide command that
+finishes it if that outcome is your decision (see [Finishing an interrupted
+decide](#finishing-an-interrupted-decide)). When koto can't say, nothing
+is removed until a later pass can. That includes a decision koto lists but
+can't read, where the pass names the decision and koto's reason, and a copy
+that broke off before the staged session's state file, which stays until decide
+runs again.
 
 A document staging that fails once its instance is provisioned (the
 workflow plugin refused, Claude Code refusing the launch, or any other step
@@ -2202,10 +2277,13 @@ A session's decision can only be read once the session
 has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
-without the session, and `niwa watch decide <handle>` finishes a recorded
-decision. A discarded document stays staged in `documents.json`, so no later
-pass stages it again unless the document leaves Accepted and is accepted again
-in a new commit.
+without the session. For a recorded decision it names the outcome and how to
+finish it (see [Finishing an interrupted
+decide](#finishing-an-interrupted-decide)). When koto lists a decision it can't
+read, discard keeps the same and names the decision and koto's reason: fix that
+first. A discarded document stays staged in `documents.json`, so no later pass
+stages it again unless the document leaves Accepted and is accepted again in a
+new commit.
 
 ### Upgrade notes
 
@@ -2264,6 +2342,17 @@ addresses in your workspace configuration, or every new session whose instance
 clones such a repository is refused. Sessions staged before the upgrade are
 checked too, when one is opened, woken or sent a follow-up. Take the login out
 of their clones as well, or finish those sessions before you upgrade.
+
+**The release that denies `home-id.json` in a document session's koto store.**
+Decide the waiting document sessions before you upgrade to it; `niwa watch
+staged` lists them. It lists a decided one too: a discarded one until a pass
+clears it, an accepted one until you've removed its instance and a pass has run.
+`niwa watch decide` refuses a waiting one that an older niwa staged as
+`staged-earlier`, because its settings have no deny for that file, and leaves its
+session running. `niwa watch open` refuses it too. Read the draft, move it out of
+the instance if you want to keep it, and run `niwa watch discard <handle>` from a
+terminal. The document is staged again only if it leaves Accepted and is accepted
+again in a new commit. Reviews aren't affected.
 
 The notes below are for older releases.
 

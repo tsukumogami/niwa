@@ -25,13 +25,14 @@ import (
 // (~/.niwa/w-<key>/) that holds one koto store per staged document session.
 const KotoStoresDirName = "watch-koto"
 
-// KotoStoreDeniedNames are koto's trust and identity files, as koto 0.49
-// through 0.51 keep them at the top of its home. A staged document session may write its
-// store's live/ directory but none of these inside it: with them it could
-// trust a template of its own or sign an answer to its own question. A name
-// ending in "/" is a directory, denied with everything under it; ".host-id.*"
-// is a glob over the files koto writes beside host-id.
-var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "prompt-uses/"}
+// KotoStoreDeniedNames are koto's trust and identity files, as koto keeps them
+// at the top of its home. home-id.json, which names the home, is there from
+// koto 0.64 on; the others are in 0.49 already. A staged document session may
+// write its store's live/ directory but none of these inside it: with them it
+// could trust a template of its own or sign an answer to its own question. A
+// name ending in "/" is a directory, denied with everything under it;
+// ".host-id.*" is a glob over the files koto writes beside host-id.
+var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "home-id.json", "prompt-uses/"}
 
 // KotoStoreSeedName is the one denied name niwa writes itself: koto's user
 // config, which Create seeds in live/ before the session launches. koto
@@ -41,7 +42,7 @@ var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host
 // placeholder there. A seeded file exists, so the sandbox binds it read-only
 // instead and koto reads it. The other denied names need no seed: koto reads
 // trust.toml, host-id, owner/ and prompt-uses/ as absent when they can't be
-// read.
+// read, and goes on without the home's id when it can't read home-id.json.
 const KotoStoreSeedName = "config.toml"
 
 // kotoStoreSeed is the seeded config: comments only, so koto reads it as an
@@ -170,13 +171,20 @@ func (s KotoStore) validate() error {
 	return nil
 }
 
-// Dir is the handle's store directory, holding live/ and decided/.
+// Dir is the handle's store directory, holding live/, decided/ and, while a
+// decide copies and checks, deciding/.
 func (s KotoStore) Dir() string { return filepath.Dir(s.Live) }
 
 // Decided is the store's decided/ directory: the copy of live/ niwa watch
 // decide records the decision and the answer in. The staged session's
 // sandbox never names it, so nothing the session runs can write it.
 func (s KotoStore) Decided() string { return filepath.Join(s.Dir(), "decided") }
+
+// Deciding is where niwa watch decide builds its copy of live/ and checks it
+// before renaming it to Decided. No decision is ever recorded in it, so one an
+// interrupted decide left can go: the next decide removes it, and Remove takes
+// it with the rest. The sandbox never names it either.
+func (s KotoStore) Deciding() string { return filepath.Join(s.Dir(), "deciding") }
 
 // IsDeniedStoreName reports whether rel, a path relative to a store's live/
 // directory, is one of KotoStoreDeniedNames or under one of its directories.

@@ -165,6 +165,15 @@ func openQuestionJSON(at, identity, raiser, id, addressee string) string {
 		`","relation":"addressee","addressee":{"typed":true,"kind":"session","name":"` + addressee + `"}}]}`
 }
 
+// decideKotoLog is the log koto 0.51 writes for a workflow just started, which
+// names its template in the workflow_initialized event.
+func decideKotoLog(workflow, template string) string {
+	return `{"schema_version":1,"workflow":"` + workflow + `","template_hash":"9e7799e2697da9a68cb958c8c00cc007902046be221a52cfdea6a86e2e65f827","created_at":"2026-12-14T08:16:05.413Z","session_id":"00000000-0000-4000-8000-000000000001","template_name":"draft","dispatch_epoch":0}
+{"seq":1,"timestamp":"2026-12-14T08:16:05.413Z","type":"workflow_initialized","payload":{"template_path":"` + template + `","variables":{},"machine":"host"}}
+{"seq":2,"timestamp":"2026-12-14T08:16:05.413Z","type":"transitioned","payload":{"from":null,"to":"write","condition_type":"auto"}}
+`
+}
+
 type watchDecideFixture struct {
 	root, home, inst string
 	store            watch.KotoStore
@@ -203,7 +212,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 	f.store = store
 	t.Cleanup(func() { unsealDecide(store.Dir()) })
 	writeDecideFile(t, filepath.Join(store.Live, "sessions", decideTestRaiser, "koto-"+decideTestRaiser+".state.jsonl"),
-		`{"schema_version":1,"template_path":"`+store.Live+`/cache/t.json"}`+"\n")
+		decideKotoLog(decideTestRaiser, store.Live+"/cache/t.json"))
 	writeDecideFile(t, filepath.Join(store.Live, "cache", "t.json"), "{}")
 
 	if err := watch.ApplyDocumentSettings(f.inst, store, testDocumentPlaces(f.inst, store), "flow"); err != nil {
@@ -835,6 +844,12 @@ func TestDecideNotWaiting(t *testing.T) {
 			if decideWord(err) != decideNotWaiting {
 				t.Fatalf("err = %v, want not-waiting", err)
 			}
+			switch name {
+			case "no question", "another addressee", "two questions", "unparsable output":
+				if !strings.Contains(err.Error(), "no open question is addressed to "+staged) {
+					t.Errorf("err = %v, want it to say that no question is open", err)
+				}
+			}
 			if name == "no question" && !strings.Contains(err.Error(), "it won't ask. In that case: "+discardDocumentAdvice(f.rec)) {
 				t.Errorf("the refusal doesn't say how to end a session that won't ask: %v", err)
 			}
@@ -970,7 +985,7 @@ func TestDecideStoreTampered(t *testing.T) {
 		},
 		"template outside the store cache": func(t *testing.T, f *watchDecideFixture) {
 			writeDecideFile(t, filepath.Join(f.store.Live, "sessions", decideTestRaiser, "koto-"+decideTestRaiser+".state.jsonl"),
-				`{"template_path":"/tmp/evil.json"}`+"\n")
+				decideKotoLog(decideTestRaiser, "/tmp/evil.json"))
 		},
 		"docs is a link out of the clone": func(t *testing.T, f *watchDecideFixture) {
 			docs := filepath.Join(f.inst, "public", "app", "docs")
@@ -1254,17 +1269,30 @@ func TestRunKotoFixedSetsOnlyThreeVariables(t *testing.T) {
 
 func TestParseOpenQuestion(t *testing.T) {
 	staged := "niwa-staged-h"
-	if q, ok := parseOpenQuestion([]byte(openQuestionJSON(staged, "i", "w", "0000000001", staged)), staged); !ok || q.Session != "w" || q.ID != "0000000001" {
-		t.Errorf("= %+v, %v", q, ok)
-	}
-	for _, bad := range []string{
-		openQuestionJSON(staged, "i", "-w", "0000000001", staged),
-		openQuestionJSON(staged, "i", "w", "--x", staged),
-		openQuestionJSON(staged, "", "w", "0000000001", staged),
-		`{"questions":[{"identity":"i","session":"w","id":"1","addressee":{"typed":true,"kind":"person","handle":"x"}}]}`,
+	one := openQuestion{Identity: "i", Session: "w", ID: "0000000001"}
+	for _, tc := range []struct {
+		name, out string
+		want      openFound
+	}{
+		{"one", openQuestionJSON(staged, "i", "w", "0000000001", staged), openOne},
+		{"an empty list", `{"v":1,"questions":[]}`, openNone},
+		{"a question to a person", `{"questions":[{"identity":"i","session":"w","id":"1","addressee":{"typed":true,"kind":"person","handle":"x"}}]}`, openNone},
+		{"an unusable question to another session", openQuestionJSON(staged, "", "-w", "--x", "someone-else"), openNone},
+		{"two", twoQuestions(staged), openSeveral},
+		{"not JSON", "not json", openUnreadable},
+		{"no output", "", openUnreadable},
+		{"no list", `{"v":1}`, openUnreadable},
+		{"a null list", `{"v":1,"questions":null}`, openUnreadable},
+		{"an unusable session", openQuestionJSON(staged, "i", "-w", "0000000001", staged), openUnreadable},
+		{"an unusable id", openQuestionJSON(staged, "i", "w", "--x", staged), openUnreadable},
+		{"no identity", openQuestionJSON(staged, "", "w", "0000000001", staged), openUnreadable},
 	} {
-		if _, ok := parseOpenQuestion([]byte(bad), staged); ok {
-			t.Errorf("accepted %s", bad)
+		wantQ := openQuestion{}
+		if tc.want == openOne {
+			wantQ = one
+		}
+		if q, found := parseOpenQuestion([]byte(tc.out), staged); found != tc.want || q != wantQ {
+			t.Errorf("%s: = %+v, %d; want %+v, %d", tc.name, q, found, wantQ, tc.want)
 		}
 	}
 }

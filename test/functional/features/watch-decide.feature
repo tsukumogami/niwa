@@ -37,6 +37,30 @@ Feature: niwa watch decide accepts or discards a staged document's draft
     And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" is marked "accepted"
     And the stub koto recorded 1 decision
 
+  @critical
+  Scenario: a decide killed after it recorded is finished by the verb it recorded
+    Given a clean niwa environment
+    And a registered workspace "ws" exists
+    And a staged document session "doc_briefs_alpha-0a1b2c3d" in workspace "ws" waits on its question under a stub koto
+    And niwa is killed when it next asks the stub koto to record an answer
+    When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d accept" from workspace "ws"
+    Then niwa was killed
+    And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" isn't marked
+    And the stub koto recorded 1 decision
+    When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d discard" from workspace "ws"
+    Then the exit code is not 0
+    And the error output contains "niwa watch decide: failed:"
+    And the error output contains "niwa watch decide doc_briefs_alpha-0a1b2c3d accept"
+    And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" isn't marked
+    When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d accept" from workspace "ws"
+    Then the exit code is not 0
+    And the error output contains "niwa watch decide: already-decided:"
+    And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" is marked "accepted"
+    And the decided store of "doc_briefs_alpha-0a1b2c3d" in workspace "ws" holds the stub decision and answer
+    And the draft export of "doc_briefs_alpha-0a1b2c3d" in workspace "ws" holds "briefs/BRIEF-alpha.md"
+    And the live store of "doc_briefs_alpha-0a1b2c3d" in workspace "ws" is read-only
+    And the stub koto recorded 1 decision
+
   # The staged record names an eligible coordinator. Each session is bound
   # the way niwa dispatch binds one: a dispatch mapping holding the hash of
   # the caller key the command runs with.

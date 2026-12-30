@@ -619,13 +619,21 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 // These are the facts a dialog is decided on, and a wake still owed to a
 // session a dialog's act stopped, in the pass and again right before an act.
 // observerBringBackFacts gives a stopped or stalled session's by the same rule
-// (observedTurns), and differs only in how it reads the transcript.
+// (observedTurns), and differs in how it reads the transcript and in that no
+// wake is owed there (wakeOwed).
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, ok := observedCandidate(m)
 	if !ok {
 		return observe.SessionFacts{}
 	}
-	return observedFacts(c, m, now)
+	return observedFacts(c, m, now, wakeOwed(m))
+}
+
+// wakeOwed reports whether the watcher owes m's session a wake, or can't tell
+// because the state it keeps for the session can't be read.
+func wakeOwed(m observe.Marker) bool {
+	st, err := observe.ReadUnstickState(enginebase.HomeDir(), m.SessionID)
+	return err != nil || st.PendingWake != nil
 }
 
 // observedFacts are the facts of m's session, c in niwa's records, as of now:
@@ -633,9 +641,13 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 // that the document doesn't carry (countPossible). The time m's session left an
 // id whose transcript isn't read any more (observe.Marker.IDLeftAt) is one: a
 // person may have typed there right before.
-func observedFacts(c sessionlist.Candidate, m observe.Marker, now time.Time) observe.SessionFacts {
-	person, unattributed := observedActivity(c, m, now)
+//
+// With owed, no turn in doubt ends (observedActivity): an owed wake isn't sent
+// while a turn is in doubt.
+func observedFacts(c sessionlist.Candidate, m observe.Marker, now time.Time, owed bool) observe.SessionFacts {
+	person, unattributed, inDoubt := observedActivity(c, m, now, owed)
 	facts := factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed)))
+	facts.TurnInDoubt = inDoubt
 	if m.IDLeftAt.After(person.MaybeAt) {
 		person.MaybeAt = m.IDLeftAt
 	}
@@ -816,19 +828,44 @@ func observedCandidate(m observe.Marker) (sessionlist.Candidate, bool) {
 // is in the first transcript, so the second one's opening turn counts as any
 // other does. The later of the two transcripts' entries niwa can't place
 // (Activity.MaybeAt) goes with the person's, whichever that is.
-func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time) (person, unattributed activity.Activity) {
+//
+// In a session that never changed its id, an unattributed turn niwa can't tell
+// from another counts at the latest time it may have been (Activity.DoubtAt)
+// once a turn or answer that is a person's came after it. Without a later one
+// it stays unknown. That holds also where niwa's entries claim every turn in
+// doubt, so that the person's own activity reads as an earlier one, and where
+// one of them claims a turn after the person's, which may be a person's too.
+//
+// A turn without a readable time is no turn in doubt, and keeps none open. It
+// counts as no later than the next dated one after it in the file, because the
+// file is only ever added to. So a person's later turn covers it, and one after
+// that turn holds the session by itself for a while (countPossible).
+//
+// After a changed id it stays unknown whatever came later: the turns are spread
+// over two transcripts, or one isn't read any more (observe.Marker.IDLeftAt), and
+// niwa can't be sure there that no person was cut off. It also stays unknown
+// while a wake is owed, and inDoubt then says that this is why.
+func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time, owed bool) (person, unattributed activity.Activity, inDoubt bool) {
 	if c.SessionID == m.SessionID {
-		return observedTurns(c, now)
+		person, unattributed = observedTurns(c, now)
+		doubt := unattributed.DoubtAt
+		again := person.State == activity.StateAt && person.At.After(doubt)
+		if !doubt.IsZero() && again && !owed && m.IDLeftAt.IsZero() {
+			unattributed = activity.Activity{State: activity.StateAt, At: doubt}
+		}
+		return person, unattributed, owed && !doubt.IsZero()
 	}
 	first := c
 	c.SessionID = m.SessionID
 	c.ScanTranscript = countOpening(c.ScanTranscript)
 	person, unattributed = observedTurns(c, now)
+	inDoubt = !unattributed.DoubtAt.IsZero()
 	if !transcriptMissing(first) {
 		p, u := observedTurns(first, now)
+		inDoubt = inDoubt || !u.DoubtAt.IsZero()
 		person, unattributed = laterActivity(person, p), laterActivity(unattributed, u)
 	}
-	return person, unattributed
+	return person, unattributed, owed && inDoubt
 }
 
 // countOpening is scan, or the usual one when it's nil, for a transcript that
@@ -917,7 +954,7 @@ func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, 
 			return observe.SessionFacts{}
 		}
 		c.ScanTranscript = transcripts.scan
-		return observedFacts(c, m, now)
+		return observedFacts(c, m, now, false)
 	}
 }
 

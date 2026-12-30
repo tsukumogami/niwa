@@ -844,7 +844,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		case decidedHoldsUnknown:
 			return removalpass.FailedWhy("its session is stopped, but whether " + store.Decided() + " holds a decision can't be read (" + watch.SanitizeErrorLine(why) + ")")
 		case decidedHoldsDecision:
-			return removalpass.HeldWhy("its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it")
+			return removalpass.HeldWhy("its session, now stopped and removed, left recorded decision " + safeText(listed.ID) + " in " + store.Decided() + ": " + listed.howToFinish(row.handle))
 		}
 	}
 	if present {

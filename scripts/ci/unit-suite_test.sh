@@ -30,7 +30,7 @@ cat > "$work/bin/go" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for go. FAKE holds what a case sets: fail-list, fail-other,
 # fail-<TestName>, skip-<TestName>, more-tests with names beside the seven,
-# more-packages with packages beside the four, removal-tests, internal/removal's
+# more-packages with packages beside the five, removal-tests, internal/removal's
 # tests instead of the four it has,
 # ran, the names a part runs whatever it was given, log-<TestName>, test log
 # lines a part with that test leaves, no-log, and together, which has a third
@@ -43,7 +43,7 @@ case "$*" in
   "list ./internal/cli") echo "$cli" ;;
   "list ./internal/removal") echo example.com/niwa/internal/removal ;;
   "list ./...")
-    printf '%s\n' example.com/niwa/cmd "$cli" example.com/niwa/internal/cliextra example.com/niwa/internal/removal
+    printf '%s\n' example.com/niwa example.com/niwa/cmd "$cli" example.com/niwa/internal/cliextra example.com/niwa/internal/removal
     if [ -e "$FAKE/more-packages" ]; then cat "$FAKE/more-packages"; fi
     ;;
   "test -race -list .* ./internal/cli")
@@ -139,9 +139,9 @@ fail() {
 }
 
 # beside <line>...: the packages that run beside a macOS part. internal/removal's
-# own line is always there too.
+# own line is always there too, and the root package's, which runs alone.
 beside() {
-  printf '%s\n' "$@" "2,3 example.com/niwa/internal/removal" > "$tree/scripts/ci/macos-beside-packages.txt"
+  printf '%s\n' "$@" "2,3 example.com/niwa/internal/removal" "alone example.com/niwa" > "$tree/scripts/ci/macos-beside-packages.txt"
 }
 
 # setup [<file>...]: a clean tree, and a clean FAKE holding the named files.
@@ -198,10 +198,10 @@ skip="-skip ^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)\$"
 setup
 suite
 expect "five runs pass, each with its time and its limit" 0 5 \
-  '^packages: 3 \+ 1 = 4, each in exactly one part$' \
+  '^packages: 4 \+ 1 = 5, each in exactly one part$' \
   '^internal/cli tests: 1 \+ 2 \+ 1 \+ 3 = 7, each in exactly one part$' \
   '^internal/cli tests, macOS parts: 2 \+ 2 \+ 2 \+ 1 = 7, each in exactly one part$' \
-  '^packages, macOS jobs: 3 \+ 1 = 4, each in exactly one part$' \
+  '^packages, macOS jobs: 3 \+ 1 \+ 1 = 5, each in exactly one part$' \
   '^internal/removal tests, macOS halves: 2 \+ 2 = 4, each in exactly one part$' \
   '^functional suite not run: covered by the functional job$' \
   '^every package but internal/cli: passed in [0-9]+ s; slowest package example.com/niwa/internal/cliextra took 40 s, limit 1200 s for each package$' \
@@ -217,7 +217,7 @@ expect "five runs pass, each with its time and its limit" 0 5 \
 # their names: TestC and TestF to the first, TestD to the second, TestB and TestE
 # to the last.
 cat > "$work/want" <<EOF
-test -race -timeout 20m $skip example.com/niwa/cmd example.com/niwa/internal/cliextra example.com/niwa/internal/removal
+test -race -timeout 20m $skip example.com/niwa example.com/niwa/cmd example.com/niwa/internal/cliextra example.com/niwa/internal/removal
 test -race -timeout 20m -json ./internal/cli TestGuide
 test -race -timeout 20m -json ./internal/cli TestC TestF
 test -race -timeout 20m -json ./internal/cli TestD
@@ -255,10 +255,10 @@ one_part() {
   setup
   suite "$part"
   expect "a call for $part runs only that" 0 "$runs" \
-    '^packages: 3 \+ 1 = 4, each in exactly one part$' \
+    '^packages: 4 \+ 1 = 5, each in exactly one part$' \
     '^internal/cli tests: 1 \+ 2 \+ 1 \+ 3 = 7, each in exactly one part$' \
     '^internal/cli tests, macOS parts: 2 \+ 2 \+ 2 \+ 1 = 7, each in exactly one part$' \
-    '^packages, macOS jobs: 3 \+ 1 = 4, each in exactly one part$' \
+    '^packages, macOS jobs: 3 \+ 1 \+ 1 = 5, each in exactly one part$' \
     "^== unit suite, only $part\$" "$@"
   cat "$work/fake/runs" >> "$work/runs-by-part"
 }
@@ -521,7 +521,7 @@ setup
 echo example.com/niwa/internal/new > "$work/fake/more-packages"
 suite
 expect "a new package lands in one macOS job, with nothing else changed" 0 5 \
-  '^packages, macOS jobs: 3 \+ 2 = 5, each in exactly one part$'
+  '^packages, macOS jobs: 3 \+ 1 \+ 2 = 6, each in exactly one part$'
 
 setup
 beside "4 example.com/niwa/internal/cliextra"
@@ -544,6 +544,59 @@ beside "0 example.com/niwa/internal/cliextra" "0 example.com/niwa/internal/cliex
 suite
 expect "a package named twice for one macOS job fails too" 1 0 \
   '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$'
+
+setup
+beside "0 example.com/niwa"
+suite "other packages"
+expect "a package beside a part and alone fails before any test runs, a call for one part too" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$' \
+  '^  example.com/niwa$' \
+  'No test ran.$'
+
+setup
+printf '%s\n' "2,3 example.com/niwa/internal/removal" "alone example.com/niwa/cmd" "alnoe example.com/niwa" > "$tree/scripts/ci/macos-beside-packages.txt"
+suite
+expect "a package in neither run of the last macOS job fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: no part has these:$' \
+  '^  example.com/niwa$' \
+  'No test ran.$'
+
+setup
+beside "first example.com/niwa/internal/cliextra"
+suite
+expect "a package the last macOS job starts with counts once" 0 5 \
+  '^packages, macOS jobs: 2 \+ 1 \+ 2 = 5, each in exactly one part$'
+
+setup
+beside "first example.com/niwa/internal/cliextra" "2 example.com/niwa/internal/cliextra"
+suite
+expect "a package beside a part and on a first line fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$' \
+  '^  example.com/niwa/internal/cliextra$' \
+  'No test ran.$'
+
+setup
+beside "first example.com/niwa/internal/cliextra" "alone example.com/niwa/internal/cliextra"
+suite
+expect "a package alone and on a first line fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$' \
+  '^  example.com/niwa/internal/cliextra$' \
+  'No test ran.$'
+
+setup
+beside "first example.com/niwa/internal/gone"
+suite
+expect "a package on a first line that's gone fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the full list lacks these:$' \
+  '^  example.com/niwa/internal/gone$' \
+  'No test ran.$'
+
+setup
+echo "2,3 example.com/niwa/internal/removal" > "$tree/scripts/ci/macos-beside-packages.txt"
+suite
+expect "no package to run alone fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the part macos-alone is empty$' \
+  'No test ran.$'
 
 setup
 beside "0 example.com/niwa/internal/cli"
@@ -580,6 +633,15 @@ setup
 cat > "$tree/scripts/ci/macos-packages.sh" <<'EOF'
 #!/bin/sh
 [ "$1" = beside ] || exit 2
+EOF
+suite
+expect "a pick of the packages that run alone that fails stops it" 1 0 \
+  "macos-packages.sh failed for the packages macOS runs alone. No test ran.$"
+
+setup
+cat > "$tree/scripts/ci/macos-packages.sh" <<'EOF'
+#!/bin/sh
+[ "$1" != other ] || exit 2
 EOF
 suite
 expect "a pick of the other packages that fails stops it" 1 0 \

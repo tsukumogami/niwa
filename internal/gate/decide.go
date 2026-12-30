@@ -398,7 +398,7 @@ func finish(out Verdict, items []*item) Verdict {
 	}
 	for _, it := range items {
 		why, logged := it.why, it.why
-		if it.op != nil && it.op.Kind == shellops.GateWrite {
+		if it.op != nil && (it.op.Kind == shellops.GateWrite || it.op.Kind == shellops.SecretRead) {
 			shown := it.op.Shown
 			if it.shown != "" {
 				shown = it.shown
@@ -594,6 +594,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = treeReasons[op.Reason]
 		case op.Reason == ReasonLinkUnread:
 			it.why = reasonLinkUnread
+		case op.Reason == ReasonSettingsUnread:
+			it.why = reasonSettingsUnread
 		case op.Reason == ReasonPathSpace:
 			it.why = reasonGateWriteSpace
 		case op.Reason == ReasonTildeUnexpanded:
@@ -615,7 +617,17 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			// Before any role lift: the code may read the file as well
 			// as write it, and no role's entry names interpreter code.
 			it.why = reasonGateWriteInterpreter
-			if op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0 {
+			switch op.Reason {
+			case ReasonSettingsFile:
+				it.why = reasonSettingsInterpreter
+			case ReasonSecretsFile:
+				it.why = reasonSecretsInterpreter
+			case ReasonServersFile:
+				it.why = reasonServersInterpreter
+			}
+			// A file that can hold a secret keeps its own reason, which names
+			// how to read it.
+			if it.why == reasonGateWriteInterpreter && (op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0) {
 				it.why = reasonGateWriteInterpreterRole
 			}
 			if op.Via == shellops.ViaInterpreterRemoval {
@@ -644,6 +656,12 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonSessionEnvWrite
 		case op.Reason == ReasonSessionRecords:
 			it.why = reasonSessionRecordWrite
+		case op.Reason == ReasonSettingsFile:
+			it.why = reasonSettingsWrite
+		case op.Reason == ReasonSecretsFile:
+			it.why = reasonSecretsWrite
+		case op.Reason == ReasonServersFile:
+			it.why = reasonServersWrite
 		case op.Holds != "":
 			// A glob's match that holds a protected name.
 			it.why = holdsReason(op)
@@ -653,6 +671,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			// what its path is. A write a role could lift keeps its say.
 			it.why = findWordReason(*op)
 		}
+	case op.Kind == shellops.SecretRead:
+		it.sev, it.rule, it.why = sevDeny, RuleOperationPrefix+string(op.Kind), secretReadReason(op)
 	default:
 		d, ok := p.mapping(op.Kind)
 		rule := RuleOperationPrefix + string(op.Kind)

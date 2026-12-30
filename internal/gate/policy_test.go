@@ -65,7 +65,7 @@ func TestCatalogDefaults(t *testing.T) {
 		shellops.PRMerge: Deny, shellops.PRClose: Allow, shellops.IssueClose: Ask,
 		shellops.ReleaseCreate: Ask, shellops.ReleaseWorkflow: Ask, shellops.TagPush: Allow,
 		shellops.ProtectedPush: Allow, shellops.ForcePush: Ask,
-		shellops.RepoDelete: Deny, shellops.ForgeSettings: Deny, shellops.GateWrite: Deny,
+		shellops.RepoDelete: Deny, shellops.ForgeSettings: Deny, shellops.GateWrite: Deny, shellops.SecretRead: Deny,
 		shellops.Script: Allow,
 	}
 	for _, k := range shellops.Catalog {
@@ -77,7 +77,7 @@ func TestCatalogDefaults(t *testing.T) {
 	if _, ok := Default(shellops.Posting); ok {
 		t.Error("Default(posting) should be outside the catalog")
 	}
-	for _, k := range []shellops.Kind{shellops.RepoDelete, shellops.ForgeSettings, shellops.GateWrite} {
+	for _, k := range []shellops.Kind{shellops.RepoDelete, shellops.ForgeSettings, shellops.GateWrite, shellops.SecretRead} {
 		for _, d := range []Decision{Ask, Allow, Decision(authority.MergePR)} {
 			if Accepts(k, d) {
 				t.Errorf("Accepts(%s, %s) = true, want deny only", k, d)
@@ -102,7 +102,7 @@ func TestFloor(t *testing.T) {
 		shellops.PRMerge: "merge-pr", shellops.PRClose: "close-issue", shellops.IssueClose: "close-issue",
 		shellops.ReleaseCreate: "cut-release", shellops.ReleaseWorkflow: "cut-release", shellops.TagPush: "cut-release",
 		shellops.ProtectedPush: Allow, shellops.ForcePush: Ask,
-		shellops.RepoDelete: Deny, shellops.ForgeSettings: Deny, shellops.GateWrite: Deny,
+		shellops.RepoDelete: Deny, shellops.ForgeSettings: Deny, shellops.GateWrite: Deny, shellops.SecretRead: Deny,
 	}
 	if !reflect.DeepEqual(p.Operations, wantOps) {
 		t.Errorf("floor operations = %v", p.Operations)

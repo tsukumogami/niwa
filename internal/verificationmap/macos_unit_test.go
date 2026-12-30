@@ -18,7 +18,8 @@ import (
 // the check that they hold the part once, go test over each half, and the check
 // that a half finished the tests it was given.
 // It checks the packages the same way: the other lines pick the ones that run
-// beside a part and the ones left for the fifth job, and run go test over them.
+// beside a part, the ones the fifth job runs alone and the ones it runs after
+// that, and run go test over them.
 // macos-removal.sh runs internal/removal in two halves, beside two of the parts.
 const macOSUnitMatrix = `      matrix:
         include:
@@ -46,8 +47,10 @@ var macOSUnitLines = []string{
 	`                  TMPDIR="${tmp%/}/cli-$half" go test -race -count=1 -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine-$half.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test-$half.json" || status=$?`,
 	`            go list ./... > "$RUNNER_TEMP/pkgs-all.txt"`,
 	`            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"`,
-	`            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-mine.txt"`,
-	`            xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-mine.txt"`,
+	`            scripts/ci/macos-packages.sh alone "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-alone.txt"`,
+	`            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-others.txt"`,
+	`            for run in alone others; do`,
+	`              xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-$run.txt" || status=$?`,
 	`                elif ! jq -n -R -r 'inputs | try fromjson catch empty | select(type == "object" and (.Test | type) == "string") | select(.Action == "pass" or .Action == "fail" or .Action == "skip") | .Test | select(contains("/") | not)' "$RUNNER_TEMP/cli-test-$half.json" > "$RUNNER_TEMP/cli-finished-$half.txt"; then`,
 	`                elif ! scripts/ci/check-split.sh "$cli_pkg, half $half, asked for and finished" "$RUNNER_TEMP/cli-mine-$half.txt" "$RUNNER_TEMP/cli-finished-$half.txt"; then`,
 	`            scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &`,
@@ -80,9 +83,12 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 
 		"a part runs another part's packages":           {`macos-packages.sh beside "$CLI_INDEX"`, `macos-packages.sh beside 0`},
 		"the packages beside come from another list":    {`"$CLI_INDEX" scripts/ci/macos-beside-packages.txt`, `"$CLI_INDEX" scripts/ci/macos-some-packages.txt`},
-		"the other packages are picked by another list": {`"$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt`, `"$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-some-packages.txt`},
+		"the packages alone are picked by another list": {`alone "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt`, `alone "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-some-packages.txt`},
+		"the other packages are picked by another list": {`other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt`, `other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-some-packages.txt`},
+		"the packages alone don't run":                  {`for run in alone others; do`, `for run in others; do`},
+		"the other packages don't run":                  {`for run in alone others; do`, `for run in alone; do`},
 		"the other packages are picked from fewer":      {"            go list ./... >", "            go list ./internal/... >"},
-		"the picked packages aren't the ones run":       {`$' < "$RUNNER_TEMP/pkgs-mine.txt"`, `$' < "$RUNNER_TEMP/pkgs-rest.txt"`},
+		"the picked packages aren't the ones run":       {`$' < "$RUNNER_TEMP/pkgs-$run.txt"`, `$' < "$RUNNER_TEMP/pkgs-rest.txt"`},
 		"tests beside a part are skipped":               {`-skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-skip . < "$RUNNER_TEMP/pkgs-beside.txt"`},
 		"the packages beside a part get another limit":  {`-timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-timeout 40m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`},
 		"a job runs another job's half of removal":      {`macos-removal.sh run "$CLI_INDEX"`, `macos-removal.sh run 2`},
@@ -180,17 +186,17 @@ func checkMacOSPartCount(workflow, suite string) error {
 }
 
 // standInGo stands in for go in the macOS unit step. FAKE holds what a case
-// sets: package-exit, cli-a-exit and cli-b-exit, the status of a go test run,
-// list-exit, that of the test list, and tests, the tests that list holds. A half
-// that passes finishes the tests it was asked for, less the one cli-a-misses or
-// cli-b-misses names. With cli-a-garbled or cli-b-garbled, its -json stream holds
-// no JSON. A run is named package, or cli-a or cli-b after the half's folder for
-// temporary files. The run that kill names kills what would write its status: the
-// subshell, or macos-removal.sh for removal. In the folder "slow", a run named
-// there takes a second, so the others end first; with "together", each run waits
-// for the ones named there to start. removal-exit and removal-tests are the
-// status of internal/removal's half, a run named removal, and the names that
-// finish in it.
+// sets: package-exit, alone-exit, cli-a-exit and cli-b-exit, the status of a go
+// test run, list-exit, that of the test list, and tests, the tests that list
+// holds. A half that passes finishes the tests it was asked for, less the one
+// cli-a-misses or cli-b-misses names. With cli-a-garbled or cli-b-garbled, its
+// -json stream holds no JSON. A run is named package, alone when it's over the
+// root package only, or cli-a or cli-b after the half's folder for temporary
+// files. The run that kill names kills what would write its status: the subshell,
+// or macos-removal.sh for removal. In the folder "slow", a run named there takes
+// a second, so the others end first; with "together", each run waits for the ones
+// named there to start. removal-exit and removal-tests are the status of
+// internal/removal's half, a run named removal, and the names that finish in it.
 // beside, when a case has it, is the text of macos-beside-packages.txt, and shard
 // a script in the place of cli-shard.sh, which is then real-shard.sh.
 // $FAKE/runs gets a line for each run.
@@ -215,7 +221,7 @@ begin() {
 killed() { [ "$(cat "$FAKE/kill" 2>/dev/null)" = "$1" ]; }
 case "$*" in
   "list ./internal/cli") echo "$cli" ;;
-  "list ./...") printf '%s\n' example.com/niwa/cmd "$cli" example.com/niwa/internal/gate example.com/niwa/internal/new example.com/niwa/internal/removal ;;
+  "list ./...") printf '%s\n' example.com/niwa example.com/niwa/cmd "$cli" example.com/niwa/internal/gate example.com/niwa/internal/new example.com/niwa/internal/removal ;;
   "test -race -list .* ./internal/cli")
     cat "$FAKE/tests"
     printf 'ok  \t%s\t0.01s\n' "$cli"
@@ -266,13 +272,15 @@ case "$*" in
   "test -race -count=1 -timeout 20m -skip "* | "test -race -timeout 20m -skip "*)
     if [ "$3" = -count=1 ]; then shift; fi
     shift 6
-    begin package "$*"
-    if killed package; then
+    run=package
+    if [ "$*" = example.com/niwa ]; then run=alone; fi
+    begin "$run" "$*"
+    if killed "$run"; then
       # Ends the subshell that would write the status: xargs' parent.
       kill -9 "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
       exit 0
     fi
-    code=$(status package)
+    code=$(status "$run")
     for name in "$@"; do
       if [ "$code" = 0 ]; then
         printf 'ok  \t%s\t795.4s\n' "$name"
@@ -336,7 +344,7 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 	write(filepath.Join(ci, "go-test-report_test.sh"), "#!/bin/sh\n")
 	write(filepath.Join(ci, "cli-pinned-tests.txt"), "2 TestA\n")
 	write(filepath.Join(ci, "removal-pinned-tests.txt"), "2 TestR\n3 TestS\n")
-	write(filepath.Join(ci, "macos-beside-packages.txt"), "0 example.com/niwa/internal/gate\n2,3 example.com/niwa/internal/removal\n")
+	write(filepath.Join(ci, "macos-beside-packages.txt"), "0 example.com/niwa/internal/gate\n2,3 example.com/niwa/internal/removal\nalone example.com/niwa\n")
 	write(filepath.Join(bin, "go"), standInGo)
 	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\nTestE\nTestF\nTestG\nTestJ\nTestI\nTestH\n")
 	for name, text := range fake {
@@ -385,6 +393,16 @@ func TestTheMacOSUnitStepKeepsEveryResult(t *testing.T) {
 		cliFailed  = "::error::example.com/niwa/internal/cli, this shard's part: FAILED (exit "
 
 		removalFailed = "::error::internal/removal, the half beside internal/cli "
+
+		alone, others = "alone example.com/niwa", "package example.com/niwa/cmd example.com/niwa/internal/new"
+		aloneOK       = "ok  \texample.com/niwa\t795.4s\n"
+		aloneFail     = "FAIL\texample.com/niwa\t66.0s\n"
+		alonePassed   = "the run over pkgs-alone.txt: passed in "
+		aloneFailed   = "::error::the run over pkgs-alone.txt: FAILED (exit "
+		othersOK      = "ok  \texample.com/niwa/cmd\t795.4s\n"
+		othersFail    = "FAIL\texample.com/niwa/cmd\t66.0s\n"
+		othersPassed  = "the run over pkgs-others.txt: passed in "
+		othersFailed  = "::error::the run over pkgs-others.txt: FAILED (exit "
 	)
 	half := func(half, result string) string {
 		if result == "passed" {
@@ -471,13 +489,23 @@ func TestTheMacOSUnitStepKeepsEveryResult(t *testing.T) {
 			want: []string{cliOK, half("a", "passed"), cliOK, half("b", "passed"), removalFailed + "3 of 4: FAILED (exit unknown: the run left no status)", cliPassed}},
 		{name: "a half of the part beside half of removal fails", index: "2", fake: map[string]string{"cli-a-exit": "1"}, red: true, runs: part3,
 			want: []string{cliFail, half("a", "1)"), cliOK, half("b", "passed"), "3 of 4: passed in ", cliFailed + "1)"}, lacks: []string{removalFailed}},
-		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},
-			want: []string{"this shard runs 2 of 5 packages"}, lacks: []string{"::error::"}},
-		{name: "no package is left for the last job", index: "", red: true,
-			fake: map[string]string{"beside": "0 example.com/niwa/cmd\n0 example.com/niwa/internal/gate\n1 example.com/niwa/internal/new\n2,3 example.com/niwa/internal/removal\n"},
+		{name: "the last job, a new package in its second run", index: "", runs: []string{alone, others},
+			want: []string{"this shard runs 3 of 6 packages", ", 1 of them first and alone\n", aloneOK, alonePassed, othersOK, othersPassed}, lacks: []string{"::error::"}},
+		{name: "the last job's second run starts with the package named first", index: "",
+			fake: map[string]string{"beside": "0 example.com/niwa/internal/gate\n2,3 example.com/niwa/internal/removal\nfirst example.com/niwa/internal/new\nalone example.com/niwa\n"},
+			runs: []string{alone, "package example.com/niwa/internal/new example.com/niwa/cmd"}, want: []string{alonePassed, othersPassed}, lacks: []string{"::error::"}},
+		{name: "no package is left for the last job's second run", index: "", red: true,
+			fake: map[string]string{"beside": "0 example.com/niwa/cmd\n0 example.com/niwa/internal/gate\n1 example.com/niwa/internal/new\n2,3 example.com/niwa/internal/removal\nalone example.com/niwa\n"},
+			want: []string{"::error::this shard picked no packages"}},
+		{name: "no package is named to run alone", index: "", red: true,
+			fake: map[string]string{"beside": "0 example.com/niwa/internal/gate\n2,3 example.com/niwa/internal/removal\n"},
 			want: []string{"::error::this shard picked no packages"}},
 		{name: "one of the other packages fails", index: "", fake: map[string]string{"package-exit": "1"}, red: true,
-			runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"}, want: []string{"FAIL\texample.com/niwa/cmd"}},
+			runs: []string{alone, others}, want: []string{aloneOK, alonePassed, othersFail, othersFailed}, lacks: []string{aloneFailed}},
+		{name: "the package alone fails", index: "", fake: map[string]string{"alone-exit": "1"}, red: true,
+			runs: []string{alone, others}, want: []string{aloneFail, aloneFailed, othersOK, othersPassed}, lacks: []string{othersFailed}},
+		{name: "both runs of the last job fail", index: "", fake: map[string]string{"alone-exit": "1", "package-exit": "1"}, red: true,
+			runs: []string{alone, others}, want: []string{aloneFail, aloneFailed, othersFail, othersFailed}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

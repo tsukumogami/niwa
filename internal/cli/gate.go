@@ -53,10 +53,12 @@ func defaultGateLogPath() string {
 }
 
 // The tools the gate routes. Bash and Monitor carry a command; the edit
-// tools a path; a tool-server call is named mcp__<server>__<tool>.
+// tools and Read a path; a tool-server call is named mcp__<server>__<tool>.
 var (
 	gateCommandTools = map[string]bool{"Bash": true, "Monitor": true}
 	gateEditTools    = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true}
+	// gateReadTool prints a file whole.
+	gateReadTool = "Read"
 )
 
 // gatePoints are the decision points a gate binds with: the authorities'
@@ -112,7 +114,8 @@ func newGateHookCmd() *cobra.Command {
 -C names a directory in the instance the hook is installed in; the instance
 comes from there, never from the payload's cwd. A Bash or Monitor command is
 classified into operations; an Edit, Write, MultiEdit or NotebookEdit call is
-checked against the gate's protected paths; an mcp__ tool-server call is
+checked against the gate's protected paths; a Read call is refused for a
+file that can hold a secret; an mcp__ tool-server call is
 matched against [gate.tools]; any other tool gets none. The session is bound
 to its dispatch only when an operation needs it.
 
@@ -125,9 +128,9 @@ prompt.
 
 The payload's keys are read exactly: a duplicate key, a key matching a field
 the gate reads only when case is ignored, a Bash or Monitor command that
-isn't a string, or an edit tool's path that is missing, empty or not a string
-make the payload one it can't read. A NotebookEdit call's path is
-notebook_path; a Write, Edit or MultiEdit call's is file_path. The other key,
+isn't a string, or an edit tool's or Read's path that is missing, empty or
+not a string make the payload one it can't read. A NotebookEdit call's path is
+notebook_path; a Write, Edit, MultiEdit or Read call's is file_path. The other key,
 present with a different value, makes the payload unreadable too.
 
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
@@ -257,7 +260,7 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 	cmd.Flags().StringVar(&sessionID, "session", "", "the session id to decide for (a lowercase UUID)")
 	cmd.Flags().StringVarP(&dir, "dir", "C", "", "an absolute directory in the instance to decide in")
 	cmd.Flags().StringArrayVar(&commands, "command", nil, "a Bash command line to decide (repeatable)")
-	cmd.Flags().StringVar(&tool, "tool", "", "a tool name to decide (an mcp__ tool, an edit tool, Bash or Monitor)")
+	cmd.Flags().StringVar(&tool, "tool", "", "a tool name to decide (an mcp__ tool, an edit tool, Read, Bash or Monitor)")
 	cmd.Flags().StringVar(&input, "input", "", "the --tool call's input, a JSON object")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitCodeError{code: 2, err: err}
@@ -454,7 +457,7 @@ var (
 // read exactly: a duplicate key, at the top level or in tool_input, or a key
 // that differs from a field the gate reads only by case (encoding/json would
 // let either override the field); a command tool's command that is missing,
-// null or not a string; and an edit tool's path that gateEditPath can't read.
+// null or not a string; and an edit tool's or Read's path that gateEditPath can't read.
 // Other unknown keys are allowed, since Claude Code adds fields.
 func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 	raw, err := io.ReadAll(io.LimitReader(r, gatePayloadCap+1))
@@ -487,7 +490,7 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 	switch {
 	case gateCommandTools[p.ToolName]:
 		read = gateCommandFields
-	case gateEditTools[p.ToolName]:
+	case gateEditTools[p.ToolName], p.ToolName == gateReadTool:
 		read = gateEditFields
 	}
 	input := map[string]any{}
@@ -504,7 +507,7 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 		if _, ok := input["command"].(string); !ok {
 			return gatePayload{}, nil, false
 		}
-	case gateEditTools[p.ToolName]:
+	case gateEditTools[p.ToolName], p.ToolName == gateReadTool:
 		if _, ok := gateEditPath(p.ToolName, input); !ok {
 			return gatePayload{}, nil, false
 		}
@@ -512,9 +515,10 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 	return p, input, true
 }
 
-// gateEditPath returns the path an edit tool writes: notebook_path for
-// NotebookEdit, file_path for Write, Edit and MultiEdit. It must be a
-// non-empty string. The other key, when present, must be the same string:
+// gateEditPath returns the path an edit tool writes, or Read reads:
+// notebook_path for NotebookEdit, file_path for Write, Edit, MultiEdit and
+// Read. It must be a non-empty string. The other key, when present, must be
+// the same string:
 // a different value, or one that isn't a string, could be a decoy the check
 // would read in place of the path the tool writes, so the call is unreadable.
 func gateEditPath(tool string, input map[string]any) (string, bool) {
@@ -1023,16 +1027,17 @@ func (g *gateContext) lineDirLimit() time.Duration {
 }
 
 // takeLimit is the time gate.TakeWrites and then gate.TreeWrites, the last of
-// the readings, may take together: gate.TreeLimit, or less when a tenth of a
-// second wouldn't be left after it for the verdict.
+// the readings with a limit, may take together: gate.TreeLimit, or less when a
+// tenth of a second wouldn't be left after it for gate.SecretReads and the
+// verdict.
 func (g *gateContext) takeLimit() time.Duration {
 	return min(gate.TreeLimit, max(gateWatchdog, gateDeepLimit)-100*time.Millisecond-time.Since(g.started))
 }
 
 // route turns a tool call into the gate's input: a Bash or Monitor command
 // through the classifier and the write and ref resolvers, an edit tool's
-// path through the protected-path check, a tool-server call through
-// [gate.tools]. Any other tool gives no operation. With a policy that can't
+// path through the protected-path check, Read's through the check for files
+// that can hold a secret, a tool-server call through [gate.tools]. Any other tool gives no operation. With a policy that can't
 // load, a call that could be gated fails and any other gives none.
 func (g *gateContext) route(tool string, input map[string]any, cwd string) gateRoute {
 	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness, NiwaFlags: niwaFlagTable()}
@@ -1069,6 +1074,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		added = append(added, gate.TakeWrites(text, opts, res, env, time.Until(until))...)
 		added = append(added, gate.TreeWrites(res, slices.Concat(writes, added), env, time.Until(until))...)
 		looked()
+		// Reads come last, so a line that also writes there keeps the
+		// write's reason.
+		added = append(added, gate.SecretReads(text, opts, res, env)...)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
@@ -1094,8 +1102,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				in.Commands, in.Text = nil, ""
 				return gateRoute{in: in}
 			}
-			// A write to the gate's own files is gated whatever the
-			// policy says, so it fails too.
+			// A write to the gate's own files, or a read of one that can
+			// hold a secret, is gated whatever the policy says, so it
+			// fails too.
 			if gate.CouldBeGated(res, tool) || len(writes)+len(added) > 0 {
 				return g.policyFailure()
 			}
@@ -1170,8 +1179,10 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			if known && op.Reason == "" && op.LiftPaths == nil && op.LiftFull == nil {
 				op.Reason = gate.ClaudeSessionWrite(expanded, env)
 			}
-			if known && op.Reason == "" && op.LiftStop == "" && op.LiftPaths == nil && op.LiftFull == nil && gate.LinkUnread(expanded, env) {
-				op.Reason = gate.ReasonLinkUnread
+			if known && op.Reason == "" && op.LiftStop == "" && op.LiftPaths == nil && op.LiftFull == nil {
+				if op.Reason = gate.SecretFileWrite(expanded, env); op.Reason == "" && gate.LinkUnread(expanded, env) {
+					op.Reason = gate.ReasonLinkUnread
+				}
 			}
 			in.Operations = []shellops.Operation{op}
 		} else if gate.HomeUnreadParallel(expanded, env) || expanded != p && gate.HomeUnreadParallel(p, env) {
@@ -1182,6 +1193,15 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				return g.policyFailure()
 			}
 			in.Operations = []shellops.Operation{{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.GateWrite}, Reason: gate.ReasonHomeUnread, Argv: []string{tool}}}
+		}
+	case tool == gateReadTool:
+		p, ok := gateEditPath(tool, input)
+		if !ok {
+			return gateRoute{failure: gate.FailurePayload}
+		}
+		in.Operations = gate.SecretFileRead(p, env)
+		if g.policyErr != nil && len(in.Operations) > 0 {
+			return g.policyFailure()
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {

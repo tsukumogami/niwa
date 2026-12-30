@@ -298,7 +298,7 @@ func TestCauseTableNamesEveryConstant(t *testing.T) {
 // otherLineReasons are the reasons only a dialog's, an idle worker's or a
 // disarmed host's line carries.
 var otherLineReasons = []DecisionReason{
-	WhyPromptOwned, WhyPromptOwnerUnreadable, WhyAgeUnknown, WhyNeedsUnreadable, WhyBlockingNeed,
+	WhyTurnInDoubt, WhyPromptOwned, WhyPromptOwnerUnreadable, WhyAgeUnknown, WhyNeedsUnreadable, WhyBlockingNeed,
 	WhyQuestionOpen, WhyQuestionRecorded, WhySandboxRequest, WhyJobStateUnreadable, WhyOpenCallsUnreadable,
 	WhySubagentBesideCall, WhyNoOpenCall, WhyStatusRecordUndecided, WhyTerminalAttached,
 	WhyDialogChanged, WhyWaitWordUnknown,

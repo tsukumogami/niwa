@@ -420,11 +420,11 @@ type LaunchSpec struct {
 	// for an agent niwa can't resume this way.
 	ResumeLaunchArgs []string
 
-	// PermissionModes is the agent's permission-mode vocabulary that
-	// `niwa resume` can order, strictest first. A resume launches with the
-	// stricter of the recorded mode and the one current policy gives, so a
-	// mode missing from this list can't be placed and is refused rather than
-	// guessed at. Empty for an agent with no such order.
+	// PermissionModes are the agent's permission modes that compare with each
+	// other, strictest first. Claude Code has two more, auto and dontAsk, which
+	// a worker is launched and resumed in too (authcheck.TakesPermissionMode).
+	// Empty for an agent with no such order, which `niwa resume` can't bring
+	// back.
 	PermissionModes []string
 
 	// RetaskDelivery says how `niwa retask` hands a worker whose job entry is

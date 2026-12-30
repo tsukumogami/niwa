@@ -21,7 +21,8 @@ var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clido
 	if !ok {
 		return clidoc.ModeFact{Unreadable: true}, clidoc.Activity{}
 	}
-	return sessionlist.ModeFact(c.WorkspaceRoot, c), sessionlist.ActivityDoc(observedActivity(c, m, now))
+	person, unattributed, _ := observedActivity(c, m, now, wakeOwed(m))
+	return sessionlist.ModeFact(c.WorkspaceRoot, c), sessionlist.ActivityDoc(person, unattributed)
 }
 
 // mode is Config.Mode: the pass's gate asks a mode command with final_say

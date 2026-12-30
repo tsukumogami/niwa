@@ -247,9 +247,27 @@ func TestCheckStoreTreeRefusesAnAimedEntry(t *testing.T) {
 	if err := CheckStoreTree(live); err != nil {
 		t.Fatalf("clean store: %v", err)
 	}
-	writeTestFile(t, filepath.Join(live, "sessions", "s1", "ctx", "koto", "aimed", "a1"), "{}")
-	if err := CheckStoreTree(live); !errors.Is(err, ErrTampered) {
-		t.Fatalf("aimed entry: err = %v, want ErrTampered", err)
+	for _, entry := range []string{"aimed/a1", "copies/r1/a1"} {
+		live := t.TempDir()
+		writeTestFile(t, filepath.Join(live, "sessions", "s1", "ctx", "koto", entry), "{}")
+		if err := CheckStoreTree(live); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s: err = %v, want ErrTampered", entry, err)
+		}
+	}
+}
+
+// A koto store's copies are recognised whatever the letter case of their names.
+func TestCheckStoreTreeRefusesAnAimedEntryInAnyLetterCase(t *testing.T) {
+	for _, entry := range []string{
+		"sessions/s1/ctx/koto/AIMED/a1",
+		"Sessions/s1/CTX/Koto/Copies/r1/a1",
+		"\u017fe\u017f\u017fions/s1/ctx/\u212aoto/copie\u017f/r1/a1",
+	} {
+		live := t.TempDir()
+		writeTestFile(t, filepath.Join(live, entry), "{}")
+		if err := CheckStoreTree(live); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s: err = %v, want ErrTampered", entry, err)
+		}
 	}
 }
 
@@ -264,35 +282,211 @@ func TestCheckStoreTreeRefusesALinkedTop(t *testing.T) {
 	}
 }
 
-func TestRewriteTemplatePaths(t *testing.T) {
-	live := filepath.Join(t.TempDir(), "live")
-	cp := filepath.Join(t.TempDir(), "decided")
-	state := filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl")
-	header := `{"schema_version":1,"template_path":"` + live + `/cache/abc.json","name":"x"}`
-	writeTestFile(t, state, header+"\n{\"event\":1}\n")
+// kotoLogs are logs koto wrote for a workflow just started, with the paths, the
+// host and the ids replaced. STORE stands for the koto home.
+var kotoLogs = map[string]string{
+	"koto 0.51": `{"schema_version":1,"workflow":"s1","template_hash":"9e7799e2697da9a68cb958c8c00cc007902046be221a52cfdea6a86e2e65f827","created_at":"2026-12-30T08:16:05.413Z","template_source_dir":"/work","execution_dir":"/work","session_id":"00000000-0000-4000-8000-000000000001","template_name":"draft","template_source_file":"work.md","origin":{"anchor":"/work","store":{"kind":"local","base":"STORE/sessions"}},"dispatch_epoch":0}
+{"seq":1,"timestamp":"2026-12-30T08:16:05.413Z","type":"workflow_initialized","payload":{"template_path":"STORE/cache/9e7799e2697da9a68cb958c8c00cc007902046be221a52cfdea6a86e2e65f827.json","variables":{},"machine":"host"}}
+{"seq":2,"timestamp":"2026-12-30T08:16:05.413Z","type":"transitioned","payload":{"from":null,"to":"write","condition_type":"auto"}}
+{"seq":3,"timestamp":"2026-12-30T08:16:05.451Z","type":"intent_updated","payload":{"intent":"Write the draft."}}
+`,
+	"koto 0.65": `{"schema_version":1,"workflow":"s1","template_hash":"9e7799e2697da9a68cb958c8c00cc007902046be221a52cfdea6a86e2e65f827","created_at":"2026-12-30T08:16:05.506Z","template_source_dir":"/work","execution_dir":"/work","session_id":"00000000-0000-4000-8000-000000000002","template_name":"draft","template_source_file":"work.md","origin":{"anchor":"/work","store":{"kind":"local","base":"STORE/sessions"}},"dispatch_epoch":0}
+{"seq":1,"timestamp":"2026-12-30T08:16:05.506Z","type":"workflow_initialized","payload":{"template_path":"STORE/cache/9e7799e2697da9a68cb958c8c00cc007902046be221a52cfdea6a86e2e65f827.json","variables":{},"machine":"host"},"home_id":"00000000000000000000000000000001","home_machine":"host"}
+{"seq":2,"timestamp":"2026-12-30T08:16:05.506Z","type":"transitioned","payload":{"from":null,"to":"write","condition_type":"auto"},"home_id":"00000000000000000000000000000001","home_machine":"host"}
+{"seq":3,"timestamp":"2026-12-30T08:16:05.561Z","type":"intent_updated","payload":{"intent":"Write the draft."}}
+`,
+}
 
-	if err := RewriteTemplatePaths(cp, live); err != nil {
+// kotoAnchorLog is the log of an agent session's own koto session, whose
+// template is in the session's folder and named without one.
+const kotoAnchorLog = `{"schema_version":1,"workflow":"anchor-s1","template_hash":"11b2843f76eaf80bf2712c8eb86841daeb48147b8cad11ddf55287e819104c3b","created_at":"2026-12-30T08:18:16.502Z","execution_dir":"/work","session_id":"00000000-0000-4000-8000-000000000003","template_name":"koto-anchor","dispatch_epoch":0,"kind":"anchor","holds_recorded":true}
+{"seq":1,"timestamp":"2026-12-30T08:18:16.502Z","type":"workflow_initialized","payload":{"template_path":"11b2843f76eaf80bf2712c8eb86841daeb48147b8cad11ddf55287e819104c3b.json","variables":{},"machine":"host"}}
+{"seq":2,"timestamp":"2026-12-30T08:18:16.502Z","type":"transitioned","payload":{"from":null,"to":"open","condition_type":"auto"}}
+`
+
+// The template a copied workflow names is the copy's own, for a copy that is
+// read where it was made and for one that is renamed after its checks. The
+// rest of the log stays as koto wrote it.
+func TestRewriteTemplatePaths(t *testing.T) {
+	for version, log := range kotoLogs {
+		for _, final := range []string{"copy", "decided"} {
+			t.Run(version+", read at "+final, func(t *testing.T) {
+				live := filepath.Join(t.TempDir(), "live")
+				base := t.TempDir()
+				cp, used := filepath.Join(base, "copy"), filepath.Join(base, final)
+				state := filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl")
+				written := strings.ReplaceAll(log, "STORE", live)
+				writeTestFile(t, state, written)
+				if err := RewriteTemplatePaths(cp, live, used); err != nil {
+					t.Fatalf("RewriteTemplatePaths: %v", err)
+				}
+				got, err := os.ReadFile(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := strings.Replace(written, live+"/cache/", used+"/cache/", 1); string(got) != want {
+					t.Errorf("rewritten state:\n%s\nwant:\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
+// A koto store's logs are found whatever its path holds.
+func TestRewriteTemplatePathsFindsLogsWhateverThePathHolds(t *testing.T) {
+	for _, name := range []string{"a[b]", "a[b"} {
+		base := filepath.Join(t.TempDir(), name)
+		live, cp := filepath.Join(base, "live"), filepath.Join(base, "copy")
+		state := filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl")
+		written := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", live)
+		writeTestFile(t, state, written)
+		if err := RewriteTemplatePaths(cp, live, cp); err != nil {
+			t.Errorf("%s: RewriteTemplatePaths: %v", name, err)
+			continue
+		}
+		got, err := os.ReadFile(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(written, live+"/cache/", cp+"/cache/", 1); string(got) != want {
+			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+}
+
+// A koto store's logs are recognised whatever the letter case of their names,
+// and rewritten or refused by the same rules.
+func TestRewriteTemplatePathsFindsLogsInAnyLetterCase(t *testing.T) {
+	for _, name := range []string{"KOTO-s1.State.JSONL", "\u212aoto-s1.\u017ftate.j\u017fonl"} {
+		live, cp := filepath.Join(t.TempDir(), "live"), t.TempDir()
+		state := filepath.Join(cp, "sessions", "s1", name)
+		written := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", live)
+		writeTestFile(t, state, written)
+		if err := RewriteTemplatePaths(cp, "/another/live", cp); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s, a template outside the cache: err = %v, want ErrTampered", name, err)
+		}
+		if err := RewriteTemplatePaths(cp, live, cp); err != nil {
+			t.Errorf("%s: RewriteTemplatePaths: %v", name, err)
+		}
+		got, err := os.ReadFile(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(written, live+"/cache/", cp+"/cache/", 1); string(got) != want {
+			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+}
+
+// Two logs whose names differ only in letter case are two files on a disk that
+// tells them apart. Each is rewritten or refused, whatever the other holds.
+func TestRewriteTemplatePathsTakesEachOfTwoLogsThatDifferInCase(t *testing.T) {
+	names := []string{"koto-s1.state.jsonl", "KOTO-s1.state.jsonl"}
+	live := filepath.Join(t.TempDir(), "live")
+	good := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", live)
+	outside := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", "/another/live")
+	store := func(first, second string) (cp, dir string) {
+		cp = t.TempDir()
+		dir = filepath.Join(cp, "sessions", "s1")
+		writeTestFile(t, filepath.Join(dir, names[0]), first)
+		writeTestFile(t, filepath.Join(dir, names[1]), second)
+		if entries, err := os.ReadDir(dir); err != nil {
+			t.Fatal(err)
+		} else if len(entries) != 2 {
+			t.Skip("this disk ignores letter case")
+		}
+		return cp, dir
+	}
+
+	cp, dir := store(good, good)
+	if err := RewriteTemplatePaths(cp, live, cp); err != nil {
 		t.Fatalf("RewriteTemplatePaths: %v", err)
 	}
-	got, _ := os.ReadFile(state)
-	want := strings.Replace(header, live+"/cache/", cp+"/cache/", 1) + "\n{\"event\":1}\n"
-	if string(got) != want {
-		t.Errorf("rewritten state:\n%s\nwant:\n%s", got, want)
+	for _, name := range names {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(good, live+"/cache/", cp+"/cache/", 1); string(got) != want {
+			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
 	}
 
-	// A template outside live/cache is refused.
-	writeTestFile(t, state, `{"template_path":"/etc/x.json"}`+"\n")
-	if err := RewriteTemplatePaths(cp, live); !errors.Is(err, ErrTampered) {
-		t.Errorf("foreign template_path: err = %v, want ErrTampered", err)
+	for i, logs := range [][2]string{{outside, good}, {good, outside}} {
+		cp, _ := store(logs[0], logs[1])
+		if err := RewriteTemplatePaths(cp, live, cp); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s names a template outside the cache: err = %v, want ErrTampered", names[i], err)
+		}
 	}
-	writeTestFile(t, state, `{"template_path":"`+live+`/cache/../../x.json"}`+"\n")
-	if err := RewriteTemplatePaths(cp, live); !errors.Is(err, ErrTampered) {
-		t.Errorf("dot-dot template_path: err = %v, want ErrTampered", err)
+}
+
+func TestRewriteTemplatePathsRefusesAFolderItCantRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
 	}
-	// A header with no template_path is left alone.
-	writeTestFile(t, state, `{"schema_version":1}`+"\n")
-	if err := RewriteTemplatePaths(cp, live); err != nil {
-		t.Errorf("no template_path: %v", err)
+	for _, folder := range []string{"sessions", "sessions/s1"} {
+		cp := t.TempDir()
+		writeTestFile(t, filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl"), kotoAnchorLog)
+		locked := filepath.Join(cp, folder)
+		if err := os.Chmod(locked, 0o100); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(locked, 0o700) })
+		if err := RewriteTemplatePaths(cp, "/live", cp); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s: err = %v, want ErrTampered", folder, err)
+		}
+	}
+	if err := RewriteTemplatePaths(t.TempDir(), "/live", "/used"); err != nil {
+		t.Errorf("a store with no sessions: %v", err)
+	}
+}
+
+func TestRewriteTemplatePathsLeavesOrRefuses(t *testing.T) {
+	const header = `{"schema_version":1,"workflow":"s1"}` + "\n"
+	event := func(path string) string {
+		return `{"seq":1,"type":"workflow_initialized","payload":{"template_path":"` + path + `","variables":{}}}` + "\n"
+	}
+	const moved = `{"seq":2,"type":"transitioned","payload":{"from":null,"to":"write"}}` + "\n"
+	for _, tc := range []struct {
+		name, log string
+		refused   bool
+	}{
+		{"a template in the session's own folder", kotoAnchorLog, false},
+		{"no template", header + event("") + moved, false},
+		{"a header alone", header, false},
+		{"a final line that broke off", header + moved + `{"seq":2,"type":"workf`, false},
+		{"a template elsewhere", header + event("/etc/x.json"), true},
+		{"a path that climbs out of the cache", header + event("LIVE/cache/../../x.json"), true},
+		{"a relative path into another folder", header + event("../s2/x.json"), true},
+		{"a relative path to the folder above", header + event(".."), true},
+		{"a second start with a template elsewhere", header + event("LIVE/cache/a.json") + event("/etc/x.json"), true},
+		{"a key koto doesn't read", header + `{"seq":1,"type":"workflow_initialized","payload":{"template_path":"/etc/x.json","TEMPLATE_PATH":"LIVE/cache/a.json"}}` + "\n", true},
+		{"a template path that isn't text", header + `{"seq":1,"type":"workflow_initialized","payload":{"template_path":["/etc/x.json"]}}` + "\n" + moved, true},
+		{"a final event whose template path isn't text", header + `{"seq":1,"type":"workflow_initialized","payload":{"template_path":["/etc/x.json"]}}` + "\n", true},
+		{"an event without a template path", header + `{"seq":1,"type":"workflow_initialized","payload":{"variables":{}}}` + "\n" + moved, true},
+		{"a final line with two events", header + strings.TrimSpace(event("/etc/x.json")) + moved, true},
+		{"a final line with an event and a broken one", header + strings.TrimSpace(event("/etc/x.json")) + `{"seq":2,"type":"tr`, true},
+		{"a final event after a vertical tab", header + moved + "\v" + event("/etc/x.json"), true},
+		{"a final event after a no-break space", header + moved + "\u00a0" + event("/etc/x.json"), true},
+		{"a final line that isn't an event", header + moved + "not an event\n", true},
+		{"the path twice in one event", header + `{"seq":1,"type":"workflow_initialized","payload":{"template_path":"LIVE/cache/a.json","variables":{"x":"LIVE/cache/a.json"}}}` + "\n", true},
+		{"a line that isn't an event before the end", header + "not an event\n" + moved, true},
+		{"no header", "not a header\n" + moved, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := filepath.Join(t.TempDir(), "live")
+			cp := filepath.Join(t.TempDir(), "decided")
+			state := filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl")
+			written := strings.ReplaceAll(tc.log, "LIVE", live)
+			writeTestFile(t, state, written)
+			err := RewriteTemplatePaths(cp, live, cp)
+			if tc.refused != errors.Is(err, ErrTampered) || (!tc.refused && err != nil) {
+				t.Errorf("err = %v, want a refusal: %v", err, tc.refused)
+			}
+			if got, _ := os.ReadFile(state); string(got) != written {
+				t.Errorf("the log changed:\n%s\nwant:\n%s", got, written)
+			}
+		})
 	}
 }
 
