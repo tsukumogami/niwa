@@ -2,7 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +170,69 @@ func TestADoubtfulTurnAloneStaysUnreadable(t *testing.T) {
 			doubtfulLedger(t, f.root, modeTestSession, wake)
 			wantDialogReason(t, observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}, now, observe.WhyActivityUnreadable)
 		})
+	}
+}
+
+// One more turn that has no time to read, beside two dated ones in doubt.
+//
+// Such a turn is no turn in doubt: it is an entry niwa can't count, and holds
+// the session for 30 minutes from the latest time it may have been written. That
+// is the next dated line, since a transcript only grows at its end. So a
+// person's dated turn after it covers it: it was written no later than that turn,
+// and the 30 minutes after that turn are over no earlier than its own. With no
+// dated line after it, the time is that of the file's last change. It never says
+// that a person was active, so it ends no doubt itself.
+func TestATurnWithoutATimeBesideADoubt(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	reply := func(at time.Time) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[]}}`+"\n", at.Format(time.RFC3339Nano))
+	}
+	for name, tc := range map[string]struct {
+		later   time.Duration // how long ago the person was active again
+		changed time.Duration // how long ago the file was last changed
+		lines   func(doubt, bad, act string, wake time.Time) string
+		want    observe.DecisionReason
+	}{
+		"then a person, 5 minutes ago": {5 * time.Minute, 0,
+			func(doubt, bad, act string, _ time.Time) string { return doubt + bad + act }, observe.WhyPersonActive},
+		"then a person, just under 30 minutes ago": {observe.PersonWindow - 5*time.Second, 0,
+			func(doubt, bad, act string, _ time.Time) string { return doubt + bad + act }, observe.WhyPersonActive},
+		"then a person, 30 minutes ago": {observe.PersonWindow, 0,
+			func(doubt, bad, act string, _ time.Time) string { return doubt + bad + act }, observe.WhyNobodyThere},
+		"then a person, 31 minutes ago": {31 * time.Minute, 0,
+			func(doubt, bad, act string, _ time.Time) string { return doubt + bad + act }, observe.WhyNobodyThere},
+
+		"after the person, the file changed just under 30 minutes ago": {time.Hour, observe.PersonWindow - 5*time.Second,
+			func(doubt, bad, act string, _ time.Time) string { return doubt + act + bad }, observe.WhyUnattributedActive},
+		"after the person, the file changed 30 minutes ago": {time.Hour, observe.PersonWindow,
+			func(doubt, bad, act string, _ time.Time) string { return doubt + act + bad }, observe.WhyNobodyThere},
+
+		"and no person later": {time.Hour, 0, func(doubt, bad, _ string, wake time.Time) string { return doubt + bad + reply(wake.Add(3*time.Minute)) }, observe.WhyActivityUnreadable},
+
+		"which is the person's later one, the file changed 5 minutes ago": {time.Hour, 5 * time.Minute,
+			func(doubt, bad, _ string, wake time.Time) string { return doubt + reply(wake.Add(3*time.Minute)) + bad }, observe.WhyActivityUnreadable},
+		"which is the person's later one, the file changed 31 minutes ago": {time.Hour, 31 * time.Minute,
+			func(doubt, bad, _ string, wake time.Time) string { return doubt + reply(wake.Add(3*time.Minute)) + bad }, observe.WhyActivityUnreadable},
+	} {
+		for actName, act := range laterActs {
+			for badName, bad := range map[string]string{
+				"no time":      undated(act(now)),
+				"garbled time": strings.Replace(act(now), now.Format(time.RFC3339Nano), "not a time", 1),
+			} {
+				t.Run(name+", "+actName+", "+badName, func(t *testing.T) {
+					later := now.Add(-tc.later)
+					wake := later.Add(-46 * time.Minute)
+					f := newModeFixture(t, "auto")
+					setConfigDir(t, false)
+					path := f.writeTranscript(t, labelledTurn(wake.Add(-time.Hour), "human")+tc.lines(doubtfulTurns(wake), bad, act(later), wake))
+					changed := now.Add(-tc.changed)
+					if err := os.Chtimes(path, changed, changed); err != nil {
+						t.Fatal(err)
+					}
+					doubtfulLedger(t, f.root, modeTestSession, wake)
+					wantDialogReason(t, observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}, now, tc.want)
+				})
+			}
+		}
 	}
 }

@@ -836,6 +836,11 @@ func observedCandidate(m observe.Marker) (sessionlist.Candidate, bool) {
 // doubt, so that the person's own activity reads as an earlier one, and where
 // one of them claims a turn after the person's, which may be a person's too.
 //
+// A turn without a readable time is no turn in doubt, and keeps none open. It
+// counts as no later than the next dated one after it in the file, because the
+// file is only ever added to. So a person's later turn covers it, and one after
+// that turn holds the session by itself for a while (countPossible).
+//
 // After a changed id it stays unknown whatever came later: the turns are spread
 // over two transcripts, or one isn't read any more (observe.Marker.IDLeftAt), and
 // niwa can't be sure there that no person was cut off. It also stays unknown
