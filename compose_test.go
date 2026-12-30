@@ -128,7 +128,9 @@ func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 	w, opts := prepareHere(t)
 	for name, value := range map[string]string{
 		"THEIRS": "planted-variable", "PASSED_THROUGH": "planted-and-passed",
-		"ONLY_THE_PROGRAMS": "planted-in-the-program", "CLAUDE_CODE_SIMPLE": "1", "NIWA_BIN": "/planted-session/niwa",
+		"ONLY_THE_PROGRAMS": "planted-in-the-program", "NIWA_BIN": "/planted-session/niwa",
+		// Left out by name, so an empty value goes too.
+		"CLAUDE_CODE_SIMPLE": "1", "CLAUDE_CODE_SAFE_MODE": "",
 	} {
 		must(t, os.Setenv(name, value))
 	}
@@ -145,14 +147,19 @@ func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 		t.Error("the launch lost the task or a variable")
 	}
 	for _, kv := range l.Env {
-		for _, name := range []string{"ONLY_THE_PROGRAMS", "CLAUDE_CODE_SIMPLE", "NIWA_BIN"} {
+		for _, name := range []string{"ONLY_THE_PROGRAMS", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "NIWA_BIN"} {
 			if strings.HasPrefix(kv, name+"=") {
 				t.Errorf("the launch has the variable %s", name)
 			}
 		}
 	}
-	if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.Contains(s, "CLAUDE_CODE_SIMPLE") }) {
-		t.Errorf("no warning names the variable left out: %q", l.Warnings)
+	for name, says := range map[string]string{
+		"CLAUDE_CODE_SIMPLE":    "it turns off Claude Code's hooks, niwa's with them",
+		"CLAUDE_CODE_SAFE_MODE": "so the session doesn't run in safe mode, which turns off Claude Code's hooks, niwa's with them",
+	} {
+		if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.HasPrefix(s, name+" ") && strings.Contains(s, says) }) {
+			t.Errorf("no warning says that %s is left out and %q: %q", name, says, l.Warnings)
+		}
 	}
 	for _, v := range []any{opts, opts.Request, inst, *inst, reg, *reg, l, *l} {
 		leavesOut(t, v, "planted")

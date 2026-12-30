@@ -41,6 +41,7 @@ var launchDifferences = func() []launchDifference {
 		{`env SHELL`, "the shell the program names"},
 		{`env CLAUDE_CODE_SHELL`, "the shell the program names, when the person's variables have one"},
 		{`env CLAUDE_CODE_SIMPLE`, "it turns niwa's hooks off"},
+		{`env CLAUDE_CODE_SAFE_MODE`, "it turns niwa's hooks off"},
 		{`env NIWA_START_ID`, "a dispatch names no start"},
 		{both + `KOTO_WAKE_WATCHER(_ON)?`, "niwa can't wake a session a program holds"},
 		{files + `PASSED_THROUGH`, "no file holds a value of the caller's variables"},
@@ -172,7 +173,7 @@ func TestAComposedLaunchIsADispatchs(t *testing.T) {
 	}{
 		{name: "the workspace skips permissions", kind: kinds["skips-plain"]},
 		{name: "the machine's settings", kind: kinds["asks-machine"], change: func(t *testing.T, w *launchFixture) {
-			w.env = append(w.env, "CLAUDE_CODE_SIMPLE=1", "CLAUDE_CODE_SHELL=/bin/zsh")
+			w.env = append(w.env, "CLAUDE_CODE_SIMPLE=1", "CLAUDE_CODE_SAFE_MODE=1", "CLAUDE_CODE_SHELL=/bin/zsh")
 		}},
 		{name: "the request over the machine", kind: kinds["skips-machine"],
 			flags:   []string{"--model", "fast", "--permission-mode", "plan", "--name", "Recorded Task"},
@@ -294,7 +295,7 @@ func (w *launchFixture) checkStart(t *testing.T, s agentStart, l niwa.Launch, re
 	if !strings.HasSuffix(env[launchplan.ResourceAttributes], ","+launchplan.AttrHostName+"=a.program") {
 		t.Errorf("the attributes don't end with the program's name: %q", env[launchplan.ResourceAttributes])
 	}
-	for _, name := range []string{"KOTO_WAKE_WATCHER", "KOTO_WAKE_WATCHER_ON", "TAKEN_AWAY", "NIWA_DISPATCH_PROFILE", "CLAUDE_CODE_SIMPLE"} {
+	for _, name := range []string{"KOTO_WAKE_WATCHER", "KOTO_WAKE_WATCHER_ON", "TAKEN_AWAY", "NIWA_DISPATCH_PROFILE", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"} {
 		if value, ok := env[name]; ok {
 			t.Errorf("the session has the variable %s, %q", name, value)
 		}
