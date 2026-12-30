@@ -1090,8 +1090,7 @@ func (a *PassActor) checkWorktrees(t PassUnit, v removal.Verdict, snap removal.S
 // only mappings at the unit's original path, which is where the unit stays
 // until it is gone.
 func (a *PassActor) LastSessionCheck(t PassUnit) KeepWhy {
-	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
-	missing, why := a.unrecorded(t, why)
+	owners, missing, why := a.unitSessions(t, "the session store can't be read again before the first removal")
 	if len(owners)+len(missing) == 0 || why.Reason != "" {
 		return why
 	}
@@ -1261,8 +1260,7 @@ func (a *PassActor) unitOwners(t PassUnit, failed string) ([]workspace.SessionMa
 // deleted; it never removes a session itself. A unit with no such session asks
 // for no listing.
 func (a *PassActor) SessionStep(t PassUnit) KeepWhy {
-	owners, why := a.unitOwners(t, "the session store can't be read, so whether its sessions still exist is unknown")
-	missing, why := a.unrecorded(t, why)
+	owners, missing, why := a.unitSessions(t, "the session store can't be read, so whether its sessions still exist is unknown")
 	if len(owners)+len(missing) == 0 || why.Reason != "" {
 		return why
 	}
@@ -1276,17 +1274,17 @@ func (a *PassActor) SessionStep(t PassUnit) KeepWhy {
 	return RunningHereWhy(rows, t.InstancePath, owners)
 }
 
-// unrecorded is the unit's unrecordedSessions, with why where the caller already
-// has a reason to keep it.
-func (a *PassActor) unrecorded(t PassUnit, why KeepWhy) ([]string, KeepWhy) {
+// unitSessions is unitOwners, and the unit's unrecordedSessions beside them.
+func (a *PassActor) unitSessions(t PassUnit, failed string) (owners []workspace.SessionMapping, missing []string, why KeepWhy) {
+	owners, why = a.unitOwners(t, failed)
 	if why.Reason != "" {
-		return nil, why
+		return nil, nil, why
 	}
-	ids, err := unrecordedSessions(a.Root, t.InstancePath)
+	missing, err := unrecordedSessions(a.Root, t.InstancePath)
 	if err != nil {
-		return nil, FailedWhy(err.Error())
+		return nil, nil, FailedWhy(err.Error())
 	}
-	return ids, KeepWhy{}
+	return owners, missing, KeepWhy{}
 }
 
 // listedWhy is why the unit stays while rows, a claude agents listing, holds one

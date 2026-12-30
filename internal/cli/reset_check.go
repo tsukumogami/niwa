@@ -299,7 +299,8 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 // resumed under a new id is still placed by the id its mapping records.
 //
 // The records it can't read are left out: a forced reset has refused already
-// when one of them may name the instance (forcedResetRecords), and a caller running in the instance is in running.
+// when one of them may name the instance (forcedResetRecords), and a caller
+// running in the instance is in running.
 func resetCallerInside(workspaceRoot, instanceDir string, running []removalpass.RunningSession, place attribution.Attribution) (bool, error) {
 	if !place.Identified() {
 		return false, nil

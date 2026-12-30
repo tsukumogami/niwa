@@ -614,7 +614,7 @@ var sharedParts = map[string]parts{
 			SessionsRootedAtInstance SettleSession SettleStoredMapping SettleStoredMappings SettleWait StagedRemainsReason StagedReviewLabel StatesUnlisted
 			StoppedActivity StoppedLiveness StoppedLivenessOf StoppedSessionRow StringAt SweepLaunchRecords TrimTreeFunc
 			TryApplyLockFunc UnitSessionFacts UnitSessionFactsFunc UnownedWhy UnplacedDirectory UnplacedMapping
-			UnplacedRunningSession UnreadMayName ValidReapKey ValidSessionIDs VerbDestroy VerdictAnswer VerdictMarkJSON
+			UnplacedRunningSession UnreadMayName UnrecordedSessionWhy ValidReapKey ValidSessionIDs VerbDestroy VerdictAnswer VerdictMarkJSON
 			VerdictPassFunc VerdictRequestLimit Verdicts VerdictsDocument VerdictUnitDeadline VetAnswer VetBeforeRemoval
 			VetRemedy WaysOnFromWake WithAnswer WithClaudeCalls WithContinuedRemovalSession WithheldReason WithRemovalSession WithStagedRemains WorkspaceKeptSet
 			WorktreeRemover WriteRemovalRecord WriteRemovalRecordFunc .Act .Ask .askQuestion .Backstop .Candidate .Check

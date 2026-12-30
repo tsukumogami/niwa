@@ -316,8 +316,7 @@ type markedVetRefusal struct {
 // listing that can't be read, a damaged record that may name the unit, or a
 // session running in the instance under a mapped id or any other.
 func (a *PassActor) MarkedSessions(t PassUnit) ([]ClaudeSessionRow, KeepWhy) {
-	owners, why := a.unitOwners(t, "the session store can't be read, so its sessions can't be told")
-	missing, why := a.unrecorded(t, why)
+	owners, missing, why := a.unitSessions(t, "the session store can't be read, so its sessions can't be told")
 	if len(owners)+len(missing) == 0 || why.Reason != "" {
 		return nil, why
 	}
@@ -372,8 +371,7 @@ const (
 // Anything else, a store or listing that can't be read, or a damaged record
 // that may name the unit, keeps it.
 func (a *PassActor) LastMarkedSessionCheck(t PassUnit, chosen []ClaudeSessionRow) KeepWhy {
-	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
-	missing, why := a.unrecorded(t, why)
+	owners, missing, why := a.unitSessions(t, "the session store can't be read again before the first removal")
 	if len(owners)+len(missing) == 0 || why.Reason != "" {
 		return why
 	}

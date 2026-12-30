@@ -129,7 +129,7 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 			}
 			if damaged[dir] != "" && gate.CfgErr == nil {
 				// Nor while a damaged record may hide one of them. The session
-				// item says so already.
+				// item says so already, in a run that has a List.
 				unasked[dir] = true
 				if r.List == nil {
 					items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: UnreadMayName(mappings, unreadRecords, dir), Answer: clidoc.AnswerCouldNotCheck})

@@ -3548,10 +3548,11 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   - Every other step leaves it empty, and so does a path no session is mapped
     to, whatever made the mapping (dispatch or the SessionStart hook).
 
-  When a fact can't be read, the value is empty. For the four commands that
-  includes any session record in the workspace niwa can't read or parse, since
-  it may name any instance: repair or remove the file the refusal names. If
-  the command then refuses, niwa adds why it wasn't told the sessions ended to
+  When a fact can't be read, the value is empty. While a damaged session record
+  may name the instance, niwa doesn't ask the command at all, since it can't give
+  it every session (see [When a session record is
+  damaged](#when-a-session-record-is-damaged)). If a command that heard an empty
+  value refuses, niwa adds why it wasn't told the sessions ended to
   the command's reason. niwa sets the value before any name from `env`, so the
   same name in niwa's own environment never reaches the command, and `env`
   can't list it. A command that reads it should treat anything other than
