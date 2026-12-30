@@ -169,10 +169,11 @@ func unknownName(cs []string) bool {
 }
 
 // mayBeSettings reports whether c, a name with a part known only at run time,
-// could be a settings*.json name by what is known of its start and its end.
+// could be a name isSettings knows by what is known of its start and its end.
 func mayBeSettings(c string) bool {
 	open := shellops.UnknownPart + "*?[]{}\\"
 	pre, post := c[:strings.IndexAny(c, open)], c[strings.LastIndexAny(c, open)+1:]
 	return (strings.HasPrefix(fSettings, pre) || strings.HasPrefix(pre, fSettings)) &&
-		(strings.HasSuffix(fJSON, post) || strings.HasSuffix(post, fJSON))
+		(strings.HasSuffix(fJSON, post) || strings.HasSuffix(post, fJSON)) ||
+		strings.HasPrefix(fRemoteSettings, pre) && strings.HasSuffix(fRemoteSettings, post)
 }

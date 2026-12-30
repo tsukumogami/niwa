@@ -39,9 +39,10 @@ func TestASessionWithoutNiwasHooksIsEnded(t *testing.T) {
 	for name, c := range map[string]struct {
 		has     string // the one start hook the session's niwa has
 		off     bool
+		ends    bool // the session's process ends by itself, before it says startsOver
 		missing []string
 	}{
-		"a niwa with neither hook":    {has: "none", missing: []string{inFolder, inLaunch}},
+		"a niwa with neither hook":    {has: "none", ends: true, missing: []string{inFolder, inLaunch}},
 		"a niwa without the folder's": {has: "instance resumed-hook", missing: []string{inFolder}},
 		"a niwa without the launch's": {has: "instance context", missing: []string{inLaunch}},
 		"hooks turned off":            {has: "*", off: true, missing: []string{inFolder, inLaunch}},
@@ -52,6 +53,10 @@ func TestASessionWithoutNiwasHooksIsEnded(t *testing.T) {
 			if c.off {
 				w.write(t, "home/.claude/settings.json", `{"disableAllHooks":true}`, 0o600)
 			}
+			if c.ends {
+				// The stand-in can't write down what its hooks printed. It says so and exits.
+				must(t, os.Mkdir(filepath.Join(w.bin, "context"), 0o700))
+			}
 			options, err := json.Marshal(map[string]any{
 				"WorkspaceRoot": w.root, "NiwaPath": filepath.Join(w.base, "other", "niwa"), "Shell": "/bin/sh", "Request": map[string]any{"Task": w.task},
 			})
@@ -61,6 +66,14 @@ func TestASessionWithoutNiwasHooksIsEnded(t *testing.T) {
 			out := runAlone(t, w.base, env, program, "-prepare", filepath.Join(w.base, "options.json"), "-program", "a.program", "-copy", "copy-1", "-session", registeredSession, "-start", "-ready", startsOver)
 			if out.exit != 1 || out.stdout != "" || !strings.HasPrefix(out.stderr, "hooks-not-confirmed: ") {
 				t.Fatalf("the program exits %d, printing %q, and says %s", out.exit, out.stdout, out.stderr)
+			}
+			// What it printed can be the cause then. The program ended the others itself.
+			if says := strings.Contains(out.stderr, `The session's process ended by itself and printed "stand-in agent: `); says != c.ends {
+				t.Errorf("the session's process ended by itself: %v, and the program says %s", c.ends, out.stderr)
+			}
+			// The stand-in names the file only once its hooks are over.
+			if c.ends && !strings.Contains(out.stderr, filepath.Join(w.bin, "context")) {
+				t.Errorf("the session's process ended before its start hooks were over, and the program says %s", out.stderr)
 			}
 			for _, place := range []string{inFolder, inLaunch} {
 				if strings.Contains(out.stderr, place) != slices.Contains(c.missing, place) {

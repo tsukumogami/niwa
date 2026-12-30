@@ -361,18 +361,31 @@ func TestAWakeThatDriftedLeavesAMarkAboutTheSecondStop(t *testing.T) {
 		look func(*actHarness)
 		want bool
 		own  bool // the act made the first stop too
+		mark bool // the session had a mark before the act
 	}{
-		"settled, stopped":       {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, false},
-		"its own first stop":     {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true},
-		"settled, running since": {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true, false},
-		"not settled, stopped":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, false},
-		"not settled, running":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, false},
-		"no second stop":         {nil, (*actHarness).run, false, false},
+		"settled, stopped":                    {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, false, false},
+		"its own first stop":                  {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true, false},
+		"settled, marked before":              {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true, true},
+		"not settled, marked before, stopped": {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, true, true},
+		"not settled, marked before, running": {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, true, true},
+		"settled, running since":              {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true, false, false},
+		"not settled, stopped":                {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, false, false},
+		"not settled, running":                {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, false, false},
+		"no second stop":                      {nil, (*actHarness).run, false, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
-				return UnstickResult{State: "woke-with-drift", Stopped: c.own, Sent: true, Drifted: true, SecondStop: c.stop}
+				res := UnstickResult{State: "woke-with-drift", Stopped: c.own, Sent: true, Drifted: true, SecondStop: c.stop}
+				if c.own {
+					res.StoppedAt, res.TurnID = armAt, "turn-1"
+				}
+				return res
 			})
+			if c.mark {
+				st := h.state(t)
+				st.DroppedWake = olderMark()
+				h.seed(t, st)
+			}
 			if !c.own {
 				h.seed(t, UnstickState{PendingWake: owed()})
 				h.stop()
@@ -1226,27 +1239,41 @@ func TestAFinishedSessionsMarkEndsOnATurn(t *testing.T) {
 	}
 }
 
-// A move to a new id carries the mark along, and what the new id's own state
-// was owed isn't lost under it: the later stop's stays.
+// A move to a new id carries the mark and the owed wake along, and what the new
+// id's own state holds isn't lost under it: where both hold something, the side
+// with the later confirmed stop wins, with all it holds.
 func TestAMoveKeepsTheLaterStopsMark(t *testing.T) {
-	early, late := armAt.Add(-2*time.Hour), armAt.Add(-time.Hour)
+	early, late, last := armAt.Add(-3*time.Hour), armAt.Add(-2*time.Hour), armAt.Add(-time.Hour)
 	mark := func(at time.Time) *DroppedWake {
 		return &DroppedWake{StoppedAt: at, TurnID: "turn-1", DroppedAt: at, Why: DropTooOld}
 	}
 	owe := func(at time.Time) *PendingWake {
 		return &PendingWake{StoppedAt: at, TurnID: "turn-1", Class: ClassPermissionPrompt}
 	}
+	unsure := func(p *PendingWake) *PendingWake { p.UnconfirmedStop = true; return p }
 	for name, c := range map[string]struct {
 		moved, there UnstickState
 		mark, owed   time.Time
 	}{
-		"only the moved one":          {UnstickState{DroppedWake: mark(early)}, UnstickState{}, early, time.Time{}},
-		"only the one there":          {UnstickState{}, UnstickState{DroppedWake: mark(early)}, early, time.Time{}},
-		"an owed wake there":          {UnstickState{}, UnstickState{PendingWake: owe(early)}, time.Time{}, early},
-		"both, the moved one later":   {UnstickState{DroppedWake: mark(late)}, UnstickState{PendingWake: owe(early)}, late, time.Time{}},
-		"both, the one there later":   {UnstickState{DroppedWake: mark(early)}, UnstickState{PendingWake: owe(late)}, time.Time{}, late},
-		"both at once, the moved one": {UnstickState{DroppedWake: mark(late)}, UnstickState{PendingWake: owe(late)}, late, time.Time{}},
-		"neither":                     {UnstickState{}, UnstickState{}, time.Time{}, time.Time{}},
+		"only the moved one":                          {UnstickState{DroppedWake: mark(early)}, UnstickState{}, early, time.Time{}},
+		"only the one there":                          {UnstickState{}, UnstickState{DroppedWake: mark(early)}, early, time.Time{}},
+		"an owed wake there":                          {UnstickState{}, UnstickState{PendingWake: owe(early)}, time.Time{}, early},
+		"both, the moved one later":                   {UnstickState{DroppedWake: mark(late)}, UnstickState{PendingWake: owe(early)}, late, time.Time{}},
+		"both, the one there later":                   {UnstickState{DroppedWake: mark(early)}, UnstickState{PendingWake: owe(late)}, time.Time{}, late},
+		"both at once, the moved one":                 {UnstickState{DroppedWake: mark(late)}, UnstickState{PendingWake: owe(late)}, late, time.Time{}},
+		"both states hold both, the moved ones later": {UnstickState{DroppedWake: mark(late), PendingWake: owe(last)}, UnstickState{DroppedWake: mark(early), PendingWake: owe(late)}, late, last},
+		"both states hold both, those there later":    {UnstickState{DroppedWake: mark(early), PendingWake: owe(late)}, UnstickState{DroppedWake: mark(late), PendingWake: owe(last)}, late, last},
+		"both entries moved, none there":              {UnstickState{DroppedWake: mark(early), PendingWake: unsure(owe(late))}, UnstickState{}, early, late},
+		"both entries there, none moved":              {UnstickState{}, UnstickState{DroppedWake: mark(early), PendingWake: unsure(owe(late))}, early, late},
+		"the later confirmed stop there":              {UnstickState{DroppedWake: mark(early), PendingWake: unsure(owe(last))}, UnstickState{PendingWake: owe(late)}, time.Time{}, late},
+		"the later confirmed stop moved":              {UnstickState{PendingWake: owe(late)}, UnstickState{DroppedWake: mark(early), PendingWake: unsure(owe(last))}, time.Time{}, late},
+		"an unconfirmed later one there":              {UnstickState{DroppedWake: mark(early)}, UnstickState{PendingWake: unsure(owe(late))}, early, time.Time{}},
+		"an unconfirmed later one moved":              {UnstickState{PendingWake: unsure(owe(late))}, UnstickState{DroppedWake: mark(early)}, early, time.Time{}},
+		"a mark beside an unconfirmed wake, moved":    {UnstickState{DroppedWake: mark(late), PendingWake: unsure(owe(last))}, UnstickState{PendingWake: owe(early)}, late, last},
+		"a mark beside an unconfirmed wake, there":    {UnstickState{PendingWake: owe(early)}, UnstickState{DroppedWake: mark(late), PendingWake: unsure(owe(last))}, late, last},
+		"neither confirmed, the later there":          {UnstickState{PendingWake: unsure(owe(early))}, UnstickState{PendingWake: unsure(owe(late))}, time.Time{}, late},
+		"neither confirmed, the later moved":          {UnstickState{PendingWake: unsure(owe(late))}, UnstickState{PendingWake: unsure(owe(early))}, time.Time{}, late},
+		"neither":                                     {UnstickState{}, UnstickState{}, time.Time{}, time.Time{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := testHome(t)

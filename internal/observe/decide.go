@@ -82,8 +82,8 @@ const (
 // The reason words a decision line carries from outside the table: an act
 // whose outcome a restart lost, a pending wake cleared without a wake, and
 // the host's acting turned off by the observer itself. A cant-tell line after
-// a failed act carries retask's own state word instead, which isn't listed
-// here.
+// a failed act carries retask's own state word instead, or the refusal word
+// of a session a program holds, which aren't listed here.
 const (
 	WhyOutcomeLost DecisionReason = "outcome-lost"
 	WhyWakeStale   DecisionReason = "wake-stale"
