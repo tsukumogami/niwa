@@ -294,7 +294,10 @@ told of the session without a record.
 is working. When another one's job is in the instance and no session record of the
 instance names it, `retire` names that one only if Claude Code's own list gives its
 full session id. Otherwise it names nobody and says so; the session is then the one
-whose folder is in the instance.
+whose folder is in the instance. When the list doesn't have that session at all, the
+agent view may not show it either, so `retire` names its job entry instead. [Before you
+clear a job entry](held-sessions.md#before-you-clear-a-job-entry) says when that one may
+go and how to move it out; run `niwa retire` again after that.
 
 #### Repairing the file
 

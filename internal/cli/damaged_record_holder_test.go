@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,18 +31,23 @@ func holderJob(t *testing.T, jobs, dir, id, cwd string, working bool) {
 // Retire names the session that holds the instance: its target only when that one
 // works, and another whose job is in the instance, though no session record names
 // it, only when Claude Code's list gives that one's full id. Otherwise it names
-// nobody and says so. Once the sessions are gone the instance goes.
+// nobody and says so. A session the list lacks may not be in the agent view
+// either, so its job entry is named. Once the sessions are gone, or that
+// entry is moved out, the instance goes.
 func TestRetire_NamesTheSessionThatHoldsTheInstance(t *testing.T) {
 	const gone = "00000000-0000-4000-8000-000000000001"
 	const sameShort = "cccccccc-0000-4000-8000-0000000000ff"
 	stopTarget := "niwa stop --workspace "
 	listed := []removalpass.ClaudeSessionRow{{ID: besideID[:8], SessionID: besideID}}
 	nobody := []string{"another session also uses this instance", "niwa can't tell for certain which one", "its folder is in the instance", "agent view"}
+	unlisted := []string{"another session also uses this instance", "Claude Code doesn't list it", "its folder is in the instance", "clear its job entry ", "niwa owes it no wake", "held-sessions.md"}
 	for _, tc := range []struct {
 		name          string
-		target, other bool // which of them works in the instance
-		otherIdle     bool // the other is there and stopped
-		noID          bool // the other's entry records no session id
+		dir           string // the name of the other's job entry, when it isn't its short id
+		target, other bool   // which of them works in the instance
+		otherIdle     bool   // the other is there and stopped
+		noID          bool   // the other's entry records no session id
+		unlisted      bool   // Claude Code's list lacks the other
 		rows          []removalpass.ClaudeSessionRow
 		listErr       error
 		goneFirst     bool // a gone session's record sorts before the target's
@@ -57,22 +64,36 @@ func TestRetire_NamesTheSessionThatHoldsTheInstance(t *testing.T) {
 			want: []string{"session " + besideID + " also uses this instance"}, never: []string{passSessionID, stopTarget}},
 		{name: "the other alone, its entry without an id", other: true, noID: true, rows: listed, reason: cleanupInstanceShared,
 			want: nobody, never: []string{besideID[:8], passSessionID, stopTarget}},
-		{name: "the other alone, not listed", other: true, reason: cleanupInstanceShared,
-			want: nobody, never: []string{besideID[:8], passSessionID, stopTarget}},
+		{name: "the other alone, not listed", other: true, unlisted: true, reason: cleanupInstanceShared,
+			want: unlisted, never: []string{besideID, "agent view", passSessionID, stopTarget}},
+		{name: "the other alone, stopped and not listed", otherIdle: true, unlisted: true, reason: cleanupInstanceShared,
+			want: unlisted, never: []string{besideID, "agent view", passSessionID, stopTarget}},
+		{name: "the other alone, not listed, its entry without an id", other: true, noID: true, unlisted: true, reason: cleanupInstanceShared,
+			want: unlisted, never: []string{"agent view", passSessionID, stopTarget}},
+		{name: "the other alone, not listed, its entry's name can't be shown", dir: "odd\nname", other: true, unlisted: true, reason: cleanupInstanceShared,
+			want: append([]string{`odd\nname" only once`}, unlisted...), never: []string{"odd\nname", "agent view", stopTarget}},
+		{name: "the other alone, one listed in the instance under another id", other: true, rows: []removalpass.ClaudeSessionRow{{ID: gone[:8], SessionID: gone, Cwd: "app"}}, reason: cleanupInstanceShared,
+			want: nobody, never: []string{besideID[:8], gone, passSessionID, stopTarget}},
 		{name: "the other alone, listed by its short id", other: true, rows: []removalpass.ClaudeSessionRow{{ID: besideID[:8]}}, reason: cleanupInstanceShared,
 			want: nobody, never: []string{besideID[:8], passSessionID, stopTarget}},
 		{name: "the other alone, another listed with the same short id", other: true, rows: []removalpass.ClaudeSessionRow{{ID: besideID[:8], SessionID: sameShort}}, reason: cleanupInstanceShared,
 			want: nobody, never: []string{besideID[:8], passSessionID, stopTarget}},
 		{name: "the other alone, the list can't be read", other: true, listErr: errors.New("no list"), reason: cleanupInstanceShared,
 			want: nobody, never: []string{besideID[:8], passSessionID, stopTarget}},
-		{name: "both, the other not listed", target: true, other: true, reason: cleanupInstanceShared,
-			want: append([]string{"its own session is working too", stopTarget, passSessionID}, nobody...), never: []string{besideID[:8]}},
+		{name: "both, the other not listed", target: true, other: true, unlisted: true, reason: cleanupInstanceShared,
+			want: append([]string{"its own session is working too", stopTarget, passSessionID}, unlisted...), never: []string{besideID, "agent view"}},
 		{name: "both", target: true, other: true, rows: listed, reason: cleanupInstanceShared,
 			want: []string{"session " + besideID + " also uses this instance", "its own session is working too", stopTarget, passSessionID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRetireFixture(t, true)
-			rows, listErr := tc.rows, tc.listErr
+			rows, listErr := slices.Clone(tc.rows), tc.listErr
+			for i := range rows {
+				if rows[i].Cwd != "" {
+					rows[i].Cwd = filepath.Join(f.inst, rows[i].Cwd)
+				}
+			}
+			dir := cmp.Or(tc.dir, besideID[:8])
 			installListingFake(t, &listingFake{}) // puts the listing back at the end
 			removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, listErr }
 			if tc.goneFirst {
@@ -86,7 +107,7 @@ func TestRetire_NamesTheSessionThatHoldsTheInstance(t *testing.T) {
 				if tc.noID {
 					id = ""
 				}
-				holderJob(t, f.jobsDir, besideID[:8], id, filepath.Join(f.inst, "app"), tc.other)
+				holderJob(t, f.jobsDir, dir, id, filepath.Join(f.inst, "app"), tc.other)
 			}
 			doc, err := f.refusal(t, passSessionID)
 			if doc.Reason != tc.reason {
@@ -105,7 +126,15 @@ func TestRetire_NamesTheSessionThatHoldsTheInstance(t *testing.T) {
 			f.unmarked(t)
 
 			rows, listErr = nil, nil
-			if err := os.RemoveAll(filepath.Join(f.jobsDir, besideID[:8])); err != nil {
+			entry := filepath.Join(f.jobsDir, dir)
+			if tc.unlisted {
+				if tc.dir == "" && !strings.Contains(err.Error(), "clear its job entry "+entry+" only once") {
+					t.Errorf("the refusal doesn't name the entry %s: %v", entry, err)
+				}
+				if err := os.Rename(entry, filepath.Join(t.TempDir(), "moved-out")); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.RemoveAll(entry); err != nil {
 				t.Fatal(err)
 			}
 			if tc.target {

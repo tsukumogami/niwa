@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -267,27 +268,60 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 	return nil
 }
 
+// mayList reports whether rows, Claude Code's list, may have the session of the job
+// entry, which records the id session or none: a row shares an id with it, full or
+// short, or works in the instance of c and isn't c's own.
+func mayList(rows []removalpass.ClaudeSessionRow, c sessionlist.Candidate, entry, session string) bool {
+	return len(removalpass.SessionsRootedAtInstance(rows, c.InstancePath, c.SessionID)) > 0 ||
+		slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool {
+			for _, listed := range []string{r.ID, r.SessionID} {
+				for _, id := range []string{entry, session} {
+					if listed != "" && id != "" && (strings.HasPrefix(listed, id) || strings.HasPrefix(id, listed)) {
+						return true
+					}
+				}
+			}
+			return false
+		})
+}
+
+// shownEntry is the path of a job entry, in quotes when its name has a character
+// that can't be shown.
+func shownEntry(jobsDir, entry string) string {
+	path := filepath.Join(jobsDir, entry)
+	if strconv.Quote(path) != `"`+path+`"` {
+		return strconv.Quote(path)
+	}
+	return path
+}
+
 // retireLiveRefusal refuses to retire the instance of c because a session is
 // live in it, for reason. It names c's own only when that one works. Another whose
 // job is in the instance, though no session record of the instance names it, comes
 // first, and is named only when list, Claude Code's own, gives its full id: a
-// person ends the session they are told of.
+// person ends the session they are told of. One that list lacks may not be in
+// Claude Code's agent view either, so the refusal names its job entry and
+// says when that may go.
 func retireLiveRefusal(name, reason, stopPrefix, jobsDir string, onInstance []workspace.SessionMapping, c sessionlist.Candidate, list func() ([]removalpass.ClaudeSessionRow, error)) error {
 	works := slices.ContainsFunc(onInstance, func(m workspace.SessionMapping) bool {
 		return m.SessionID == c.SessionID && removalpass.SessionWorks(m, jobsDir, time.Now(), idleGraceWarning)
 	})
 	stop := stopPrefix + " " + c.SessionID
-	if other, found := removal.InstanceJobBesides(jobsDir, c.InstancePath, []string{c.SessionID}); found {
+	if entry, other, found := removal.InstanceJobBesides(jobsDir, c.InstancePath, []string{c.SessionID}); found {
 		who, why := "another session", "niwa can't tell for certain which one (its folder is in the instance)"
+		way := "once its work is over and niwa owes it no wake, a person stops and removes it in Claude Code's agent view (leave it when unsure, see niwa's guide held-sessions.md)"
 		rows, err := list()
 		if err == nil && workspace.ValidSessionID(other) && slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool { return r.SessionID == other }) {
 			who, why = otherSession(other), "no session record of it says so"
+		} else if err == nil && !mayList(rows, c, entry, other) {
+			why = "Claude Code doesn't list it (its folder is in the instance)"
+			way = "clear its job entry " + shownEntry(jobsDir, entry) + " only once nobody uses it, its work is over and niwa owes it no wake, and leave it when unsure (see niwa's guide held-sessions.md)"
 		}
 		own := ""
 		if works {
 			own = "; its own session is working too, stop that one with " + stop
 		}
-		return retireRefuse(cleanupInstanceShared, "cannot retire %s: %s also uses this instance, and %s; once its work is over and niwa owes it no wake, a person stops and removes it in Claude Code's agent view (leave it when unsure, see niwa's guide held-sessions.md)%s; no mark was written", name, who, why, own)
+		return retireRefuse(cleanupInstanceShared, "cannot retire %s: %s also uses this instance, and %s; %s%s; no mark was written", name, who, why, way, own)
 	}
 	if works {
 		return retireRefuse(cleanupSessionRunning, "cannot retire %s: its session is working; stop it first with %s", name, stop)
