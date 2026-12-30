@@ -1731,7 +1731,8 @@ Running decide again on a recorded decision ends `already-decided` once every
 step is done. When niwa can't tell whether the decision's question is still open,
 it ends `koto-failed`: the decision stands, and another run tries once more. It
 also ends `koto-failed`, with nothing removed, stopped or recorded, when koto
-can't list the decisions an earlier run may have recorded.
+can't list what an earlier run may have recorded, or lists a decision it can't
+read.
 
 | Field | Value |
 |---|---|

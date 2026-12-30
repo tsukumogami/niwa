@@ -63,7 +63,7 @@ func (f *watchDecideFixture) runCantList(t *testing.T, cause string) {
 		"niwa can't tell whether a decision is already recorded in " + f.store.Decided(),
 		cause,
 		"nothing was removed, stopped or recorded",
-		"fix koto and run niwa watch decide " + decideTestHandle + " accept again",
+		"fix that and run niwa watch decide " + decideTestHandle + " accept again",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal doesn't say %q: %v", want, err)
@@ -95,9 +95,17 @@ func TestDecideCantListTheDecisions(t *testing.T) {
 		setup func(k *fakeDecideKoto)
 		want  string
 	}{
-		"the command fails":     {func(k *fakeDecideKoto) { k.fail["decisions list"] = 4 }, "koto decisions list exited 4"},
-		"the command times out": {func(k *fakeDecideKoto) { k.errOn["decisions list"] = errors.New("timed out") }, "timed out"},
-		"not JSON":              {func(k *fakeDecideKoto) { k.outOn["decisions list"] = "not json" }, "a document niwa can't read"},
+		"the command fails":       {func(k *fakeDecideKoto) { k.fail["decisions list"] = 4 }, "koto decisions list exited 4"},
+		"the command times out":   {func(k *fakeDecideKoto) { k.errOn["decisions list"] = errors.New("timed out") }, "timed out"},
+		"not JSON":                {func(k *fakeDecideKoto) { k.outOn["decisions list"] = "not json" }, "a document niwa can't read"},
+		"no list in the document": {func(k *fakeDecideKoto) { k.outOn["decisions list"] = `{"v":1}` }, "a document niwa can't read"},
+		// What koto prints, with exit 0, for a decision file it can't read.
+		"a decision koto can't read": {func(k *fakeDecideKoto) {
+			k.outOn["decisions list"] = `{"decisions":[{"detail":"body doesn't parse","id":"` + finishDecisionID + `","reason":"integrity","session":"s","status":"unreadable"}],"session":"s","v":1}`
+		}, "a decision without an outcome niwa knows"},
+		"one of two koto can't read": {func(k *fakeDecideKoto) {
+			k.outOn["decisions list"] = `{"v":1,"decisions":[{"id":"000000000001","decision":{"id":"000000000001","outcome":"accepted"}},{"id":"000000000002","status":"unreadable"}]}`
+		}, "a decision without an outcome niwa knows"},
 		"an unusable id": {func(k *fakeDecideKoto) {
 			k.outOn["decisions list"] = `{"v":1,"decisions":[{"id":"--x","decision":{"id":"--x","outcome":"accepted"}}]}`
 		}, "a decision id niwa can't use"},
@@ -281,5 +289,27 @@ func TestDecideKeepsACopyWhoseDecisionsCantBeRead(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(f.exportDir(t), "left-over.md")); err != nil {
 		t.Errorf("the export was removed: %v", err)
+	}
+}
+
+// A marked record says that a decision was recorded, so nothing is redone even
+// when decided/ looks like a broken copy.
+func TestDecideRedoesNothingForAMarkedRecordWithABrokenCopy(t *testing.T) {
+	f := setupBrokenCopy(t)
+	rec := f.loadRec(t)
+	rec.Decided = &watch.DocumentDecision{Handle: decideTestHandle, Outcome: watch.DecisionAccepted, DecisionID: finishDecisionID}
+	if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	before := storeTree(t, f.store.Decided())
+	_, _, err := runDecide(t, false, decideTestHandle, "accept")
+	if err == nil || !strings.Contains(err.Error(), "holds no decision; nothing is redone") {
+		t.Fatalf("err = %v, want that nothing is redone", err)
+	}
+	if !maps.Equal(before, storeTree(t, f.store.Decided())) {
+		t.Errorf("decided/ changed")
+	}
+	if n := len(f.koto.callsOf("decisions record")); n != 0 {
+		t.Errorf("a decision was recorded")
 	}
 }

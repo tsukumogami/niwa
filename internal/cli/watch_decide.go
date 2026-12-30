@@ -337,7 +337,7 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 	case err == nil:
 		listed, found, err := d.listedDecision(decided)
 		if err != nil {
-			return nil, refuseDecide(decideKotoFailed, "niwa can't tell whether a decision is already recorded in %s: %v; nothing was removed, stopped or recorded, so fix koto and run niwa watch decide %s %s again", decided, err, d.handle, d.verb)
+			return nil, refuseDecide(decideKotoFailed, "niwa can't tell whether a decision is already recorded in %s: %v; nothing was removed, stopped or recorded; fix that and run niwa watch decide %s %s again", decided, err, d.handle, d.verb)
 		}
 		if found {
 			return nil, d.finish(listed)
@@ -1222,10 +1222,11 @@ type listedDecision struct {
 	ID, Outcome, Time string
 }
 
-// parseListedDecisions reads koto decisions list's v1 document.
+// parseListedDecisions reads koto decisions list's v1 document. One without a
+// decisions list isn't an empty one, and can't be read.
 func parseListedDecisions(out []byte) ([]listedDecision, bool) {
 	var doc struct {
-		Decisions []struct {
+		Decisions *[]struct {
 			ID       string `json:"id"`
 			Decision struct {
 				ID      string `json:"id"`
@@ -1235,11 +1236,11 @@ func parseListedDecisions(out []byte) ([]listedDecision, bool) {
 			} `json:"decision"`
 		} `json:"decisions"`
 	}
-	if json.Unmarshal(out, &doc) != nil {
+	if json.Unmarshal(out, &doc) != nil || doc.Decisions == nil {
 		return nil, false
 	}
 	var got []listedDecision
-	for _, e := range doc.Decisions {
+	for _, e := range *doc.Decisions {
 		id := e.Decision.ID
 		if id == "" {
 			id = e.ID
@@ -1317,8 +1318,8 @@ func lstatUnder(dir string, parts ...string) (fs.FileInfo, error) {
 // readDecidedDecision asks koto, at the absolute path bin and in env (a
 // decided/ copy as its KotoHome), for the person's accept decision on the
 // staged session. found is false when koto lists none; err is a list that
-// didn't run, failed or printed a document niwa can't read, so whether
-// decided/ holds a decision is unknown.
+// didn't run, failed, printed a document niwa can't read or names a decision
+// koto can't read, so what decided/ holds is unknown.
 func readDecidedDecision(ctx context.Context, bin string, env kotoEnv, staged string) (listedDecision, bool, error) {
 	out, code, err := decideRunKoto(ctx, bin, env, "decisions", "list", staged, "--format", "v1", "--kind", "accept", "--decider", "person")
 	if err != nil {
@@ -1336,6 +1337,14 @@ func readDecidedDecision(ctx context.Context, bin string, env kotoEnv, staged st
 	}
 	if !kotoArgForm.MatchString(got[0].ID) {
 		return listedDecision{}, false, fmt.Errorf("koto decisions list named a decision id niwa can't use")
+	}
+	// koto lists a decision whose file it can't read with exit 0, whatever its
+	// kind, and without an outcome. Taking that for a discard would turn an
+	// accepted draft into a discarded one.
+	for _, l := range got {
+		if l.Outcome != "accepted" && l.Outcome != "rejected" {
+			return listedDecision{}, false, fmt.Errorf("koto decisions list names a decision without an outcome niwa knows, as it does for one it can't read")
+		}
 	}
 	return got[0], true, nil
 }
