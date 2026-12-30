@@ -453,6 +453,7 @@ func TestDispatch_UntrustedClones(t *testing.T) {
 		{name: "only the instance trusted", userConfig: func(clone cloneKey) string { return trustedDirs(clone(".")) }, warns: "public/app, public/lib"},
 		{name: "all trusted", userConfig: func(clone cloneKey) string { return trustedDirs(clone("public/app"), clone("public/lib")) }},
 		{name: "Claude off for one", userConfig: none, claude: "[repos.lib.claude]\nenabled = false", warns: "public/app"},
+		{name: "Claude off for one in the overlay", userConfig: none, overlay: "[repos.lib.claude]\nenabled = false\n", warns: "public/app"},
 		{name: "Claude off for all", userConfig: none, claude: "enabled = false"},
 		{name: "the setting on", userConfig: none, claude: byConfig},
 		{name: "the setting on in the overlay", userConfig: none, overlay: "[claude]\n" + byConfig + "\n"},
