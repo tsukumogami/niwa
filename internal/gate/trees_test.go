@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/mounts"
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
@@ -306,6 +308,58 @@ func TestTreesBounds(t *testing.T) {
 		}
 		defer os.Chmod(shut, 0o755)
 		wantVerdict(t, "a folder it can't read", decideTakes("rm -rf work/plain", "/bin/bash", inst, env, b), VerdictDeny, "can't read all of")
+	}
+}
+
+// The session's record gives each cause of a refused folder in its own words,
+// with no path.
+func TestTreesSteps(t *testing.T) {
+	env, inst, temp := treesFixture(t)
+	env.Cwd = inst
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	writeFile(t, filepath.Join(temp, "zzinst/far/.niwa/instance.json"), "{}")
+	writeFile(t, filepath.Join(temp, "zztied/far/w/.git"), "gitdir: "+filepath.Join(inst, "proj/.git/worktrees/w")+"\n")
+	mnt := filepath.Join(temp, "zzmount/far/disk")
+	writeFile(t, filepath.Join(mnt, "x"), "x")
+	list := func(slow time.Duration, err error) func() ([]string, error) {
+		return func() ([]string, error) {
+			time.Sleep(slow)
+			return []string{"/", mnt}, err
+		}
+	}
+	old := maxTreeEntries
+	t.Cleanup(func() { maxTreeEntries = old })
+	seen := map[string]bool{}
+	for _, tc := range []struct {
+		folder  string
+		entries int
+		mounts  func() ([]string, error)
+		want    string
+	}{
+		{"work/notes", old, list(0, nil), reasonTree},
+		{"work/clones", old, list(0, nil), reasonTreeRepo},
+		{temp + "/zztied", old, list(0, nil), reasonTreeTied},
+		{temp + "/zzinst", old, list(0, nil), reasonTreeInstance},
+		{temp + "/zzmount", old, list(0, nil), reasonTreeMount},
+		{"work/plain", old, list(0, errors.New("unreadable")), reasonTreeUnread},
+		{"work/plain", 1, list(0, nil), reasonTreeMany},
+		{"work/plain", old, list(time.Hour, nil), reasonTreeTime},
+	} {
+		maxTreeEntries = tc.entries
+		restore := mounts.SetListForTest(tc.mounts)
+		var v Verdict
+		synctest.Test(t, func(t *testing.T) {
+			v = decideTakes("rm -rf "+tc.folder, "/bin/bash", inst, env, b)
+		})
+		restore()
+		want := gaterecord.Step{Operation: "gate-write", Verdict: VerdictDeny, Reason: strings.Replace(tc.want, pathMark, "this path", 1)}
+		if st := oneStep(t, tc.folder, v); !reflect.DeepEqual(st, want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", tc.folder, st, want)
+		}
+		seen[tc.want] = true
+	}
+	if len(seen) != len(treeReasons) {
+		t.Errorf("%d causes covered, want %d", len(seen), len(treeReasons))
 	}
 }
 

@@ -151,7 +151,7 @@ func TestGateHookDeepLookLimit(t *testing.T) {
 // TestGateHookLooksIntoFolders runs the look through the hook: what a removed
 // folder holds decides, and the look has time of its own beside the watchdog.
 func TestGateHookLooksIntoFolders(t *testing.T) {
-	gateTestEnv(t)
+	home := gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	for _, f := range []string{"work/clones/far/one/.git/HEAD", "work/plain/far/deep/x"} {
 		p := filepath.Join(inst, filepath.FromSlash(f))
@@ -163,6 +163,9 @@ func TestGateHookLooksIntoFolders(t *testing.T) {
 		}
 	}
 	wantVerdict(t, "a repository in it", bash(t, inst, showSessionA, "rm -rf work/clones", "default"), gate.VerdictDeny, "work/clones/far/one", "is a repository in a folder")
+	if es := recordOf(t, home, showSessionA).Entries; len(es) != 1 || len(es[0].Steps) != 1 || !strings.Contains(es[0].Steps[0].Reason, "this path is a repository in a folder") {
+		t.Errorf("the record holds %+v, want the refused folder", es)
+	}
 	wantVerdict(t, "nothing in it", bash(t, inst, showSessionA, "rm -rf work/plain", "default"), gate.VerdictNone)
 	// Refused already, it keeps the reason it has.
 	wantVerdict(t, "refused already", bash(t, inst, showSessionA, "rm -rf work/clones .claude", "default"), gate.VerdictDeny, ".claude")
@@ -178,10 +181,15 @@ func TestGateHookLooksIntoFolders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		work := trackWatchdogWork(t)
 		defer work.wait()
+		before := len(recordOf(t, home, showSessionA).Entries)
 		start := time.Now()
-		doc := bash(t, inst, showSessionA, "rm -rf work/plain", "default")
+		doc := bash(t, inst, showSessionA, "rm -rf work/plain; gh pr merge 12", "default")
 		if took := time.Since(start); doc.Verdict != gate.VerdictNone || doc.Failure != "" || took != slow {
 			t.Errorf("a look of %v: %+v after %v, want no refusal", slow, doc, took)
+		}
+		// A verdict given after the watchdog's own time is recorded too.
+		if es := recordOf(t, home, showSessionA).Entries; len(es) != before+1 {
+			t.Errorf("the record holds %d entries after the long look, want %d", len(es), before+1)
 		}
 	})
 }

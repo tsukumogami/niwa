@@ -3184,7 +3184,9 @@ failure for a session niwa didn't dispatch is its own choice: dot-niwa's shim
 falls back to the verdict its earlier text-match gate gives, so such a session
 loses nothing while niwa is down. The script's own kill should sit above
 niwa's 2.7 s (the design sets it at 3 s, inside a 5 s bound for the whole
-hook) and treat a missing or invalid answer like a failure document.
+hook) and treat a missing or invalid answer like a failure document. After its
+answer niwa may take up to 100 ms more to write [the step
+record](#the-step-record), so a call ends within about 2.8 s.
 
 ## The verdict log
 
