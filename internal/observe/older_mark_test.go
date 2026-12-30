@@ -234,9 +234,10 @@ func TestAnActsUnconfirmedStopBesideAnOlderMark(t *testing.T) {
 
 // A session that holds both, an owed wake for a stop that wasn't confirmed and
 // an older mark, is finished or gone, and the instance its marker names is gone
-// or another dispatch's. While its second instance is there, nothing is let go:
-// the pass takes the later stop as having taken effect and leaves its mark in
-// place of both. With none of its instances there, the marker and the state go.
+// or another dispatch's. While its second instance is there, the marker and the
+// state file stay: the pass takes the later stop as having taken effect, and
+// that stop's mark takes the place of both entries. With none of its instances
+// there, the marker and the state file go.
 func TestASecondInstanceKeepsAnOwedWakeBesideAnOlderMark(t *testing.T) {
 	later := armAt.Add(-30 * time.Minute)
 	for name, c := range map[string]struct {
