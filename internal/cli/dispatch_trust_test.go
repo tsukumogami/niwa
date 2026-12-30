@@ -403,9 +403,6 @@ func provisionClones(t *testing.T, home string, userConfig func(clone func(rel s
 				return res, err
 			}
 		}
-		// What an apply writes under leave_user_config, which such a launch
-		// needs; no other launch reads it.
-		writeDeclaredTestList(t, res.Path, nil, nil)
 		body := userConfig(func(rel string) string {
 			key, err := claudetrust.Key(filepath.Join(res.Path, rel))
 			if err != nil {

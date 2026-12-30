@@ -433,7 +433,7 @@ func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
 // read, the setting counts as on when that configuration has it on or the list
 // is there. A list that is missing with the setting on refuses the launch.
 func TestDispatch_PluginListFollowsTheInstancesSetting(t *testing.T) {
-	const on, off, unreadable = "on", "off", "unreadable"
+	const on, off, unreadable, missing = "on", "off", "unreadable", "missing"
 	for _, tc := range []struct {
 		name   string
 		state  string
@@ -454,6 +454,8 @@ func TestDispatch_PluginListFollowsTheInstancesSetting(t *testing.T) {
 		{name: "unreadable state, the configuration on, the list missing", state: unreadable, config: true, refused: true},
 		{name: "unreadable state, the configuration off, a list there", state: unreadable, list: true, plugins: true},
 		{name: "unreadable state, the configuration off, no list", state: unreadable},
+		{name: "no state file, the configuration on", state: missing, config: true, list: true, plugins: true},
+		{name: "no state file, the configuration on, the list missing", state: missing, config: true, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, f := newDispatchGoldenFixture(t, false)
@@ -476,6 +478,10 @@ func TestDispatch_PluginListFollowsTheInstancesSetting(t *testing.T) {
 					setLeaveUserConfig(t, res.Path)
 				case unreadable:
 					if err := os.WriteFile(filepath.Join(res.Path, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				case missing:
+					if err := os.Remove(filepath.Join(res.Path, workspace.StateDir, workspace.StateFile)); err != nil {
 						t.Fatal(err)
 					}
 				}
