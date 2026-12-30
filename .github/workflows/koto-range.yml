@@ -103,7 +103,9 @@ jobs:
           Check koto ${VERSION}'s source at its release tag for where it keeps each of KotoStoreDeniedNames and any new trust or identity file under its home, update the list for anything that moved or was added, then raise KotoMaxVersion past ${VERSION}. Close this issue once that change is merged.
 
           Opened by the nightly koto-range workflow (.github/workflows/koto-range.yml), which updates this issue when a newer koto release is out."
-          number=$(gh issue list --state open --limit 200 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          # Searched by title, so that the number of open issues doesn't matter.
+          # The search also finds longer titles, so the exact one is picked here.
+          number=$(gh issue list --state open --search "\"$TITLE\" in:title sort:created-desc" --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           if [ -z "$number" ]; then
             gh issue create --title "$TITLE" --body "$body"
             exit 0
