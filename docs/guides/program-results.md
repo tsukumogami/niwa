@@ -1729,7 +1729,9 @@ to standard error under `--json`, so standard output holds only this document.
 Every refusal, `already-decided` included, prints `niwa.refusal/v1` instead.
 Running decide again on a recorded decision ends `already-decided` once every
 step is done. When niwa can't tell whether the decision's question is still open,
-it ends `koto-failed`: the decision stands, and another run tries once more.
+it ends `koto-failed`: the decision stands, and another run tries once more. It
+also ends `koto-failed`, with nothing removed, stopped or recorded, when koto
+can't list the decisions an earlier run may have recorded.
 
 | Field | Value |
 |---|---|

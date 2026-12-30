@@ -327,14 +327,19 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 	defer os.RemoveAll(d.workflow)
 
 	// A decided/ left by an earlier run: finish it when it holds the
-	// decision, start fresh when it doesn't.
+	// decision, start fresh when it doesn't, and touch nothing when niwa can't
+	// tell.
 	decided := d.store.Decided()
 	fi, err := os.Lstat(decided)
 	switch {
 	case err == nil && !fi.IsDir():
 		return nil, refuseDecide(decideStoreTampered, "%s isn't a directory", decided)
 	case err == nil:
-		if listed, ok := d.listedDecision(decided); ok {
+		listed, found, err := d.listedDecision(decided)
+		if err != nil {
+			return nil, refuseDecide(decideKotoFailed, "niwa can't tell whether a decision is already recorded in %s: %v; nothing was removed, stopped or recorded, so fix koto and run niwa watch decide %s %s again", decided, err, d.handle, d.verb)
+		}
+		if found {
 			return nil, d.finish(listed)
 		}
 		if d.rec.Decided != nil {
@@ -1245,13 +1250,68 @@ func parseListedDecisions(out []byte) ([]listedDecision, bool) {
 }
 
 // listedDecision reads the person's accept decision in a decided/ an
-// earlier run left. A list that fails holds no decision.
-func (d *decideRun) listedDecision(decided string) (listedDecision, bool) {
-	listed, found, err := readDecidedDecision(d.ctx, d.koto, kotoEnv{Home: d.home, KotoHome: decided, WorkflowsDir: d.workflow}, d.rec.StagedSession)
-	if err != nil {
-		return listedDecision{}, false
+// earlier run left. found is false when there is none; err means niwa can't
+// tell.
+func (d *decideRun) listedDecision(decided string) (listed listedDecision, found bool, err error) {
+	listed, found, err = readDecidedDecision(d.ctx, d.koto, kotoEnv{Home: d.home, KotoHome: decided, WorkflowsDir: d.workflow}, d.rec.StagedSession)
+	if err != nil && copyBrokeOff(decided, d.rec.StagedSession) {
+		return listedDecision{}, false, nil
 	}
-	return listed, found
+	return listed, found, err
+}
+
+// copyBrokeOff reports whether decided/ is a copy of live/ that stopped before
+// it reached the staged session's state file. koto can't list such a session's
+// decisions, so without this decide would refuse on it every time.
+//
+// A true answer lets decide remove decided/, so a wrong one deletes a recorded
+// decision. That's why both paths are asked. koto keeps the state file and the
+// decisions at these paths in every version CheckKotoVersion accepts, and
+// decide records a decision only in a complete copy: with the state file
+// missing, no decision was recorded unless the file was lost later, and then
+// the decisions folder still holds the decision. Anything but "missing" for
+// the first, and "missing or an empty directory" for the second, is false.
+func copyBrokeOff(decided, staged string) bool {
+	state, err := lstatUnder(decided, "sessions", staged, "koto-"+staged+".state.jsonl")
+	if err != nil || state != nil {
+		return false
+	}
+	decisions, err := lstatUnder(decided, "sessions", staged, "ctx", "koto", "decisions")
+	if err != nil {
+		return false
+	}
+	if decisions == nil {
+		return true
+	}
+	if !decisions.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Join(decided, "sessions", staged, "ctx", "koto", "decisions"))
+	return err == nil && len(entries) == 0
+}
+
+// lstatUnder is Lstat of the path parts name under dir, nil when it or a
+// directory on the way is missing. A link or anything else that isn't a
+// directory on the way is an error, so no link is followed.
+func lstatUnder(dir string, parts ...string) (fs.FileInfo, error) {
+	at := dir
+	for i, part := range parts {
+		at = filepath.Join(at, part)
+		fi, err := os.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if i == len(parts)-1 {
+			return fi, nil
+		}
+		if !fi.IsDir() {
+			return nil, fmt.Errorf("%s isn't a directory", at)
+		}
+	}
+	return nil, fmt.Errorf("no path under %s was named", dir)
 }
 
 // readDecidedDecision asks koto, at the absolute path bin and in env (a

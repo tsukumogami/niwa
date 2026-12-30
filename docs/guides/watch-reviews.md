@@ -2085,7 +2085,14 @@ A record that names its answer has no open question left, so decide doesn't ask
 koto for one.
 
 A `decided/` that holds no decision is an unfinished run's: decide removes it,
-with any export, and starts over.
+with any export, and starts over. When koto can't list the decisions in
+`decided/`, niwa can't tell whether one is recorded there. Decide then stops
+with `koto-failed`, and removes, stops and records nothing: fix koto and run it
+again. The one exception is a copy that broke off before it reached the staged
+session's state file. koto can't list that one either, but no decision can be
+in it, so decide starts over. It takes `decided/` for such a copy only when the
+state file is missing and the session's `ctx/koto/decisions/` is missing or
+empty.
 
 `niwa watch open` refuses a decided document, since its session is over.
 
