@@ -49,33 +49,60 @@ func noPassError(s *testState, r watcherRestart, waited time.Duration, out io.Wr
 	if err != nil {
 		logText = fmt.Sprintf("(can't be read: %v)\n", err)
 	}
-	fmt.Fprintf(out, "\n=== no pass after the restart at %s\n%s\n--- standard error of the command that restarts the watcher\n%s--- the watcher's log\n%s=== end\n",
+	fmt.Fprintf(out, "\n=== no pass after the restart at %s (read one after another)\n%s\n--- standard error of the command that restarts the watcher\n%s--- the watcher's log\n%s=== end\n",
 		stamp(r.at), facts, lastPart(r.stderr), logText)
 	return fmt.Errorf("no pass within %s of the restart (why is printed once, under \"=== no pass after the restart\")", waited)
 }
 
 func stamp(t time.Time) string { return t.UTC().Format("15:04:05.000Z") }
 
-// describeWatchers says which of the scenario's own watchers run, and for how
-// long.
+// describeWatchers says which of the scenario's own watchers it found, and for
+// how long they have run. It looks for itself, by the rule of scenarioWatchers:
+// that one returns nothing for a failed look too, and here "none" and "can't
+// tell" have to stay apart.
 func describeWatchers(s *testState) string {
-	pids := scenarioWatchers(s)
-	if len(pids) == 0 {
-		return "no watcher of the scenario is running"
+	dir := observerDir(s)
+	if processSandboxRoot == "" || !strings.HasPrefix(dir, processSandboxRoot+string(filepath.Separator)) {
+		return "the scenario's watchers can't be looked up: its home is outside the test sandbox"
 	}
-	var each []string
-	for _, pid := range pids {
-		text := strconv.Itoa(pid)
-		if age, err := exec.Command("ps", "-o", "etime=", "-p", text).Output(); err == nil {
-			text += " for " + strings.TrimSpace(string(age))
+	out, err := exec.Command("pgrep", "-f", "observe run").Output()
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+		// pgrep exits 1 when nothing matches.
+		return fmt.Sprintf("the scenario's watchers can't be looked up: pgrep: %v", err)
+	}
+	var found []string
+	unread := 0
+	for _, text := range strings.Fields(string(out)) {
+		pid, err := strconv.Atoi(text)
+		if err != nil || pid == os.Getpid() {
+			continue
 		}
-		each = append(each, text)
+		switch processCwd(pid) {
+		case dir:
+			age, err := exec.Command("ps", "-o", "etime=", "-p", text).Output()
+			if err != nil {
+				found = append(found, text+" (its age can't be read; it may just have ended)")
+				continue
+			}
+			found = append(found, text+" for "+strings.TrimSpace(string(age)))
+		case "":
+			unread++
+		}
 	}
-	return "watcher running: process " + strings.Join(each, ", ")
+	line := "found no watcher of the scenario"
+	if len(found) > 0 {
+		line = "watcher running: process " + strings.Join(found, ", ")
+	}
+	if unread > 0 {
+		line += fmt.Sprintf(" (but %d possible watchers have a working directory that can't be read)", unread)
+	}
+	return line
 }
 
-// describeLock says whether the watcher's lifetime lock is held, by which
-// process, and whether that process is still there.
+// describeLock says whether the watcher's lifetime lock is held, which process
+// its holder line names, and whether a process with that id is there. The two
+// are read one after the other, so the holder can end in between.
 func describeLock(home string) string {
 	held, holder, err := filelock.ProbeFileLock(hostdir.ObserverLockPath(home))
 	switch {
@@ -88,11 +115,11 @@ func describeLock(home string) string {
 	if pid == 0 {
 		return fmt.Sprintf("the lock is held, and its holder line %q names no watcher", holder)
 	}
-	there := "exists"
+	there := "a process with that id exists"
 	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-		there = "is gone"
+		there = "no process with that id exists now"
 	}
-	return fmt.Sprintf("the lock is held by process %d, which %s", pid, there)
+	return fmt.Sprintf("the lock is held, its holder line names process %d, and %s", pid, there)
 }
 
 // describeSpawned says whether spawned is there, the file a command writes when
@@ -153,7 +180,11 @@ func lastPart(text string) string {
 // holder line and checks that what is printed names the lock, the files and the
 // passes and holds the log cut to its limit, and that the error stays short.
 func TestNoPassErrorPrintsWhatItFoundOnce(t *testing.T) {
-	home := t.TempDir()
+	home, err := os.MkdirTemp(processSandboxRoot, "no-pass-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +207,8 @@ func TestNoPassErrorPrintsWhatItFoundOnce(t *testing.T) {
 	got := noPassError(&testState{homeDir: home}, watcherRestart{passesBefore: 3, at: restarted, stderr: "what the command said\n"}, 30*time.Second, &out).Error()
 	text := out.String()
 	for _, want := range []string{
-		"no watcher of the scenario is running",
-		fmt.Sprintf("the lock is held by process %d, which exists", os.Getpid()),
+		"found no watcher of the scenario",
+		fmt.Sprintf("the lock is held, its holder line names process %d, and a process with that id exists", os.Getpid()),
 		"spawned is there, written before the restart",
 		"exiting is missing",
 		"held 3 passes before the restart and holds 0 now",
@@ -193,5 +224,48 @@ func TestNoPassErrorPrintsWhatItFoundOnce(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "no pass within 30s of the restart") || len(got) > 120 || strings.Contains(got, "\n") {
 		t.Errorf("the error isn't one short line:\n%s", got)
+	}
+}
+
+// TestDescribeWatchersTellsNoneFromCantTell checks the three answers a look for
+// the scenario's watcher can give: one runs, none does, and it can't tell.
+func TestDescribeWatchersTellsNoneFromCantTell(t *testing.T) {
+	home, err := os.MkdirTemp(processSandboxRoot, "watchers-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	if err := hostdir.EnsureObserverTree(home); err != nil {
+		t.Fatal(err)
+	}
+	s := &testState{homeDir: home}
+
+	// A stand-in with a watcher's words on its command line and a watcher's
+	// working directory. It ends when its standard input closes.
+	standIn := exec.Command("sh", "-c", "read line", "niwa observe run")
+	standIn.Dir = observerDir(s)
+	stdin, err := standIn.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := standIn.Start(); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("watcher running: process %d for ", standIn.Process.Pid)
+	if got := describeWatchers(s); !strings.HasPrefix(got, want) {
+		t.Errorf("with a watcher: got %q, want it to start with %q", got, want)
+	}
+	_ = stdin.Close()
+	_ = standIn.Wait()
+
+	if got, want := describeWatchers(s), "found no watcher of the scenario"; !strings.HasPrefix(got, want) {
+		t.Errorf("without one: got %q, want it to start with %q", got, want)
+	}
+	if got, want := describeWatchers(&testState{homeDir: t.TempDir()}), "can't be looked up"; !strings.Contains(got, want) {
+		t.Errorf("outside the sandbox: got %q, want it to say %q", got, want)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got, want := describeWatchers(s), "can't be looked up: pgrep"; !strings.Contains(got, want) {
+		t.Errorf("without pgrep: got %q, want it to say %q", got, want)
 	}
 }
