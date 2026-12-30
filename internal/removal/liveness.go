@@ -410,13 +410,20 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 // none, as InstanceHasLiveJob does; the caller has read each named session's
 // own entry already.
 func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool {
+	_, found := InstanceJobBesides(jobsDir, instancePath, stopped)
+	return found
+}
+
+// InstanceJobBesides is InstanceHasJobBesides that also returns the session of
+// the first such job, "" when its entry records none.
+func InstanceJobBesides(jobsDir, instancePath string, stopped []string) (session string, found bool) {
 	if jobsDir == "" || instancePath == "" {
-		return false
+		return "", false
 	}
 	instance := NormalizePath(instancePath)
 	entries, err := os.ReadDir(jobsDir)
 	if err != nil {
-		return false
+		return "", false
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -427,10 +434,10 @@ func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool 
 			continue
 		}
 		if !jobOfAny(e.Name(), js.SessionID, stopped) {
-			return true
+			return js.SessionID, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // jobOfAny reports whether the job entry in directory dir, recording

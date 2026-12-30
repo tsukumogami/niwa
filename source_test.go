@@ -610,7 +610,7 @@ var sharedParts = map[string]parts{
 			ResumedTie Run
 			RunDestroyScan RunningHereWhy RunningSessionReason RunningSessionsIn SameSessionMapping SanitizeOnReapText
 			SanitizeRemovalGateText ScrubDisagreement ScrubGateText ScrubOnReapText SelectBackstopTargets SelectReapTargets
-			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionOwnsProcessFunc SessionsEnded
+			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionOwnsProcessFunc SessionsEnded SessionWorks
 			SessionsRootedAtInstance SettleSession SettleStoredMapping SettleStoredMappings SettleWait StagedRemainsReason StagedReviewLabel StatesUnlisted
 			StoppedActivity StoppedLiveness StoppedLivenessOf StoppedSessionRow StringAt SweepLaunchRecords TrimTreeFunc
 			TryApplyLockFunc UnitSessionFacts UnitSessionFactsFunc UnownedWhy UnplacedDirectory UnplacedMapping

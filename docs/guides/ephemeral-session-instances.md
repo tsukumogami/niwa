@@ -285,6 +285,16 @@ record names the instance and Claude Code still lists its session, the same
 commands keep the instance and name that session. Once its work is over and niwa
 owes it no wake, a person stops and removes it in Claude Code's agent view; see
 [Sessions another program has open](held-sessions.md) for what to look at first.
+Where the instance's authority record gives its dispatch, only that dispatch's
+session counts, and a launch record that can't be read says nothing here. The
+workspace's own commands can still be asked about such an instance; they aren't
+told of the session without a record.
+
+`niwa retire` names the session that holds the instance: its target when that one
+is working. When another one's job is in the instance and no session record of the
+instance names it, `retire` names that one only if Claude Code's own list gives its
+full session id. Otherwise it names nobody and says so; the session is then the one
+whose folder is in the instance.
 
 #### Repairing the file
 
@@ -299,13 +309,18 @@ Restore the file's permissions, or write these fields again:
 | Field | Where the value is |
 |-------|--------------------|
 | `session_id` | The file's name, without `.json`. |
-| `instance_name` | The session's launch record: the file in `.niwa-launch/` whose `session_id` is this session's has an `instance_name`. |
+| `instance_name` | The session's launch record: the file in `.niwa-launch/` whose `session_id` is this session's has an `instance_name`. A session the start hook made an instance for has no launch record: its instance is named `<config>-<first 8 characters of the session id>`, where `<config>` is the workspace's name. |
 | `instance_path` | The workspace root followed by that name. |
 | `ephemeral` | `true` for an instance niwa made for the session. Without it no pass ever removes the instance. |
 
+A field the message complains about is corrected, or taken out when it isn't in
+the table; `created` can be left out.
+
 For a session `niwa dispatch` started, set `"origin": "dispatch"` too, or niwa
 won't read what keeps that session's instance, and for a Codex session `"agent":
-"codex"`: a record without one reads as Claude's.
+"codex"`: a record without one reads as Claude's. For a review `niwa watch` started,
+its staged record in `.niwa/watch/` gives `instance_path`; set `"origin": "watch"`
+and leave `ephemeral` out.
 
 When the message says that the record is older than its instance, or that one of
 the two can't be dated, look first whether somebody renamed the instance its session

@@ -563,10 +563,10 @@ func (e *UnreadRecordError) Unwrap() error { return e.Err }
 
 // ReadSessionStore is ListSessionMappings that also returns, in unread, why
 // each record it skipped couldn't be read or parsed, each an
-// *UnreadRecordError, and so is a folder named like a record. Which instance
-// such a record is of is removalpass.UnreadMayName's to say. A record without an
-// instance_path is among the mappings, and no better (Pathless). A record
-// deleted between the listing and its read is in neither result.
+// *UnreadRecordError. Which instance such a record is of is
+// removalpass.UnreadMayName's to say. A record without an instance_path is among
+// the mappings, and no better (Pathless). A record deleted between the listing
+// and its read is in neither result, and neither is a folder.
 //
 // All records are read from one .niwa, also while a refresh replaces it. No
 // store in a .niwa that is there means no records. A .niwa that is missing, or
@@ -606,7 +606,7 @@ func ReadStoredSessions(workspaceRoot string) ([]StoredSession, error) {
 	var stored []StoredSession
 	err := config.ReadConfigDir(filepath.Join(workspaceRoot, StateDir), func(dir *os.Root) error {
 		var err error
-		stored, _, err = readStoredSessions(dir, workspaceRoot)
+		stored, err = readStoredSessions(dir, workspaceRoot)
 		return err
 	})
 	if err != nil {
@@ -640,11 +640,11 @@ func readSessionStore(readDir configDirReader, workspaceRoot string) (mappings [
 // of workspaceRoot, with the instance paths as they are recorded. No sessions
 // folder means no records.
 func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
-	stored, folders, err := readStoredSessions(dir, workspaceRoot)
+	stored, err := readStoredSessions(dir, workspaceRoot)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, s := range append(stored, folders...) {
+	for _, s := range stored {
 		switch {
 		case s.Unread == nil:
 			if s.Mapping.InstancePath == "" {
@@ -666,23 +666,19 @@ func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionM
 
 // readStoredSessions reads every file of the store in the open config directory
 // of workspaceRoot, with the instance paths as they are recorded. No sessions
-// folder means no files. folders are the folders in it that are named like a
-// record, each an unread one.
-func readStoredSessions(dir *os.Root, workspaceRoot string) (stored, folders []StoredSession, err error) {
+// folder means no files.
+func readStoredSessions(dir *os.Root, workspaceRoot string) ([]StoredSession, error) {
 	entries, err := fs.ReadDir(dir.FS(), sessionsDirName)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, config.AtPath(err, sessionsDir(workspaceRoot))
+		return nil, config.AtPath(err, sessionsDir(workspaceRoot))
 	}
 
+	var stored []StoredSession
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		if entry.IsDir() {
-			folders = append(folders, StoredSession{File: entry.Name(), Unread: &UnreadRecordError{File: entry.Name(), doing: "reading", Err: errors.New("it is a folder")}})
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		data, err := dir.ReadFile(sessionsDirName + "/" + entry.Name())
@@ -704,7 +700,7 @@ func readStoredSessions(dir *os.Root, workspaceRoot string) (stored, folders []S
 		}
 		stored = append(stored, s)
 	}
-	return stored, folders, nil
+	return stored, nil
 }
 
 // NewestMappingPerInstance groups mappings by the instance they name and keeps

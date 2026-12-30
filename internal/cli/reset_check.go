@@ -79,12 +79,19 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 // resetRefused adds the way to force to a refusal of the check an unforced
 // reset runs. While the session records can't be read, or one that may name the
 // instance can't be read or placed, a forced reset refuses too, so the refusal
-// is left as it is. The same goes for an instance niwa owes a wake.
+// is left as it is. The same goes for an instance niwa owes a wake, and for one
+// a listed session without a session record was started for: the refusal says how
+// a person ends that one.
 func resetRefused(workspaceRoot, instanceDir string, err error) error {
 	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || removalpass.UnownedWhy(mappings, unread, instanceDir) != "" {
 		return err
 	}
 	if len(removalpass.OwedWakeItems(workspaceRoot, instanceDir)) > 0 {
+		return err
+	}
+	if removalpass.UnrecordedSessionWhy(workspaceRoot, instanceDir, func() ([]removalpass.ClaudeSessionRow, error) {
+		return removalpass.ListClaudeSessionsFunc(context.Background())
+	}) != "" {
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))

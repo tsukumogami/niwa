@@ -182,8 +182,7 @@ func StoppedLivenessOf(workspaceRoot string, t ReapTarget, mappings []workspace.
 		if !ObservedAgentMapping(m.Agent) {
 			return removal.LivenessLive, "another session mapped to the instance is still there"
 		}
-		js, ok := jobstate.Find(jobsDir, m.SessionID)
-		if !ok || js.State == "working" || js.Tempo == "active" {
+		if !jobStopped(jobsDir, m.SessionID) {
 			return removal.LivenessLive, workingAgainReason
 		}
 		stopped = append(stopped, m.SessionID)
@@ -198,6 +197,19 @@ func StoppedLivenessOf(workspaceRoot string, t ReapTarget, mappings []workspace.
 		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessStopped, "its session is stopped"
+}
+
+// SessionWorks reports whether m's own session is what keeps its instance from
+// being retired, by the readings StoppedLivenessOf takes of it.
+func SessionWorks(m workspace.SessionMapping, jobsDir string, at time.Time, grace *sessionlist.GraceWarning) bool {
+	v, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, at, grace)
+	return v == sessionlist.IsLive && (!ObservedAgentMapping(m.Agent) || !jobStopped(jobsDir, m.SessionID))
+}
+
+// jobStopped reports whether the session's job entry says that it is stopped.
+func jobStopped(jobsDir, sessionID string) bool {
+	js, ok := jobstate.Find(jobsDir, sessionID)
+	return ok && js.State != "working" && js.Tempo != "active"
 }
 
 // LastActivity is the latest of since and every session's activity time in

@@ -267,6 +267,34 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 	return nil
 }
 
+// retireLiveRefusal refuses to retire the instance of c because a session is
+// live in it, for reason. It names c's own only when that one works. Another whose
+// job is in the instance, though no session record of the instance names it, comes
+// first, and is named only when list, Claude Code's own, gives its full id: a
+// person ends the session they are told of.
+func retireLiveRefusal(name, reason, stopPrefix, jobsDir string, onInstance []workspace.SessionMapping, c sessionlist.Candidate, list func() ([]removalpass.ClaudeSessionRow, error)) error {
+	works := slices.ContainsFunc(onInstance, func(m workspace.SessionMapping) bool {
+		return m.SessionID == c.SessionID && removalpass.SessionWorks(m, jobsDir, time.Now(), idleGraceWarning)
+	})
+	stop := stopPrefix + " " + c.SessionID
+	if other, found := removal.InstanceJobBesides(jobsDir, c.InstancePath, []string{c.SessionID}); found {
+		who, why := "another session", "niwa can't tell for certain which one (its folder is in the instance)"
+		rows, err := list()
+		if err == nil && workspace.ValidSessionID(other) && slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool { return r.SessionID == other }) {
+			who, why = otherSession(other), "no session record of it says so"
+		}
+		own := ""
+		if works {
+			own = "; its own session is working too, stop that one with " + stop
+		}
+		return retireRefuse(cleanupInstanceShared, "cannot retire %s: %s also uses this instance, and %s; once its work is over and niwa owes it no wake, a person stops and removes it in Claude Code's agent view (leave it when unsure, see niwa's guide held-sessions.md)%s; no mark was written", name, who, why, own)
+	}
+	if works {
+		return retireRefuse(cleanupSessionRunning, "cannot retire %s: its session is working; stop it first with %s", name, stop)
+	}
+	return retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; no mark was written; run niwa retire again once that is over", name, removal.ScrubEvidence(removalpass.NamedReason(reason), removalpass.UnitEvidenceMax))
+}
+
 // retireSession retires the instance of c, which target named, for the
 // caller niwa placed as place. The record checks, the caller's placement,
 // the not-under-target check and the look at the instance on disk run
@@ -381,8 +409,7 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 	t := removalpass.ReapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
 	switch live, reason := removalpass.StoppedLiveness(root, t, jobsDir, time.Now(), idleGraceWarning); live {
 	case removal.LivenessLive:
-		reason = removalpass.NamedReason(reason)
-		return retireResult{}, retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; stop it first with %s", name, reason, stopPrefix+" "+m.SessionID)
+		return retireResult{}, retireLiveRefusal(name, reason, stopPrefix, jobsDir, onInstance, c, list)
 	case removal.LivenessUnreadable:
 		return refuse(retaskStateUnknown, "niwa can't tell whether instance %s's session is stopped: %s; no mark was written", name, removal.ScrubEvidence(reason, removalpass.UnitEvidenceMax))
 	}
