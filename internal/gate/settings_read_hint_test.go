@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -13,7 +14,7 @@ import (
 var catWord = regexp.MustCompile(`\bcat\b`)
 
 // hintedRead matches the reads a settings file's refusal names.
-var hintedRead = regexp.MustCompile(`jq (?:keys|\.<key>) <file>`)
+var hintedRead = regexp.MustCompile(`jq (?:keys|'?\.<key>'?) <file>`)
 
 // settingsFixture is protectFixture with the settings files of an instance, a
 // repository, home and a CLAUDE_CONFIG_DIR of another name.
@@ -130,11 +131,11 @@ func TestOtherProtectedFilesKeepTheirReadHint(t *testing.T) {
 	}
 }
 
-// The reads the reason names, taken from its words, pass the gate and print
-// no value of env, whatever keys the file has.
+// The reads the reason names, taken from its words and run by a shell, pass the
+// gate and print no value of env, whatever keys the file has. An unquoted $schema
+// would be empty to the shell, and jq would print the whole file.
 func TestSettingsReadHintPrintsNoEnvValue(t *testing.T) {
-	jq, err := exec.LookPath("jq")
-	if err != nil {
+	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq isn't installed; the reads the reason names need it")
 	}
 	env, inst := protectFixture(t)
@@ -144,6 +145,7 @@ func TestSettingsReadHintPrintsNoEnvValue(t *testing.T) {
 		"hooks and env": `{"env":{"TOKEN":"` + secret + `"},"hooks":{"PreToolUse":[]},"permissions":{"deny":["X"]}}`,
 		"no hooks":      `{"env":{"TOKEN":"` + secret + `"},"permissions":{"deny":["X"]}}`,
 		"no env":        `{"hooks":{"PreToolUse":[]},"permissions":{"deny":["X"]}}`,
+		"a $schema key": `{"$schema":"made-up","env":{"TOKEN":"` + secret + `"},"hooks":{},"permissions":{}}`,
 	} {
 		for _, base := range []string{"settings.json", "settings.local.json"} {
 			file := filepath.Join(inst, ".claude", base)
@@ -154,13 +156,16 @@ func TestSettingsReadHintPrintsNoEnvValue(t *testing.T) {
 				t.Fatalf("%s: the reason names %d reads, want 2: %s", base, len(reads), v.Reason)
 			}
 			for _, r := range reads {
-				for _, key := range []string{"hooks", "permissions"} {
+				for _, key := range []string{"hooks", "permissions", "$schema"} {
 					cmd := strings.NewReplacer("<key>", key, "<file>", file).Replace(r)
 					if v := decideHookLine(cmd, "/bin/bash", inst, env, b); v.Verdict != VerdictNone {
 						t.Errorf("%s: %s: verdict %q (%s), want none", name, cmd, v.Verdict, v.Reason)
 					}
-					out, err := exec.Command(jq, strings.Fields(cmd)[1:]...).CombinedOutput()
-					if err != nil {
+					sh := exec.Command("/bin/sh", "-c", cmd)
+					sh.Env = []string{"PATH=" + os.Getenv("PATH")}
+					out, err := sh.CombinedOutput()
+					// jq takes no $schema after a dot: an error, and nothing printed.
+					if err != nil && key != "$schema" {
 						t.Errorf("%s: %s: %v: %s", name, cmd, err, out)
 					}
 					if strings.Contains(string(out), secret) {
