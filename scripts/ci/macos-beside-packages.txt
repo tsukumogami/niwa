@@ -1,10 +1,13 @@
-# Packages the macOS unit jobs run beside a part of internal/cli.
+# Packages the macOS unit jobs run beside a part of internal/cli, alone, or first.
 #
 # scripts/ci/macos-packages.sh reads this file. Each line is
 # "<index> <import path>": index 0 is the job "internal/cli 1 of 4", and so on,
-# the same index scripts/ci/cli-shard.sh takes. A package that isn't here runs
-# in the job "other packages", so one added later needs no line. The list can't
-# be empty: macos-packages.sh fails when it names no package.
+# the same index scripts/ci/cli-shard.sh takes. "alone <import path>" names a
+# package the job "other packages" runs before the others, with nothing beside it:
+# name only one, since two would run beside each other. "first <import path>" names
+# one that the second go test run of that job starts with. A package that isn't
+# here follows there, so one added later needs no line.
+# The list can't be empty: macos-packages.sh fails when it names no package.
 #
 # A part runs as two processes side by side, and a package here makes a third.
 # Most tests in a part run one after another, so the three don't have to fill the
@@ -38,11 +41,23 @@
 #   half b                  605    721    878
 #
 # On Linux scripts/ci/unit-suite.sh fails before any test unless each package is
-# in exactly one macOS job. A package that is renamed or removed has to be
-# changed here too.
+# in exactly one macOS run and at least one is alone. A package that is renamed or
+# removed has to be changed here too.
 0 github.com/tsukumogami/niwa/internal/gate
 
 # This one runs in two halves, beside parts 3 and 4, and
 # scripts/ci/macos-removal.sh runs them. "2,3" is no index macos-packages.sh
 # takes: the line only keeps the package out of the job "other packages".
 2,3 github.com/tsukumogami/niwa/internal/removal
+
+# niwa's root package. go test took 817, 922 and 916 seconds for it beside two
+# other packages, in runs 52656517150, 52671014243 and 52675265906, near its limit
+# of 20 minutes. It took 410 seconds alone in run 52262399993, before it
+# got the tests of its later calls. The job takes longer for it: the others start
+# only when it's done.
+alone github.com/tsukumogami/niwa
+
+# The longest package of the job's second run: 464 to 540 seconds in the same three
+# runs. go test starts packages in the order it's given them, and by its name this
+# one came near the end, where it ran on with little beside it.
+first github.com/tsukumogami/niwa/internal/workspace

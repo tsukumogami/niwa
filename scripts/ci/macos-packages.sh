@@ -3,21 +3,26 @@
 # internal/cli.
 #
 # Usage: scripts/ci/macos-packages.sh beside <index> <beside-file>
+#        scripts/ci/macos-packages.sh alone <package-list> <beside-file>
 #        scripts/ci/macos-packages.sh other <package-list> <beside-file>
 #
 #   <index>         the internal/cli part the job runs, 0 to 3 (CLI_INDEX in
 #                   .github/workflows/test.yml)
 #   <package-list>  every package but internal/cli, one import path per line
-#   <beside-file>   "<index> <import path>" lines
+#   <beside-file>   "<index> <import path>", "alone <import path>" and
+#                   "first <import path>" lines
 #                   (scripts/ci/macos-beside-packages.txt); "#" starts a comment
 #
 # "beside" prints the packages that run beside that part, or nothing when it
-# has none. "other" prints the packages of the list that the file doesn't name.
+# has none. The other two are for the job "other packages": "alone" prints the
+# ones it runs first, with nothing beside them, and "other" the ones it runs after
+# that: those on "first" lines, then the packages of the list that the file
+# doesn't name. go test starts packages in the order it's given them.
 #
 # This doesn't check that the jobs hold every package once. unit-suite.sh does,
 # on Linux and before any test, with this script and the same file. So a name
 # is printed as the file gives it, and it fails there when that leaves a package
-# in no job or in two, or names one that doesn't exist.
+# in no run or in two, or names one that doesn't exist.
 #
 # Exit 2 for bad arguments, a file that can't be read, a line that isn't two
 # words, and a <beside-file> that names nothing.
@@ -27,7 +32,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: macos-packages.sh beside <index> <beside-file> | other <package-list> <beside-file>" >&2
+  echo "usage: macos-packages.sh beside <index> <beside-file> | alone|other <package-list> <beside-file>" >&2
   exit 2
 }
 
@@ -41,7 +46,14 @@ case "$what" in
     index=$2
     case "$index" in [0-3]) ;; *) usage ;; esac
     ;;
-  other) list=$2 ;;
+  alone)
+    index=alone
+    list=$2
+    ;;
+  other)
+    index=first
+    list=$2
+    ;;
   *) usage ;;
 esac
 for f in "$list" "$beside"; do
@@ -61,13 +73,13 @@ BEGIN {
     sub(/[ \t]+$/, "", line)
     if (line == "") continue
     if (split(line, f, /[ \t]+/) != 2) {
-      print "::error::macos-packages.sh: line " lineno " of " beside " is not \"<index> <import path>\"" > "/dev/stderr"
+      print "::error::macos-packages.sh: line " lineno " of " beside " is not \"<index> <import path>\", \"alone <import path>\" or \"first <import path>\"" > "/dev/stderr"
       bad = 1
       exit 2
     }
     named[f[2]] = 1
     names++
-    if (what == "beside" && f[1] == k) print f[2]
+    if (f[1] == k) print f[2]
   }
   close(beside)
   if (!names) {
