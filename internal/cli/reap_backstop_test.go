@@ -1245,9 +1245,10 @@ func TestReap_MappingWrittenBeforeTheCountLoadsAtZero(t *testing.T) {
 // TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone covers the mappings
 // reap finds by walking the store rather than the instances: one kept by
 // destroy because its session was still running, one left by
-// destroy --keep-session, one whose instance was deleted by hand, and one with
-// no instance at all. Each gets the command once its session is gone, and a
-// live session's mapping gets nothing.
+// destroy --keep-session, and one whose instance was deleted by hand. Each gets
+// the command once its session is gone, and a live session's mapping gets nothing.
+// A mapping with no instance path is damaged: nobody can say which instance it is
+// of, so the reap removes nothing until it is moved out.
 func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha", "beta", "gamma"})
 	captureReapStderr(t)
@@ -1291,11 +1292,25 @@ func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No instance path at all, and a still-live session with no instance.
+	// No instance path at all, and a still-live session whose instance is gone.
 	writeMapping(t, root, workspace.SessionMapping{SessionID: onReapSID4, Ephemeral: true})
 	writeMapping(t, root, workspace.SessionMapping{SessionID: onReapSID5, InstancePath: filepath.Join(root, "delta"), Ephemeral: true})
 	writeJobEntry(t, jobsDir, onReapSID5)
 
+	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if runs := onReapRuns(t, logPath); len(runs) != 0 {
+		t.Fatalf("the command ran beside a mapping nobody can place: %q", runs)
+	}
+	for _, sid := range []string{ownerSID, otherSID, onReapSID3, onReapSID4, onReapSID5} {
+		if !mappingExists(t, root, sid) {
+			t.Errorf("session %s: mapping removed beside one nobody can place", sid)
+		}
+	}
+	if err := os.Remove(filepath.Join(workspace.SessionsDir(root), onReapSID4+".json")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1304,7 +1319,7 @@ func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 	for _, r := range runs {
 		got[strings.Fields(r)[0]]++
 	}
-	for _, sid := range []string{ownerSID, otherSID, onReapSID3, onReapSID4} {
+	for _, sid := range []string{ownerSID, otherSID, onReapSID3} {
 		if got[sid] != 1 {
 			t.Errorf("session %s: %d runs, want 1 (runs %q)", sid, got[sid], runs)
 		}

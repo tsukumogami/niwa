@@ -968,12 +968,6 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		releases = append(releases, release)
 	}
 
-	for _, inst := range instances {
-		if err := markerUnreadableError(inst); err != nil {
-			return err
-		}
-	}
-
 	// Before the scan and any prompt: the workspace goes whole or not at all,
 	// so one instance something still needs refuses all of it. --force changes
 	// nothing here: an instance niwa owes a wake is destroyed by name first.
@@ -1018,6 +1012,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// The directories niwa doesn't list weren't in the preflight.
 	if err := owedWakesInWorkspace(workspaceRoot, instances); err != nil {
 		return err
+	}
+	for _, inst := range instances {
+		if err := markerUnreadableError(inst); err != nil {
+			return err
+		}
 	}
 	judgment := newRootJudgment(workspaceRoot)
 	// Registered after the locks' release, so it runs first: a held directory

@@ -6,12 +6,10 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
   stopped or gone and no process is left in the instance, empty otherwise. A
   command that reads it lets the instance go and leaves the run as it was.
 
-  A session record niwa can't parse may name any instance, so the value stays
-  empty while there is one, and the run keeps the instance.
-
-  For the same reason an instance no readable record names is kept while there
-  is one, by niwa reap and the commands a person names an instance to, except
-  niwa destroy --force, which warns and goes on.
+  A session record niwa can't parse may name any instance. While there is one,
+  niwa reap and the commands a person names an instance to keep every instance,
+  one a readable record names included, and the pre-removal command isn't asked.
+  niwa destroy --force warns and goes on.
 
   @critical
   Scenario Outline: niwa <command> removes a stopped worker's instance and leaves its unfinished run
@@ -41,10 +39,10 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     Then the exit code is 0
     Given a session record niwa can't parse is in the workspace
     When I run "niwa <command> {instance}" on the worker under a pty
-    Then the error output contains "session fix-login has an unfinished run"
-    And the error output contains "parsing session record"
+    Then the exit code is not 0
+    And the error output contains "dddddddd-dddd-4ddd-8ddd-dddddddddddd.json is damaged"
+    And the error output does not contain "session fix-login has an unfinished run"
     And the worker's instance directory and session record exist
-    And the pre-removal command last heard the sessions ended as ""
 
     Given the session record niwa can't parse is removed
     When I run "niwa <command> {instance}" on the worker under a pty
@@ -60,7 +58,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
       | destroy |
 
   @critical
-  Scenario: a session record niwa can't parse keeps an instance no other record names
+  Scenario: a session record niwa can't parse keeps an instance until it is moved out
     Given a clean niwa environment
     And a local git server is set up
     And a config repo "myws" exists with body:
@@ -77,7 +75,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     Given a session record niwa can't parse is in the workspace
     When I run "niwa destroy myws" under a pty
     Then the exit code is not 0
-    And the error output contains "repair the file, or remove it"
+    And the error output contains "repair it in .niwa/sessions"
     And the error output contains "dddddddd-dddd-4ddd-8ddd-dddddddddddd.json"
     And the instance "myws" exists
     When I run "niwa reset --force myws" under a pty
