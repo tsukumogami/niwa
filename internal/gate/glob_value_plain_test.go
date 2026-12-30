@@ -17,7 +17,7 @@ func TestGlobWordValueStaysPlain(t *testing.T) {
 	env, inst := protectFixture(t)
 	b := bound(authority.Autonomous, "", allAuthorities...)
 	const sedExec = "unresolved (sed-exec)"
-	gateOwn := logText(reasonGateWrite)
+	gateOwn := logText(reasonSettingsWrite)
 	for _, tc := range []struct{ cmd, verdict, reason string }{
 		{`sed 's!/a'?'/!b!e' f`, VerdictDeny, sedExec},
 		{`sed s'!'/a?/'!'b'!'e f`, VerdictDeny, sedExec},

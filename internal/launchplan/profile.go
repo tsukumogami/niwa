@@ -127,6 +127,12 @@ func (l DenyList) MarshalJSON() ([]byte, error) {
 	}{Deny: names})
 }
 
+// Denies reports whether the profile takes tool away from the worker.
+func (p Profile) Denies(tool string) bool {
+	deny, _ := p.Keys[permissionsKey].(DenyList)
+	return slices.Contains(deny.Names, tool)
+}
+
 // AddTo puts the profile's settings keys into the launch document. A key some
 // other contributor already set is a niwa bug, reported rather than
 // overwritten.

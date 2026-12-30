@@ -615,6 +615,12 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			// Before any role lift: the code may read the file as well
 			// as write it, and no role's entry names interpreter code.
 			it.why = reasonGateWriteInterpreter
+			switch op.Reason {
+			case ReasonSettingsFile:
+				it.why = reasonSettingsInterpreter
+			case ReasonSecretsFile:
+				it.why = reasonSecretsInterpreter
+			}
 			if op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0 {
 				it.why = reasonGateWriteInterpreterRole
 			}
@@ -644,6 +650,10 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonSessionEnvWrite
 		case op.Reason == ReasonSessionRecords:
 			it.why = reasonSessionRecordWrite
+		case op.Reason == ReasonSettingsFile:
+			it.why = reasonSettingsWrite
+		case op.Reason == ReasonSecretsFile:
+			it.why = reasonSecretsWrite
 		case op.Holds != "":
 			// A glob's match that holds a protected name.
 			it.why = holdsReason(op)

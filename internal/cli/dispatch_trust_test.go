@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -369,5 +370,195 @@ func TestInitTrustNote(t *testing.T) {
 				t.Errorf("note = %q, want one: %v", note, tc.want)
 			}
 		})
+	}
+}
+
+// clonesWarning starts the line a dispatch prints about untrusted clones.
+const clonesWarning = "niwa dispatch: warning: Claude Code doesn't trust "
+
+// provisionClones has the dispatch's instance hold the clones public/app and
+// public/lib, and one repository that wasn't cloned. Once it is there, userConfig
+// gives the text of Claude Code's user configuration, "" for no file; clone
+// is a clone's key in it.
+func provisionClones(t *testing.T, home string, userConfig func(clone func(rel string) string) string) {
+	t.Helper()
+	// installDispatchFakes points it at a directory of its own.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	provision := provisionInstanceFunc
+	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, parallel int) (provisionResult, error) {
+		res, err := provision(ctx, root, cwd, namePrefix, sep, parallel)
+		if err != nil {
+			return res, err
+		}
+		state, err := workspace.LoadState(res.Path)
+		if err != nil {
+			return res, err
+		}
+		state.Repos = map[string]workspace.RepoState{"lib": {Cloned: true}, "app": {Cloned: true}, "later": {}}
+		if err := workspace.SaveState(res.Path, state); err != nil {
+			return res, err
+		}
+		for name := range state.Repos {
+			if err := os.MkdirAll(filepath.Join(res.Path, "public", name), 0o755); err != nil {
+				return res, err
+			}
+		}
+		// What an apply writes under leave_user_config, which such a launch
+		// needs; no other launch reads it.
+		writeDeclaredTestList(t, res.Path, nil, nil)
+		body := userConfig(func(rel string) string {
+			key, err := claudetrust.Key(filepath.Join(res.Path, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return key
+		})
+		if body == "" {
+			return res, nil
+		}
+		return res, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(body), 0o600)
+	}
+}
+
+// trustedDirs is a user configuration that trusts dirs.
+func trustedDirs(dirs ...string) string {
+	entries := make([]string, len(dirs))
+	for i, d := range dirs {
+		entries[i] = `"` + d + `":{"hasTrustDialogAccepted":true}`
+	}
+	return `{"projects":{` + strings.Join(entries, ",") + `}}`
+}
+
+// TestDispatch_UntrustedClones checks which dispatches warn about clones Claude
+// Code doesn't trust, which clones the one warning names, and what it offers.
+func TestDispatch_UntrustedClones(t *testing.T) {
+	type cloneKey = func(string) string
+	none := func(cloneKey) string { return trustedDirs() }
+	const byConfig = "trust_instances = true"
+	for _, tc := range []struct {
+		name       string
+		userConfig func(clone cloneKey) string
+		claude     string
+		overlay    string
+		harness    string
+		profile    string
+		// warns names the clones as the warning does, "" for no warning.
+		warns string
+		// byHand: the warning says to trust each clone by hand and leaves the
+		// setting out.
+		byHand bool
+	}{
+		{name: "none trusted", userConfig: none, warns: "public/app, public/lib"},
+		{name: "one untrusted", userConfig: func(clone cloneKey) string { return trustedDirs(clone("public/app")) }, warns: "public/lib"},
+		{name: "only the instance trusted", userConfig: func(clone cloneKey) string { return trustedDirs(clone(".")) }, warns: "public/app, public/lib"},
+		{name: "all trusted", userConfig: func(clone cloneKey) string { return trustedDirs(clone("public/app"), clone("public/lib")) }},
+		{name: "Claude off for one", userConfig: none, claude: "[repos.lib.claude]\nenabled = false", warns: "public/app"},
+		{name: "Claude off for one in the overlay", userConfig: none, overlay: "[repos.lib.claude]\nenabled = false\n", warns: "public/app"},
+		{name: "Claude off for all", userConfig: none, claude: "enabled = false"},
+		{name: "the setting on", userConfig: none, claude: byConfig},
+		{name: "the setting on in the overlay", userConfig: none, overlay: "[claude]\n" + byConfig + "\n"},
+		{name: "the setting off", userConfig: none, claude: "trust_instances = false"},
+		{name: "the setting off in the overlay", userConfig: none, overlay: "[claude]\ntrust_instances = false\n"},
+		{name: "the setting off, niwa kept out of the user config", userConfig: none, claude: "leave_user_config = true\ntrust_instances = false"},
+		{name: "niwa kept out of the user config", userConfig: none, claude: "leave_user_config = true", warns: "public/app, public/lib", byHand: true},
+		{name: "the overlay keeps niwa out of the user config", userConfig: none, overlay: "[claude]\nleave_user_config = true\n", warns: "public/app, public/lib", byHand: true},
+		{name: "no user configuration", userConfig: func(cloneKey) string { return "" }},
+		{name: "unreadable user configuration", userConfig: func(cloneKey) string { return "{" }},
+		{name: "a Codex worker", userConfig: none, harness: "codex"},
+		{name: "a worker without EnterWorktree", userConfig: none, claude: coordinatorProfileDecl, profile: "coordinator"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("NIWA_DISPATCH_HARNESS", "")
+			root := setupDispatchWorkspace(t)
+			chdir(t, root)
+			f := installDispatchFakes(t, root)
+			dispatchDetach, dispatchHarness, dispatchProfile = true, tc.harness, tc.profile
+			setHostConfig(t, "")
+			if tc.overlay != "" {
+				registerSource(t, "test-ws", "")
+				plantConventionOverlay(t, "test-ws", tc.overlay)
+			}
+			writeClaudeTable(t, root, tc.claude)
+			setRootTrust(t, rootTrusted)
+			provisionClones(t, home, tc.userConfig)
+
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err != nil || f.launchCalled != 1 {
+				t.Fatalf("err %v, launched %d times; want the dispatch to go on; stderr:\n%s", err, f.launchCalled, stderr)
+			}
+			var got []string
+			for _, line := range strings.Split(stderr, "\n") {
+				if strings.HasPrefix(line, clonesWarning) {
+					got = append(got, line)
+				}
+			}
+			if tc.warns == "" {
+				if len(got) != 0 {
+					t.Errorf("warned, want nothing said: %q", got)
+				}
+				return
+			}
+			if len(got) != 1 {
+				t.Fatalf("%d warnings about the clones trust_instances would trust, want 1; stderr:\n%s", len(got), stderr)
+			}
+			if !strings.Contains(got[0], ": "+tc.warns+". ") {
+				t.Errorf("the warning doesn't name exactly %s: %s", tc.warns, got[0])
+			}
+			if !strings.Contains(got[0], "EnterWorktree") || !strings.Contains(got[0], "may wait until a person opens the session") {
+				t.Errorf("the warning doesn't say what can happen: %s", got[0])
+			}
+			if named := strings.Contains(got[0], "trust_instances"); named == tc.byHand {
+				t.Errorf("names trust_instances = %v, want %v: %s", named, !tc.byHand, got[0])
+			}
+			if byHand := strings.Contains(got[0], "a person has to trust each clone"); byHand != tc.byHand {
+				t.Errorf("says to trust by hand = %v, want %v: %s", byHand, tc.byHand, got[0])
+			}
+		})
+	}
+}
+
+// TestDispatch_UntrustedClonesUnderJSON checks the warning stays off standard
+// output, where a program reads one document.
+func TestDispatch_UntrustedClonesUnderJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := setupDispatchWorkspace(t)
+	chdir(t, root)
+	installDispatchFakes(t, root)
+	dispatchDetach, dispatchJSON = true, true
+	setRootTrust(t, rootTrusted)
+	provisionClones(t, home, func(func(string) string) string { return trustedDirs() })
+
+	stdout, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(stderr, clonesWarning); n != 1 {
+		t.Errorf("%d warnings on standard error, want 1:\n%s", n, stderr)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Errorf("standard output isn't one JSON document: %v\n%s", err, stdout)
+	}
+}
+
+// TestDispatch_FailedLaunchNamesNoClones checks a launch that fails, whose
+// instance is removed, says nothing about the clones that were in it.
+func TestDispatch_FailedLaunchNamesNoClones(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := setupDispatchWorkspace(t)
+	chdir(t, root)
+	installDispatchFakes(t, root)
+	dispatchDetach = true
+	setRootTrust(t, rootTrusted)
+	provisionClones(t, home, func(func(string) string) string { return trustedDirs() })
+	dispatchLaunch = func(context.Context, launchRequest) error { return errors.New("no") }
+
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil || strings.Contains(stderr, clonesWarning) {
+		t.Errorf("err = %v, want a failure and no warning about clones; stderr:\n%s", err, stderr)
 	}
 }

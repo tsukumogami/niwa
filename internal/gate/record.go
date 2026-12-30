@@ -231,12 +231,12 @@ func (g guard) grantWords(r reading) string {
 // Left out are the three reason...Liftable ones, which tell a person how to
 // set a role up: the record says recordWriteLiftable for all of them.
 var writeSentences = []string{
-	reasonGateWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
+	reasonGateWrite, reasonSettingsWrite, reasonSecretsWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
 	reasonParallelConfig, reasonParallelUnplaced, reasonTakes, reasonTakesUnread, reasonTakesMany,
 	reasonTree, reasonTreeRepo, reasonTreeTied, reasonTreeInstance, reasonTreeMount, reasonTreeUnread,
 	reasonTreeMany, reasonTreeTime, reasonLinkUnread, reasonParallelName,
 	reasonLineDir, reasonLineBounds, reasonUnknownName, reasonNamesUnread, reasonGateWriteEncloses,
-	reasonGateWriteInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
+	reasonGateWriteInterpreter, reasonSettingsInterpreter, reasonSecretsInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
 	reasonGateWriteTilde, reasonGateWriteSpace, reasonGateWriteFullPath, reasonGlobOver,
 }
 

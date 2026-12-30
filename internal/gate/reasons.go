@@ -112,12 +112,29 @@ const (
 	// ReasonSessionRecords marks a gate-write whose target is in Claude
 	// Code's sessions directory, so its reason names those records.
 	ReasonSessionRecords = "session-records"
+	// ReasonSettingsFile marks a gate-write whose target is one of Claude
+	// Code's settings files (SecretFileWrite), so its reason names a read
+	// that leaves env out.
+	ReasonSettingsFile = "settings-file"
+	// ReasonSecretsFile marks a gate-write whose target is another protected
+	// file that can hold a secret (SecretFileWrite), so its reason says not
+	// to print it whole.
+	ReasonSecretsFile = "secrets-file"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use cat or jq in a command of its own; to change it, ask a person to do it from a terminal"
-	reasonWakeWrite = "gate-write: {path} is one of the wake pass's files (its switch, a wake record or the needed stamp); only niwa writes them, and no role lifts that; to see their state, run niwa wake status"
+	// reasonSettingsWrite is reasonGateWrite for one of Claude Code's settings
+	// files. niwa writes the values a session gets, secrets among them, into
+	// env there, so the read it names lists the keys and prints one. The quotes
+	// keep a shell from emptying a key such as $schema, which would leave jq
+	// printing the whole file.
+	reasonSettingsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use jq keys <file>, then jq '.<key>' <file>, but not env (secrets); to change it, ask a person to do it from a terminal"
+	// reasonSecretsWrite is reasonGateWrite for the other protected files that
+	// can hold a secret. They have no one form, so it names no command.
+	reasonSecretsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; it can hold secrets, so don't print it whole: read only the key you need; to change it, ask a person to do it from a terminal"
+	reasonWakeWrite    = "gate-write: {path} is one of the wake pass's files (its switch, a wake record or the needed stamp); only niwa writes them, and no role lifts that; to see their state, run niwa wake status"
 	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
 	// Claude Code's session-env or sessions directory, under home's .claude,
 	// the account home's or CLAUDE_CONFIG_DIR. Neither is the gate's own,
@@ -175,7 +192,13 @@ const (
 	// tell a read from a write there, and nothing lifts it, so it names the
 	// forms it can see.
 	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; read it with cat, jq or git config; to change it, ask a person"
-	// reasonGateWriteInterpreterRole is that reason for a file a role's
+	// reasonSettingsInterpreter is that reason for one of Claude Code's
+	// settings files, with reasonSettingsWrite's read.
+	reasonSettingsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; use jq keys <file>, then jq '.<key>' <file>, but not env; to change it, ask a person"
+	// reasonSecretsInterpreter is that reason for the other protected files
+	// that can hold a secret.
+	reasonSecretsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; it can hold secrets, so read only the key you need; to change it, ask a person"
+	// reasonGateWriteInterpreterRole is reasonGateWriteInterpreter for a file a role's
 	// writes entry could let the edit tools write.
 	reasonGateWriteInterpreterRole = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; read it with cat, jq or git config; a role may let the edit tools write it"
 	// reasonGateWriteInterpreterRemoval is for code making a qualified

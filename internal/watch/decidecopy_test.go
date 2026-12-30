@@ -271,7 +271,7 @@ func TestRewriteTemplatePaths(t *testing.T) {
 	header := `{"schema_version":1,"template_path":"` + live + `/cache/abc.json","name":"x"}`
 	writeTestFile(t, state, header+"\n{\"event\":1}\n")
 
-	if err := RewriteTemplatePaths(cp, live); err != nil {
+	if err := RewriteTemplatePaths(cp, live, cp); err != nil {
 		t.Fatalf("RewriteTemplatePaths: %v", err)
 	}
 	got, _ := os.ReadFile(state)
@@ -282,16 +282,16 @@ func TestRewriteTemplatePaths(t *testing.T) {
 
 	// A template outside live/cache is refused.
 	writeTestFile(t, state, `{"template_path":"/etc/x.json"}`+"\n")
-	if err := RewriteTemplatePaths(cp, live); !errors.Is(err, ErrTampered) {
+	if err := RewriteTemplatePaths(cp, live, cp); !errors.Is(err, ErrTampered) {
 		t.Errorf("foreign template_path: err = %v, want ErrTampered", err)
 	}
 	writeTestFile(t, state, `{"template_path":"`+live+`/cache/../../x.json"}`+"\n")
-	if err := RewriteTemplatePaths(cp, live); !errors.Is(err, ErrTampered) {
+	if err := RewriteTemplatePaths(cp, live, cp); !errors.Is(err, ErrTampered) {
 		t.Errorf("dot-dot template_path: err = %v, want ErrTampered", err)
 	}
 	// A header with no template_path is left alone.
 	writeTestFile(t, state, `{"schema_version":1}`+"\n")
-	if err := RewriteTemplatePaths(cp, live); err != nil {
+	if err := RewriteTemplatePaths(cp, live, cp); err != nil {
 		t.Errorf("no template_path: %v", err)
 	}
 }

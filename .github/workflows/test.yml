@@ -532,7 +532,9 @@ jobs:
   # one after another and leave processors idle, so a part runs as two halves
   # side by side, each in a process of its own, and the longest other packages
   # run beside a part, in a go test run and with a limit of their own; every
-  # package left runs in the fifth shard. Membership is worked out at run time
+  # package left runs in the fifth shard. That one runs niwa's root package first
+  # and alone: beside two others it took about twice as long and came near its
+  # limit of 20 minutes. Membership is worked out at run time
   # by scripts/ci/cli-shard.sh: `go test -list` gives internal/cli's tests,
   # sorted. The few heavy tests listed in scripts/ci/cli-pinned-tests.txt go
   # to the part named there; every other test goes to the shard and the half its
@@ -543,10 +545,11 @@ jobs:
   # still exists; here a name that's gone only warns. Each shard checks before
   # its tests run that its two halves hold its part's tests exactly once.
   # scripts/ci/macos-beside-packages.txt names the packages that run beside a
-  # part, and scripts/ci/macos-packages.sh reads it for all five shards: the
-  # fifth runs `go list ./...` minus internal/cli and minus those, so a package
-  # added later lands there. unit-suite.sh checks that
-  # split on Linux too. Each shard prints what it ran out of the total. The
+  # part, alone or first, and scripts/ci/macos-packages.sh reads it for all five
+  # shards: the fifth runs the ones named there to run alone, and then the ones
+  # named to go first with `go list ./...` minus internal/cli and minus every name
+  # there, so a package added later lands in that second run. unit-suite.sh checks
+  # that split on Linux too. Each shard prints what it ran out of the total. The
   # release requires these jobs by name: rename or add one in
   # prepare-release.yml too. The number of parts is in this matrix, in both calls
   # of cli-shard.sh below (the part's and the halves') and in unit-suite.sh, and
@@ -758,19 +761,36 @@ jobs:
           else
             go list ./... > "$RUNNER_TEMP/pkgs-all.txt"
             grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"
-            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-mine.txt"
+            scripts/ci/macos-packages.sh alone "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-alone.txt"
+            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-others.txt"
             total=$(wc -l < "$RUNNER_TEMP/pkgs-all.txt" | tr -d ' ')
-            count=$(wc -l < "$RUNNER_TEMP/pkgs-mine.txt" | tr -d ' ')
-            echo "this shard runs $count of $total packages (all but $cli_pkg and those in scripts/ci/macos-beside-packages.txt)"
+            alone=$(wc -l < "$RUNNER_TEMP/pkgs-alone.txt" | tr -d ' ')
+            others=$(wc -l < "$RUNNER_TEMP/pkgs-others.txt" | tr -d ' ')
+            echo "this shard runs $((alone + others)) of $total packages (all but $cli_pkg and those beside its parts), $alone of them first and alone"
             # Without this, an empty pick could end green with nothing run.
-            if [ "$count" -eq 0 ]; then
-              echo "::error::this shard picked no packages"
+            if [ "$alone" -eq 0 ] || [ "$others" -eq 0 ]; then
+              echo "::error::this shard picked no packages for one of its two runs"
               exit 1
             fi
             # The binary tests fail under CI without the niwa binary; the
             # macOS functional shards run them with it.
             echo "functional suite not run: covered by the functional job"
-            xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-mine.txt"
+            # One run after the other, the second whatever the first did.
+            failed=0
+            for run in alone others; do
+              echo
+              echo "== go test over pkgs-$run.txt"
+              start=$SECONDS
+              status=0
+              xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-$run.txt" || status=$?
+              if [ "$status" -eq 0 ]; then
+                echo "the run over pkgs-$run.txt: passed in $((SECONDS - start)) s, building included"
+              else
+                echo "::error::the run over pkgs-$run.txt: FAILED (exit $status)"
+                failed=1
+              fi
+            done
+            exit "$failed"
           fi
 
   # The functional suite on macOS, in four shards, under the same sentinels,

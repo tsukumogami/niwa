@@ -312,6 +312,60 @@ func sameSessionReason(matches []string, env PathEnv) string {
 	return r
 }
 
+// SecretFileWrite returns ReasonSettingsFile when p is one of Claude Code's
+// settings files (settings*.json or remote-settings.json in a .claude
+// directory or CLAUDE_CONFIG_DIR), ReasonSecretsFile when it is another
+// protected file that can hold a secret: an .mcp.json, the launch settings in
+// a .niwa directory, the machine config and provider credentials in niwa's
+// config directory, Claude Code's .claude.json, or gh's configuration
+// directory and what is in it. It returns "" otherwise. It is matched as written
+// and with every symlink resolved; a relative p whose directory isn't known is
+// matched by its names alone, as ProtectedWrite matches it. It only picks the
+// reason: whether p is protected is ProtectedWrite's to say.
+func SecretFileWrite(p string, env PathEnv) string {
+	if p == "" {
+		return ""
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return secretFile(splitFold(filepath.Clean(p)), nil)
+	}
+	a := newAnchors(env)
+	for _, q := range append(resolved, written) {
+		if r := secretFile(splitFold(q), a); r != "" {
+			return r
+		}
+	}
+	return ""
+}
+
+// secretFile is SecretFileWrite for one folded path. a is nil for a path
+// nobody can place.
+func secretFile(cs []string, a *anchors) string {
+	last := len(cs) - 1
+	if last < 0 {
+		return ""
+	}
+	in := func(dirs []string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool { return slices.Equal(cs[:last], splitFold(d)) })
+	}
+	name, parent := cs[last], ""
+	if last > 0 {
+		parent = cs[last-1]
+	}
+	switch {
+	case isSettings(name) && (parent == fClaude || a != nil && in(a.settingsDirs)):
+		return ReasonSettingsFile
+	case name == fMCP, name == fLaunchSettings && parent == fNiwa:
+		return ReasonSecretsFile
+	case (name == fMachineConfig || name == fProviderAuth) && a != nil && in(a.configDirs):
+		return ReasonSecretsFile
+	case a != nil && slices.ContainsFunc(a.secretPaths, func(p string) bool { return within(cs, splitFold(p)) }):
+		return ReasonSecretsFile
+	}
+	return ""
+}
+
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
 // under it.
 func inWakeTree(cs []string) bool {
@@ -505,8 +559,11 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				// that one, and keeps the general reason otherwise.
 				op.Reason = sessionReason
 			}
-			if op.Reason == "" && !encloses && !globOver && stop == "" && lifts == nil && full == nil && LinkUnread(target, e) {
-				op.Reason = ReasonLinkUnread
+			if op.Reason == "" && !encloses && !globOver && stop == "" && lifts == nil && full == nil {
+				// Of a glob, target is the one match the reason shows.
+				if op.Reason = SecretFileWrite(target, e); op.Reason == "" && LinkUnread(target, e) {
+					op.Reason = ReasonLinkUnread
+				}
 			}
 			if encloses || hasGlob(w.Path) && !globOver && enclosesProtected(target, e) {
 				op.Holds, op.HoldsRepo = heldName(target, e)
@@ -853,6 +910,12 @@ var (
 	// fRemoteSettings is the settings file Claude Code keeps an account's
 	// settings in.
 	fRemoteSettings = foldKey(remoteSettings)
+	// fLaunchSettings is the launch settings document in an instance's
+	// .niwa; fMachineConfig and fProviderAuth are niwa's files in its config
+	// directory.
+	fLaunchSettings = foldKey("launch-settings.json")
+	fMachineConfig  = foldKey("config.toml")
+	fProviderAuth   = foldKey("provider-auth.toml")
 	fJSON           = foldKey(".json")
 	fNiwaBin        = foldKey("niwa")
 	// GNU parallel's config names: it reads options from config and
@@ -1108,6 +1171,14 @@ type anchors struct {
 	// settingsDirs are directories whose settings*.json are protected
 	// (Claude Code's user directory when it isn't named .claude).
 	settingsDirs []string
+	// configDirs are the directories niwa's machine config and provider
+	// credentials are in. They're among trees too; this list only picks the
+	// reason for a file there (SecretFileWrite).
+	configDirs []string
+	// secretPaths are the .claude.json files and gh's configuration
+	// directory. They're among files and trees too; this list, as
+	// configDirs, only picks the reason.
+	secretPaths []string
 	// pathDirs are the PATH directories, where a file named niwa is
 	// protected.
 	pathDirs []string
@@ -1148,6 +1219,16 @@ func newAnchors(env PathEnv) *anchors {
 	// outside home: its [[instance_roles]] give roles, so it is guarded
 	// wherever it is, and home's stays guarded too.
 	addTree(env.NiwaConfigDir)
+	for _, d := range []string{filepath.Join(h, ".config", "niwa"), filepath.Join(env.AccountHome, ".config", "niwa"), env.NiwaConfigDir} {
+		if filepath.IsAbs(d) {
+			a.configDirs = append(a.configDirs, d)
+		}
+	}
+	for _, p := range []string{filepath.Join(h, ".config", "gh"), filepath.Join(h, ".claude.json"), filepath.Join(env.ClaudeConfigDir, ".claude.json")} {
+		if filepath.IsAbs(p) {
+			a.secretPaths = append(a.secretPaths, p)
+		}
+	}
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
 	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
@@ -1254,6 +1335,8 @@ func newAnchors(env PathEnv) *anchors {
 	a.niwaDirs = withResolved(a.niwaDirs)
 	a.files = withResolved(a.files)
 	a.settingsDirs = withResolved(a.settingsDirs)
+	a.configDirs = withResolved(a.configDirs)
+	a.secretPaths = withResolved(a.secretPaths)
 	a.pathDirs = withResolved(a.pathDirs)
 	return a
 }

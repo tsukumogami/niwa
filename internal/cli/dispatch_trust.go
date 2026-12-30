@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -156,10 +157,20 @@ func refreshedTrustLayers(ctx context.Context, warn io.Writer, workspaceRoot str
 // trustsInstances reports whether [claude] trust_instances is on. The base
 // wins when it sets the key, as the overlay merge has it.
 func trustsInstances(base *config.WorkspaceConfig, overlay *config.WorkspaceOverlay) bool {
+	on := trustInstancesKey(base, overlay)
+	return on != nil && *on
+}
+
+// trustInstancesKey is the [claude] trust_instances that counts, nil when
+// neither the workspace configuration nor its overlay sets it.
+func trustInstancesKey(base *config.WorkspaceConfig, overlay *config.WorkspaceOverlay) *bool {
 	if base != nil && base.Claude.TrustInstances != nil {
-		return *base.Claude.TrustInstances
+		return base.Claude.TrustInstances
 	}
-	return overlay != nil && overlay.Claude.TrustInstances != nil && *overlay.Claude.TrustInstances
+	if overlay != nil {
+		return overlay.Claude.TrustInstances
+	}
+	return nil
 }
 
 // leavesUserConfig is trustsInstances for [claude] leave_user_config, which
@@ -169,6 +180,63 @@ func leavesUserConfig(base *config.WorkspaceConfig, overlay *config.WorkspaceOve
 		return *base.Claude.LeaveUserConfig
 	}
 	return overlay != nil && overlay.Claude.LeaveUserConfig != nil && *overlay.Claude.LeaveUserConfig
+}
+
+// untrustedClonesWarning is dispatch's line about the clones in a new instance
+// that Claude Code doesn't trust, or "" when there is nothing to say. A clone is
+// a git repository of its own, so trust on the instance or the workspace root
+// doesn't cover it.
+//
+// It says nothing when trust_instances is set: on, provisioning has trusted the
+// clones or said why it couldn't, and off is somebody's decision. Nor does it
+// for a worker that can't call EnterWorktree, or when the configuration, the
+// instance's state or Claude Code's user configuration can't be read.
+func untrustedClonesWarning(a agent.Agent, workspaceRoot, instancePath string, profile launchplan.Profile) string {
+	if a != agent.AgentClaude || profile.Denies("EnterWorktree") {
+		return ""
+	}
+	// Provisioning has just refreshed both layers.
+	layers, err := authcheck.LoadPolicyLayers(workspaceRoot)
+	if err != nil || trustInstancesKey(layers.Config, layers.Overlay) != nil {
+		return ""
+	}
+	cfg := layers.Config
+	if layers.Overlay != nil {
+		if cfg, err = workspace.MergeWorkspaceOverlay(cfg, layers.Overlay, layers.OverlayDir); err != nil {
+			return ""
+		}
+	}
+	state, err := workspace.LoadState(instancePath)
+	if err != nil {
+		return ""
+	}
+	// Claude Code records the path the file system gives, as in
+	// workspaceRootTrust.
+	instance := workspace.CanonicalPath(instancePath)
+	var clones []string
+	for repo, repoState := range state.Repos {
+		if !repoState.Cloned || !workspace.AgentEnabled(cfg, repo, "claude") {
+			continue
+		}
+		if group, err := workspace.FindRepoGroup(instance, repo); err == nil {
+			clones = append(clones, filepath.Join(instance, group, repo))
+		}
+	}
+	slices.Sort(clones)
+	untrusted := claudetrust.UntrustedThemselves(claudetrust.EnvFor(enginebase.HomeDir()), clones...)
+	if len(untrusted) == 0 {
+		return ""
+	}
+	names := make([]string, len(untrusted))
+	for i, clone := range untrusted {
+		names[i] = filepath.ToSlash(strings.TrimPrefix(clone, instance+string(filepath.Separator)))
+	}
+	text := "niwa dispatch: warning: Claude Code doesn't trust these clones in the new instance: " + strings.Join(names, ", ") +
+		". If the worker calls EnterWorktree with a name to work in one of them, the call may wait until a person opens the session. "
+	if leavesUserConfig(layers.Config, layers.Overlay) {
+		return text + "This workspace keeps niwa out of Claude Code's user configuration, so a person has to trust each clone: run claude in it, accept the trust prompt and leave Claude Code"
+	}
+	return text + "To have niwa trust the clones it makes, set trust_instances = true under [claude] in the workspace's configuration. That lets Claude Code use each repository's own settings, hooks and MCP servers without asking"
 }
 
 // trustRootRemedy is what a person does so Claude Code trusts root, and with
