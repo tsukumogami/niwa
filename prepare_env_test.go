@@ -81,9 +81,6 @@ func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 		pieces = append(pieces, ":"+port)
 	}
 
-	checkout, err := os.Getwd()
-	must(t, err)
-
 	type plant = map[string]string
 	planted := map[string]bool{}
 	together := plant{"PATH": "planted-programs:/planted-folder/programs"}
@@ -153,7 +150,7 @@ func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 			var inst *niwa.PreparedInstance
 			var err error
 			silent(t, func() { inst, err = niwa.PrepareInstance(t.Context(), opts) })
-			t.Chdir(checkout)
+			t.Chdir(niwa.Checkout)
 			said := ""
 			if inst != nil {
 				leavesOut(t, inst, pieces...)

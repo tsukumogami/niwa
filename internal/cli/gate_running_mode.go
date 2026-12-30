@@ -13,8 +13,9 @@ import (
 
 // The gate hook sees the permission mode a session is in on every call it is
 // run for, so it keeps the last one, for dispatch to hold the session's
-// workers to (running_mode.go). Recording comes after the verdict is printed
-// and never changes it, and it never holds a call past afterVerdictLimit.
+// workers to (internal/dispatchmode). Recording comes after the verdict is
+// printed and never changes it, and it never holds a call past
+// afterVerdictLimit.
 
 // afterVerdictLimit is how long the hook waits for the writes it gives to
 // writeAfterVerdict, all of them together. The verdict log isn't among them:
