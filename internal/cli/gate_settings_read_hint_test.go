@@ -18,10 +18,10 @@ func TestGateHookEditToolReadHint(t *testing.T) {
 	for _, f := range []struct {
 		path, want string
 	}{
-		{filepath.Join(inst, ".claude", "settings.json"), "jq keys <file>, then jq .<key> <file>, but not env"},
-		{filepath.Join(inst, "repo", ".claude", "settings.local.json"), "jq keys <file>, then jq .<key> <file>, but not env"},
-		{filepath.Join(home, ".claude", "settings.json"), "jq keys <file>, then jq .<key> <file>, but not env"},
-		{"~/.claude/settings.json", "jq keys <file>, then jq .<key> <file>, but not env"},
+		{filepath.Join(inst, ".claude", "settings.json"), "jq keys <file>, then jq '.<key>' <file>, but not env"},
+		{filepath.Join(inst, "repo", ".claude", "settings.local.json"), "jq keys <file>, then jq '.<key>' <file>, but not env"},
+		{filepath.Join(home, ".claude", "settings.json"), "jq keys <file>, then jq '.<key>' <file>, but not env"},
+		{"~/.claude/settings.json", "jq keys <file>, then jq '.<key>' <file>, but not env"},
 		{filepath.Join(inst, ".mcp.json"), "don't print it whole"},
 		{filepath.Join(inst, ".niwa", "launch-settings.json"), "don't print it whole"},
 		{filepath.Join(home, ".config", "niwa", "provider-auth.toml"), "don't print it whole"},

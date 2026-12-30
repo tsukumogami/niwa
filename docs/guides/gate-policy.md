@@ -1582,8 +1582,10 @@ either, as for every protected path.
 
 For one of Claude Code's settings files the reason names a read that leaves
 out `env`, which can hold secrets: `jq keys <file>` lists the keys, and
-`jq .<key> <file>` prints one of them. For these other files, which can hold a
-secret too, it says to read only the key you need: any `.mcp.json`,
+`jq '.<key>' <file>` prints one of them, with the key in quotes because
+a shell empties an unquoted `$schema` and `jq` would then print the whole
+file. For these other files, which can hold a secret too, it says to read only
+the key you need: any `.mcp.json`,
 `.niwa/launch-settings.json`, `config.toml` and `provider-auth.toml` in niwa's
 config directory, Claude Code's `.claude.json`, and gh's configuration
 directory `~/.config/gh`. For a glob the reason follows the one match it

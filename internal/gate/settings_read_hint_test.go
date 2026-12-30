@@ -44,7 +44,7 @@ func TestSettingsWriteReasonNamesAReadByKey(t *testing.T) {
 	check := func(cmd, dir string) {
 		t.Helper()
 		v := decideHookLine(cmd, "/bin/bash", dir, env, b)
-		wantVerdict(t, cmd, v, VerdictDeny, "jq keys <file>", "jq .<key> <file>", "not env", "ask a person")
+		wantVerdict(t, cmd, v, VerdictDeny, "jq keys <file>", "jq '.<key>' <file>", "not env", "ask a person")
 		if v.Rule != RuleGateWrite {
 			t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
 		}

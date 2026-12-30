@@ -127,8 +127,10 @@ const (
 	reasonGateWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use cat or jq in a command of its own; to change it, ask a person to do it from a terminal"
 	// reasonSettingsWrite is reasonGateWrite for one of Claude Code's settings
 	// files. niwa writes the values a session gets, secrets among them, into
-	// env there, so the read it names lists the keys and prints one.
-	reasonSettingsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use jq keys <file>, then jq .<key> <file>, but not env (secrets); to change it, ask a person to do it from a terminal"
+	// env there, so the read it names lists the keys and prints one. The quotes
+	// keep a shell from emptying a key such as $schema, which would leave jq
+	// printing the whole file.
+	reasonSettingsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use jq keys <file>, then jq '.<key>' <file>, but not env (secrets); to change it, ask a person to do it from a terminal"
 	// reasonSecretsWrite is reasonGateWrite for the other protected files that
 	// can hold a secret. They have no one form, so it names no command.
 	reasonSecretsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; it can hold secrets, so don't print it whole: read only the key you need; to change it, ask a person to do it from a terminal"
@@ -192,7 +194,7 @@ const (
 	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; read it with cat, jq or git config; to change it, ask a person"
 	// reasonSettingsInterpreter is that reason for one of Claude Code's
 	// settings files, with reasonSettingsWrite's read.
-	reasonSettingsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; use jq keys <file>, then jq .<key> <file>, but not env; to change it, ask a person"
+	reasonSettingsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; use jq keys <file>, then jq '.<key>' <file>, but not env; to change it, ask a person"
 	// reasonSecretsInterpreter is that reason for the other protected files
 	// that can hold a secret.
 	reasonSecretsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; it can hold secrets, so read only the key you need; to change it, ask a person"
