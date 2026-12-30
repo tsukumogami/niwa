@@ -524,7 +524,7 @@ func TestSelectStoppedUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(units) != 1 || units[0].InstancePath != f.inst || units[0].SessionID != overSessionID ||
-		units[0].LastActivity.IsZero() {
+		len(units[0].Sessions) != 1 || units[0].LastActivity.IsZero() {
 		t.Fatalf("units = %+v", units)
 	}
 	// A non-ephemeral mapping is never a stopped unit.

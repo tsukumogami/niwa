@@ -38,11 +38,15 @@ import (
 // A tree kept at any step is named on one "niwa: kept build tree" line. The
 // unit stays whatever happens to its trees, and the pass carries on.
 
-// trimStep is an acting pass's trim: its gate and, once an apply was found
-// holding the apply lock, why the rest of the pass trims nothing.
+// trimStep is an acting pass's trim: its gate, the session ids the gate is
+// told, why the gate can't be told them, when the session store couldn't be
+// read, and, once an apply was found holding the apply lock, why the rest
+// of the pass trims nothing.
 type trimStep struct {
-	gate      *RemovalGate
-	applyHeld string
+	gate        *RemovalGate
+	sessionIDs  map[string][]string
+	storeUnread string
+	applyHeld   string
 }
 
 // TryApplyLockFunc tries the workspace's apply lock, shared and without
@@ -74,7 +78,15 @@ func (a *PassActor) newTrimStep(deadline time.Time) *trimStep {
 	}
 	gate := NewRemovalGate(a.Root, RemoveStepTrim, a.Out)
 	gate.Deadline = deadline
-	return &trimStep{gate: gate}
+	s := &trimStep{gate: gate}
+	if gate.Active() {
+		ids, err := SessionIDsByInstance(a.Root)
+		if err != nil {
+			s.storeUnread = "the instance's sessions couldn't be read: " + err.Error()
+		}
+		s.sessionIDs = ids
+	}
+	return s
 }
 
 // trimUnit removes the idle build trees a KeepAndTrim verdict names from the
@@ -106,6 +118,9 @@ func (a *PassActor) trimUnit(name, instance string, v removal.Verdict) int {
 // could-not-check for a lock, a listing, a gate that never answered, records
 // that don't tell whether a session is open, or a step that failed.
 func (a *PassActor) trimTree(instance, tree string) (string, string) {
+	if a.trim.storeUnread != "" {
+		return a.trim.storeUnread, clidoc.AnswerCouldNotCheck
+	}
 	if a.trim.applyHeld != "" {
 		return a.trim.applyHeld, clidoc.AnswerCouldNotCheck
 	}
@@ -133,14 +148,7 @@ func (a *PassActor) trimTree(instance, tree string) (string, string) {
 	if procs := fresh.Within(abs); len(procs) > 0 {
 		return fmt.Sprintf("process %d is using it", procs[0].PID), clidoc.AnswerHeld
 	}
-	var ids []string
-	if a.trim.gate.Active() {
-		var why KeepWhy
-		if ids, why = a.commandSessionIDs(instance); why.Reason != "" {
-			return why.Reason, why.Answer
-		}
-	}
-	if allowed, reason := a.trim.gate.Check(abs, ids); !allowed {
+	if allowed, reason := a.trim.gate.Check(abs, a.trim.sessionIDs[instance]); !allowed {
 		return reason, GateAnswerOf(a.trim.gate)
 	}
 	if why := a.openHold(instance, nil); why.Reason != "" {

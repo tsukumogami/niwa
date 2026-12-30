@@ -74,7 +74,8 @@ func (a *PassActor) verdictOverFor(t PassUnit, unit *removal.Unit, mark removal.
 	if unit.Liveness != removal.LivenessStopped {
 		return nil
 	}
-	if _, ok := a.vover.stopped[filepath.Clean(t.InstancePath)]; !ok {
+	u, ok := a.vover.stopped[filepath.Clean(t.InstancePath)]
+	if !ok {
 		return &VerdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: "a reap wouldn't ask it: it isn't a stopped unit the reap selects"}
 	}
 	if held, why := removal.DispatchRetained(t.InstancePath); held {
@@ -87,11 +88,7 @@ func (a *PassActor) verdictOverFor(t PassUnit, unit *removal.Unit, mark removal.
 		return &VerdictOver{State: clidoc.OverStateNoCommand, Answer: removal.UnitAnswerNoCommand, Exit: -1,
 			Note: "the workspace has no [session.over] command"}
 	}
-	ids, why := a.commandSessionIDs(t.InstancePath)
-	if why.Reason != "" {
-		return &VerdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: why.Reason}
-	}
-	r := a.vover.seam.Ask(a.Ctx, t.InstancePath, ids)
+	r := a.vover.seam.Ask(a.Ctx, t.InstancePath, u.Sessions)
 	if r.AskedAt.IsZero() {
 		return &VerdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: r.Note}
 	}

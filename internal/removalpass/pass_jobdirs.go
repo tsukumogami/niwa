@@ -81,7 +81,6 @@ func (a *PassActor) PlaceJobDirs(t PassUnit, unit *removal.Unit) UnitJobDirs {
 	ids := []string{t.SessionID}
 	mappings, err := workspace.ListSessionMappings(a.Root)
 	if err != nil {
-		a.storeFailed(t.InstancePath)
 		dirs.Keeps = append(dirs.Keeps, jobDirsUnread("the session store can't be read, so which job directories go with the instance is unknown: "+err.Error()))
 	}
 	for _, m := range ClaudeOwners(mappings, []string{t.InstancePath}) {

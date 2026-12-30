@@ -238,20 +238,6 @@ type PassActor struct {
 	// gateWarnings takes what a verdict-only pass's before_remove secrets
 	// warn of, each line once; nil prints none (PassScope.GateWarnings).
 	gateWarnings io.Writer
-
-	// StoreUnread takes each instance a failed reading of the session store
-	// kept. A pass's is its PassResult.StoreUnread, shared by every copy of the
-	// actor; nil records nothing.
-	StoreUnread map[string]bool
-}
-
-// storeFailed records that a reading of the session store failed for instance,
-// which stays for it. A reading the deadline ended isn't one: that instance
-// counts as not reached.
-func (a *PassActor) storeFailed(instance string) {
-	if a.StoreUnread != nil && a.Ctx.Err() == nil {
-		a.StoreUnread[instance] = true
-	}
 }
 
 // PassSessions is a pass's one `claude agents --json --all` listing, taken
@@ -312,7 +298,6 @@ func (a *PassActor) openHold(instance string, records *OpenRecords) KeepWhy {
 	return OpenHold(OpenQuestion{
 		Root: a.Root, Instance: instance, JobsDir: a.JobsDir, Now: a.Now, Records: records,
 		RegisteredOnly: records != nil && a.JobsDir == "",
-		storeFailed:    func() { a.storeFailed(instance) },
 	})
 }
 
@@ -324,10 +309,12 @@ func (a *PassActor) Close() {
 }
 
 // UnitSteps is what acting on a unit takes beyond the unit: the gate it is
-// asked under, and for a mapped unit the on-reap step.
+// asked under, and for a mapped unit the on-reap step and the session ids
+// the gate is told.
 type UnitSteps struct {
-	Gate   *RemovalGate
-	OnReap *OnReapStep
+	Gate       *RemovalGate
+	OnReap     *OnReapStep
+	SessionIDs map[string][]string
 	// tellsEnded is set by reap and retire alone: their unit's liveness was
 	// read for this removal, so the gate may be told, through SessionsEnded,
 	// that every session mapped to the path has ended. Every other step
@@ -536,7 +523,6 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		// The deadline ended the read, or the session store can't be read:
 		// the unit counts as not reached and stays. An acting pass gets the
 		// unreached verdict too, to count it.
-		a.storeFailed(t.InstancePath)
 		out.Outcome.Reason, out.Outcome.Reach = "its sessions' facts could not be read", ReachCut
 		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts}
 		return out
@@ -728,13 +714,7 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	// each unit, after the rule. A refusal prints its own spare line; for a
 	// unit on its mark the refusal is a disagreement, printed with the step.
 	gate := steps.Gate
-	var ids []string
-	if gate.Active() {
-		var why KeepWhy
-		if ids, why = a.commandSessionIDs(t.InstancePath); why.Reason != "" {
-			return keepFor(why)
-		}
-	}
+	ids := steps.SessionIDs[t.InstancePath]
 	ended := steps.TellsEnded && SessionsEnded(unit.Liveness, ids, steps.ByName)
 	withheld := ""
 	if ended && steps.ByName {
@@ -1235,7 +1215,6 @@ func ChangeKeep(diffs, unread []string) KeepWhy {
 func (a *PassActor) rereadFacts(t PassUnit) KeepWhy {
 	sessions, read := UnitSessionFactsFunc(a.Ctx, a.Root, t.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
-		a.storeFailed(t.InstancePath)
 		return FailedWhy("its sessions' facts could not be read")
 	}
 	keeps := removal.SessionKeeps(sessions, a.Now)
@@ -1263,7 +1242,6 @@ func (a *PassActor) rereadFacts(t PassUnit) KeepWhy {
 func (a *PassActor) unitOwners(t PassUnit, failed string) ([]workspace.SessionMapping, KeepWhy) {
 	mappings, unread, err := workspace.ReadSessionStore(a.Root)
 	if err != nil {
-		a.storeFailed(t.InstancePath)
 		return nil, FailedWhy(failed + ": " + err.Error())
 	}
 	if why := UnownedWhy(mappings, unread, t.InstancePath); why != "" {

@@ -2202,11 +2202,6 @@ taken). A unit with both reads as held. The count line splits the kept units
 the same way, as `kept N (H held, C could not check)`, and counts each unit
 once, including one the before_remove command kept.
 
-When the workspace's session records can't be read, `niwa reap` keeps every
-instance it can't judge without them and exits 1. If it had begun on the
-instances, its last line says so, and how many stayed because of it. A dispatch
-prints the same as a warning after its own line.
-
 `niwa reap --verdict-only` shows each tree the trim would remove on a
 `trim:` line, and each it would keep on a `build tree kept:` line with why;
 the JSON form carries the same in `trim` and `trim_kept` (see

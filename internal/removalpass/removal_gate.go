@@ -400,32 +400,19 @@ func ScrubGateText(text string, max int) string {
 	return SanitizeRemovalGateText(removal.ScrubEvidence(text, max), max)
 }
 
-// SessionIDsByInstance groups the session ids of mappings by instance path, for
-// the NIWA_SESSION_IDS a removal hands the gate.
-func SessionIDsByInstance(mappings []workspace.SessionMapping) map[string][]string {
+// SessionIDsByInstance groups the workspace's mapped session ids by instance
+// path, for the NIWA_SESSION_IDS a removal hands the gate. A store that can't
+// be read is an error, never an empty answer.
+func SessionIDsByInstance(workspaceRoot string) (map[string][]string, error) {
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		return nil, fmt.Errorf("listing session mappings: %w", err)
+	}
 	byPath := make(map[string][]string, len(mappings))
 	for _, m := range mappings {
 		if m.InstancePath != "" {
 			byPath[m.InstancePath] = append(byPath[m.InstancePath], m.SessionID)
 		}
 	}
-	return byPath
-}
-
-// commandSessionIDs is the NIWA_SESSION_IDS a pass or a retire hands one of the
-// workspace's commands for instance, whose lock the caller holds, read right
-// before the command is asked. With a why the command isn't asked and the
-// instance stays: the store can't be read, or a damaged record in it may name
-// the instance. Both come from one reading, so a record repaired since an
-// earlier look is either among the ids or still a reason to keep.
-func (a *PassActor) commandSessionIDs(instance string) (ids []string, why KeepWhy) {
-	mappings, unread, err := workspace.ReadSessionStore(a.Root)
-	if err != nil {
-		a.storeFailed(instance)
-		return nil, FailedWhy("the instance's sessions couldn't be read: " + err.Error())
-	}
-	if damaged := damagedWhy(mappings, unread, instance, anywhereInPass); damaged != "" {
-		return nil, openUntold(damaged)
-	}
-	return SessionIDsByInstance(mappings)[instance], KeepWhy{}
+	return byPath, nil
 }
