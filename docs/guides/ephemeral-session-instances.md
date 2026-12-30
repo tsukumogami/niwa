@@ -281,10 +281,14 @@ A `niwa watch` pass keeps a finished review's instance too, though its own stage
 record names it.
 
 A session record that is missing altogether can hide a session too. When a launch
-record names the instance and Claude Code still lists its session, the same
-commands keep the instance and name that session. Once its work is over and niwa
-owes it no wake, a person stops and removes it in Claude Code's agent view; see
-[Sessions another program has open](held-sessions.md) for what to look at first.
+record names the instance and Claude Code still lists its session, `niwa reap`,
+`retire`, `cleanup`, `destroy` and `reset` keep the instance and name that session.
+`niwa destroy --force` removes it and prints that as a warning. Once the session's
+work is over and niwa owes it no wake, a person stops and removes it in Claude
+Code's agent view; see [Sessions another program has open](held-sessions.md) for what
+to look at first. A session that Claude Code continued under a new id isn't the one
+the launch record names. niwa sees it only while it runs in the instance. Look in
+Claude Code's agent view before you remove the instance.
 Where the instance's authority record gives its dispatch, only that dispatch's
 session counts, and a launch record that can't be read says nothing here. The
 workspace's own commands can still be asked about such an instance; they aren't
@@ -350,7 +354,8 @@ This is for a session nobody needs any more. In this order:
    [wake](#a-wake-niwa-still-owes). A stopped session still needs its instance
    while it's to be woken or resumed. Leave everything as it is when you're
    unsure.
-2. Stop the session and remove it in Claude Code's agent view.
+2. Stop the session and remove it in Claude Code's agent view. If it isn't there
+   any more, go on with the next step.
 3. Move the file out of `.niwa/sessions`, to a directory outside the workspace.
 
 With the file gone, the workspace's `[session.on_reap]` command never runs for that
@@ -376,7 +381,7 @@ Code has it no more. A stopped one can still be woken or resumed.
 | Command | When the other session is running | When it is stopped |
 |---------|-----------------------------------|--------------------|
 | `niwa retire`, `niwa cleanup` | Refuse with `instance-shared` and name it. | Refuse with `instance-shared` and name it. |
-| `niwa destroy` | Refuses and names it. | Removes the instance and both sessions. It names every session first. |
+| `niwa destroy` | Refuses and names it, when Claude Code lists it. | Removes the instance and both sessions. It first names every session that Claude Code still lists. |
 | `niwa reap` | Keeps the instance. | Keeps the instance, unless the whole unit is over. |
 
 `retire` and `cleanup` end one session, so they leave an instance another session

@@ -183,7 +183,7 @@ transcript, so ` + "`niwa resume <session-id>`" + ` still brings the session
 back in a restored instance. Use --keep-session to keep the session.
 When several sessions use the instance, destroy refuses while another one
 runs. Stopped ones go with the instance, and destroy names every session
-before it removes anything.
+Claude Code still lists before it removes anything.
 
 Before it removes anything, destroy checks the job directory of every session
 whose removal it will ask Claude Code for, under the jobs root Claude Code uses
@@ -669,21 +669,27 @@ func runDestroyAtRoot(cmd *cobra.Command, workspaceRoot, nameArg string, force b
 // internal/workspace/destroy.go's resolveInstanceByName helper so users
 // and scripts that match on the error string continue to work.
 func resolveInstanceByNameAtRoot(workspaceRoot string, instances []string, nameArg string) (string, error) {
+	var unread error
 	for _, dir := range instances {
 		state, loadErr := workspace.LoadState(dir)
 		if loadErr != nil {
+			if filepath.Base(dir) == nameArg {
+				unread = markerUnread(dir, loadErr)
+			}
 			continue
 		}
 		if state.InstanceName == nameArg {
 			return dir, nil
 		}
 	}
-	// One whose state can't be read is found by its base name, for the command
-	// to say so (markerUnreadableError) rather than that there is none.
-	for _, dir := range instances {
-		if _, loadErr := workspace.LoadState(dir); loadErr != nil && filepath.Base(dir) == nameArg {
-			return dir, nil
-		}
+	// One whose state file can't be read is refused here, by its folder's name.
+	// "Not found" would send a person looking for another name, though the instance is
+	// there and what helps is repairing the file, or moving the folder out, as the
+	// refusal says. It is made from the reading above and the folder is never
+	// returned: the file can be repaired by the time it is read again, and the
+	// instance would then go although this lookup couldn't tell what it is.
+	if unread != nil {
+		return "", unread
 	}
 
 	// A directory holding only an empty .niwa/ has no marker to match: a

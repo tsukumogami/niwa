@@ -89,9 +89,7 @@ func resetRefused(ctx context.Context, workspaceRoot, instanceDir string, err er
 	if len(removalpass.OwedWakeItems(workspaceRoot, instanceDir)) > 0 {
 		return err
 	}
-	if removalpass.UnrecordedSessionWhy(workspaceRoot, instanceDir, func() ([]removalpass.ClaudeSessionRow, error) {
-		return removalpass.ListClaudeSessionsFunc(ctx)
-	}) != "" {
+	if removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir) != "" {
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))
@@ -112,7 +110,7 @@ func resetForceLine(name string) string {
 // instance, as the preflight does (removalpass.InstanceSessions).
 func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]removalpass.RunningSession, []removalpass.PreflightItem) {
 	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
-	return removalpass.InstanceSessions(workspaceRoot, mappings, unread, err, filepath.Clean(instanceDir), func() ([]removalpass.ClaudeSessionRow, error) {
+	return removalpass.InstanceSessions(mappings, unread, err, filepath.Clean(instanceDir), func() ([]removalpass.ClaudeSessionRow, error) {
 		return removalpass.ListClaudeSessionsFunc(ctx)
 	})
 }
@@ -124,6 +122,9 @@ func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) (
 func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *removalpass.DestroyWorktrees) error {
 	if err := worktrees.Recheck(ctx); err != nil {
 		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
+	}
+	if why := removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir); why != "" {
+		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: %s", why), clidoc.AnswerCouldNotCheck)
 	}
 	if _, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir); len(items) > 0 {
 		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
@@ -264,6 +265,9 @@ func forcedResetRecords(workspaceRoot, instanceDir string) error {
 func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, place attribution.Attribution) error {
 	name, refuse := filepath.Base(instanceDir), forcedResetRefused
 
+	if why := removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir); why != "" {
+		return removalpass.WithAnswer(refuse(errors.New(why)), clidoc.AnswerCouldNotCheck)
+	}
 	running, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
 	for _, it := range items {
 		if it.Answer == clidoc.AnswerCouldNotCheck {

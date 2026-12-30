@@ -24,8 +24,8 @@ import (
 // refusal when the command refuses. Every reason is collected, not only the first, so a
 // refusal can say everything that stands in the way at once.
 //
-// Claude Code's sessions are listed at most once, and only when some instance
-// has a mapped Claude session: an instance nobody mapped a session to has no
+// list is asked at most once, and only when some instance has a mapped Claude
+// session: an instance nobody mapped a session to has no
 // owner the listing could report. A listing that fails is itself a reason for
 // each instance that has a mapped session, since niwa can't then tell whether
 // that session is running. So is a mapping, or a running session's directory,
@@ -33,7 +33,8 @@ import (
 // never reads as no session. And so is a damaged session record that may name the
 // instance (removalpass.UnreadMayName): the command isn't asked then, since it
 // is told the instance's sessions and niwa doesn't know them all. So is a session
-// started for the instance that has no session record and is still listed.
+// started for the instance that has no session record and is still listed, which
+// takes a listing of its own (removalpass.UnrecordedSessionWhy).
 //
 // A third is a wake niwa owes a session of the instance, or gave up on
 // (removalpass.OwedWakeItems), read after the command was asked.
@@ -42,8 +43,10 @@ import (
 // warnings the gate's secrets give, such as stored values that may be stale,
 // which the caller couldn't know of otherwise.
 func destroyPreflight(w io.Writer, workspaceRoot string, instanceDirs []string, step string, list removalpass.ClaudeSessionLister) []removalpass.DestroyKept {
+	cc := newClaudeCalls(workspaceRoot)
+	defer cc.Close()
 	return removalpass.PreflightKept(removalpass.PreflightRun{
-		Root: workspaceRoot, Dirs: instanceDirs, Step: step, List: list, Out: w, Grace: idleGraceWarning,
+		Calls: cc, Root: workspaceRoot, Dirs: instanceDirs, Step: step, List: list, Out: w, Grace: idleGraceWarning,
 		JobsRoot: oneUnitJobsRoot, OwedWakes: true,
 		Processes: func() *removal.Listing {
 			return removalpass.ListProcessesFunc(context.Background(), removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot))

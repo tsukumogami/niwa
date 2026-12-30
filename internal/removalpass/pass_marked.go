@@ -328,16 +328,13 @@ type markedVetRefusal struct {
 // listing that can't be read, a damaged record that may name the unit, or a
 // session running in the instance under a mapped id or any other.
 func (a *PassActor) MarkedSessions(t PassUnit) ([]ClaudeSessionRow, KeepWhy) {
-	owners, missing, why := a.unitSessions(t, "the session store can't be read, so its sessions can't be told")
-	if len(owners)+len(missing) == 0 || why.Reason != "" {
+	owners, why := a.unitOwners(t, "the session store can't be read, so its sessions can't be told")
+	if len(owners) == 0 || why.Reason != "" {
 		return nil, why
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
 		return nil, FailedWhy("Claude Code's sessions could not be listed: " + err.Error())
-	}
-	if why := FailedWhy(unrecordedWhy(missing, rows)); why.Reason != "" {
-		return nil, why
 	}
 	remove, refused := ListedRemovals(owners, rows)
 	if len(refused) > 0 {
@@ -383,16 +380,13 @@ const (
 // Anything else, a store or listing that can't be read, or a damaged record
 // that may name the unit, keeps it.
 func (a *PassActor) LastMarkedSessionCheck(t PassUnit, chosen []ClaudeSessionRow) KeepWhy {
-	owners, missing, why := a.unitSessions(t, "the session store can't be read again before the first removal")
-	if len(owners)+len(missing) == 0 || why.Reason != "" {
+	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
+	if len(owners) == 0 || why.Reason != "" {
 		return why
 	}
 	rows, err := ListClaudeSessionsFunc(WithClaudeCalls(a.Ctx, a.claude))
 	if err != nil {
 		return FailedWhy("Claude Code's sessions could not be listed again before the first removal: " + err.Error())
-	}
-	if why := FailedWhy(unrecordedWhy(missing, rows)); why.Reason != "" {
-		return why
 	}
 	want := make(map[string]string, len(chosen))
 	for _, s := range chosen {

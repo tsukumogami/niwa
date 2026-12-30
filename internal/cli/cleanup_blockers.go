@@ -250,11 +250,11 @@ func otherSession(id string) string {
 // sharedWayOut says what a person does about the instance of two sessions, m the
 // one the command wasn't given. niwa stop needs the short id m's record holds.
 func sharedWayOut(stopPrefix, instance string, m workspace.SessionMapping) string {
-	stop := "in Claude Code's agent view"
+	stop := "in Claude Code's agent view if it is running there"
 	if m.Handle != "" {
-		stop = "with " + stopPrefix + " " + m.SessionID
+		stop = "with " + stopPrefix + " " + m.SessionID + " if it is running"
 	}
-	return fmt.Sprintf("stop it %s if it is running, and once neither session is needed a person runs niwa destroy %s, which removes both sessions", stop, shellword.Token(instance))
+	return fmt.Sprintf("stop it %s, and once neither session is needed a person runs niwa destroy %s, which removes the instance and the sessions Claude Code still lists", stop, shellword.Token(instance))
 }
 
 // strayWayOut says what a person does about another session Claude Code lists

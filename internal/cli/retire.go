@@ -432,8 +432,13 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 	list := sync.OnceValues(func() ([]removalpass.ClaudeSessionRow, error) { return removalpass.ListClaudeSessionsFunc(ctx) })
 	// One session is retired at a time: another that uses the instance is named,
 	// stopped or not, and only once it is gone does this one's state decide. One
-	// Claude Code still lists isn't gone, whatever its job entry says.
-	for _, om := range onInstance {
+	// Claude Code still lists isn't gone, whatever its job entry says. The records
+	// are read for this alone.
+	recorded, _, err := workspace.ReadSessionStore(root)
+	if err != nil {
+		return refuse(retaskStateUnknown, "the workspace's session records can't be read: %v", err)
+	}
+	for _, om := range removalpass.MappingsByInstance(recorded)[filepath.Clean(c.InstancePath)] {
 		if om.SessionID == c.SessionID || !workspace.ValidSessionID(om.SessionID) {
 			continue
 		}
@@ -451,7 +456,7 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		}
 		return retireResult{}, retireRefuse(cleanupInstanceShared, "cannot retire %s: %s also uses this instance; %s; no mark was written", name, otherSession(om.SessionID), sharedWayOut(stopPrefix, name, om))
 	}
-	if why := removalpass.UnrecordedSessionWhy(root, c.InstancePath, list, c.SessionID); why != "" {
+	if why := removalpass.UnrecordedSessionWhy(ctx, root, c.InstancePath, c.SessionID); why != "" {
 		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written; run niwa retire again", name, removal.ScrubEvidence(why, removalpass.UnitEvidenceMax))
 	}
 	t := removalpass.ReapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}

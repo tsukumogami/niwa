@@ -723,6 +723,9 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 		// to say, so it is read before the gate hears the sessions ended. The
 		// session step below reads the same listing again.
 		if marked {
+			if why := a.unrecordedSession(t); why.Reason != "" {
+				return keepFor(why)
+			}
 			if _, why := a.MarkedSessions(t); why.Reason != "" {
 				return keepFor(why)
 			}
@@ -767,6 +770,9 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	// or running, still exists, and its instance stays. On a mark, the
 	// stopped sessions are the ones the reap removes, each vetted now.
 	var chosen []ClaudeSessionRow
+	if why := a.unrecordedSession(t); why.Reason != "" {
+		return keepFor(why)
+	}
 	if marked {
 		rows, why, vet := a.markedRemovals(t)
 		if vet != nil {
@@ -838,6 +844,10 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 				postFlip = KeepWhy{Reason: worktreeConfigReason(w, reason), Answer: ConfigAnswer(key)}
 				return errors.New(postFlip.Reason)
 			}
+		}
+		if why := a.unrecordedSession(t); why.Reason != "" {
+			postFlip = why
+			return errors.New(why.Reason)
 		}
 		if why := lastCheck(t); why.Reason != "" {
 			postFlip = why
@@ -1082,23 +1092,22 @@ func (a *PassActor) checkWorktrees(t PassUnit, v removal.Verdict, snap removal.S
 // LastSessionCheck is the pass's last read of the sessions before its first
 // removal: the session store read again and a fresh claude agents listing.
 // The second look at the instance comes after it. It keeps
-// the unit when Claude Code now lists one of its mapped Claude sessions, or one
-// started for it that no session record names (unrecordedSessions), when
+// the unit when Claude Code now lists one of its mapped Claude sessions, when
 // the store or the listing can't be read, or when a damaged record may name
-// it. It starts no git. A unit with neither asks for no
+// it. It starts no git. A unit with no mapped Claude session asks for no
 // listing. A session mapped after this read is harmless: ClaudeOwners keeps
 // only mappings at the unit's original path, which is where the unit stays
 // until it is gone.
 func (a *PassActor) LastSessionCheck(t PassUnit) KeepWhy {
-	owners, missing, why := a.unitSessions(t, "the session store can't be read again before the first removal")
-	if len(owners)+len(missing) == 0 || why.Reason != "" {
+	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
+	if len(owners) == 0 || why.Reason != "" {
 		return why
 	}
 	rows, err := ListClaudeSessionsFunc(WithClaudeCalls(a.Ctx, a.claude))
 	if err != nil {
 		return FailedWhy("Claude Code's sessions could not be listed again before the first removal: " + err.Error())
 	}
-	if why := a.listedWhy(owners, missing, rows); why.Reason != "" {
+	if why := HeldWhy(listedSessionReason(owners, rows, a.JobsDir)); why.Reason != "" {
 		return why
 	}
 	return RunningHereWhy(rows, t.InstancePath, owners)
@@ -1253,47 +1262,30 @@ func (a *PassActor) unitOwners(t PassUnit, failed string) ([]workspace.SessionMa
 // sessionStep is the unit's session step: the unit's mapped Claude
 // sessions, read from the session store now, against the pass's one claude
 // agents listing. It returns the reason the unit keeps: a store or listing
-// that can't be read, a damaged record that may name the unit, or a session
-// Claude Code still lists that is mapped to it or was started for it and has no
-// session record. A session Claude Code lists still exists,
+// that can't be read, a damaged record that may name the unit, or a mapped
+// session Claude Code still lists. A session Claude Code lists still exists,
 // stopped or running, and the reap takes an instance only once its session is
-// deleted; it never removes a session itself. A unit with no such session asks
-// for no listing.
+// deleted; it never removes a session itself. A unit with no mapped Claude
+// session asks for no listing.
 func (a *PassActor) SessionStep(t PassUnit) KeepWhy {
-	owners, missing, why := a.unitSessions(t, "the session store can't be read, so whether its sessions still exist is unknown")
-	if len(owners)+len(missing) == 0 || why.Reason != "" {
+	owners, why := a.unitOwners(t, "the session store can't be read, so whether its sessions still exist is unknown")
+	if len(owners) == 0 || why.Reason != "" {
 		return why
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
 		return FailedWhy("Claude Code's sessions could not be listed: " + err.Error())
 	}
-	if why := a.listedWhy(owners, missing, rows); why.Reason != "" {
+	if why := HeldWhy(listedSessionReason(owners, rows, a.JobsDir)); why.Reason != "" {
 		return why
 	}
 	return RunningHereWhy(rows, t.InstancePath, owners)
 }
 
-// unitSessions is unitOwners, and the unit's unrecordedSessions beside them.
-func (a *PassActor) unitSessions(t PassUnit, failed string) (owners []workspace.SessionMapping, missing []string, why KeepWhy) {
-	owners, why = a.unitOwners(t, failed)
-	if why.Reason != "" {
-		return nil, nil, why
-	}
-	missing, err := unrecordedSessions(a.Root, t.InstancePath)
-	if err != nil {
-		return nil, nil, FailedWhy(err.Error())
-	}
-	return owners, missing, KeepWhy{}
-}
-
-// listedWhy is why the unit stays while rows, a claude agents listing, holds one
-// of owners or of missing, its unrecordedSessions.
-func (a *PassActor) listedWhy(owners []workspace.SessionMapping, missing []string, rows []ClaudeSessionRow) KeepWhy {
-	if why := HeldWhy(listedSessionReason(owners, rows, a.JobsDir)); why.Reason != "" {
-		return why
-	}
-	return FailedWhy(unrecordedWhy(missing, rows))
+// unrecordedSession is why the unit stays for a session started for it that has no
+// session record (UnrecordedSessionWhy).
+func (a *PassActor) unrecordedSession(t PassUnit) KeepWhy {
+	return FailedWhy(UnrecordedSessionWhy(WithClaudeCalls(a.Ctx, a.claude), a.Root, t.InstancePath))
 }
 
 // RunningHereWhy is the keep reason for a session running in the instance
@@ -1313,9 +1305,10 @@ func RunningHereWhy(rows []ClaudeSessionRow, instancePath string, owners []works
 
 // listedSessionReason is the keep reason for the first of owners that rows,
 // a claude agents listing, holds, or "" when it holds none of them. The
-// session is named by its mapped id, not by an id read from the listing. It names
-// niwa cleanup only for a session with a job entry in jobsDir; for one without, it
-// sends a person to Claude Code's agent view.
+// session is named by its mapped id, not by an id read from the listing. The job
+// entry in jobsDir decides only the wording, never whether the instance stays: for
+// a stopped session with one it names niwa cleanup, and for one without it sends a
+// person to Claude Code's agent view.
 func listedSessionReason(owners []workspace.SessionMapping, rows []ClaudeSessionRow, jobsDir string) string {
 	byID := make(map[string]ClaudeSessionRow, len(rows))
 	for _, r := range rows {

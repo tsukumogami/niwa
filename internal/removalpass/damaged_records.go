@@ -1,6 +1,7 @@
 package removalpass
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -296,26 +297,25 @@ func reportDamagedHere(w io.Writer, root string, u stoppedUnit) {
 // instancePath that no session record names: the ones its launch records give.
 // As in recordReader.launches, only the record of the instance's own dispatch
 // counts where the instance gives one. A launch record that can't be read gives
-// none here.
-func unrecordedSessions(root, instancePath string) ([]string, error) {
+// none here. owned is whether a session record names the instance.
+func unrecordedSessions(root, instancePath string) (ids []string, owned bool, err error) {
 	entries, err := workspace.ListLaunchRecords(root)
 	if len(entries) == 0 && err == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	mappings, unread, serr := workspace.ReadSessionStore(root)
 	if err := errors.Join(err, serr); err != nil {
-		return nil, fmt.Errorf("the sessions started for it can't be told: %w", err)
+		return nil, false, fmt.Errorf("the sessions started for it can't be told: %w", err)
 	}
 	recorded := map[string]bool{}
 	for _, m := range mappings {
 		recorded[m.SessionID] = true
 	}
 	for _, rec := range damagedRecords(mappings, unread) {
-		// placeDamaged has judged it, by this launch record too.
+		// It isn't missing: damagedFor says which instances a damaged record keeps.
 		recorded[rec.SessionID()] = true
 	}
 	own, name := dispatchOf(instancePath), filepath.Base(instancePath)
-	var ids []string
 	for _, e := range entries {
 		r := e.Record
 		if e.Err != nil || !strings.EqualFold(r.InstanceName, name) || own != "" && r.DispatchID != own {
@@ -325,15 +325,21 @@ func unrecordedSessions(root, instancePath string) ([]string, error) {
 			ids = append(ids, r.SessionID)
 		}
 	}
-	return ids, nil
+	return ids, len(ClaudeOwners(mappings, []string{instancePath})) > 0, nil
 }
 
 // UnrecordedSessionWhy is why the instance at instancePath stays for a session
-// started for it that has no session record and that list, Claude Code's listing,
-// still holds, or "". A session among known has its own checks. list is called
-// only when there is such a session.
-func UnrecordedSessionWhy(root, instancePath string, list func() ([]ClaudeSessionRow, error), known ...string) string {
-	ids, err := unrecordedSessions(root, instancePath)
+// started for it that has no session record and that Claude Code still lists, or
+// "". Where no session record names the instance, a session running in its folder
+// keeps it too. A session among known has its own checks.
+//
+// It stands beside a removal's other steps and shares no reading with them: it
+// takes paths and ids, reads everything itself, and gives only a sentence. A
+// listing it took would otherwise be the answer a later step looks at, and hide
+// what came since. It lists only when there is such a session, with the
+// ClaudeCalls ctx carries.
+func UnrecordedSessionWhy(ctx context.Context, root, instancePath string, known ...string) string {
+	ids, owned, err := unrecordedSessions(root, instancePath)
 	if err != nil {
 		return err.Error()
 	}
@@ -341,11 +347,14 @@ func UnrecordedSessionWhy(root, instancePath string, list func() ([]ClaudeSessio
 	if len(ids) == 0 {
 		return ""
 	}
-	rows, err := list()
+	rows, err := ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return "Claude Code's sessions could not be listed: " + err.Error()
 	}
-	return unrecordedWhy(ids, rows)
+	if why := unrecordedWhy(ids, rows); why != "" || owned {
+		return why
+	}
+	return RunningHereWhy(rows, instancePath, nil).Reason
 }
 
 // unrecordedWhy is why the instance stays while Claude Code lists one of ids,

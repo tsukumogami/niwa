@@ -21,8 +21,8 @@ import (
 
 // listClaudeSessionsOnce returns a lister that asks removalpass.ListClaudeSessionsFunc on
 // its first call and hands every later call the same answer, error included,
-// so one destroy lists Claude Code's sessions at most once. The call carries
-// cc, so claude runs from cc's checked empty directory.
+// so the steps of one destroy that share it list Claude Code's sessions at most
+// once. The call carries cc, so claude runs from cc's checked empty directory.
 func listClaudeSessionsOnce(cc *removalpass.ClaudeCalls) removalpass.ClaudeSessionLister {
 	var (
 		done bool

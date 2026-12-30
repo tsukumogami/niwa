@@ -849,13 +849,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
 	}
-	if why := removalpass.UnrecordedSessionWhy(c.WorkspaceRoot, c.InstancePath, func() ([]removalpass.ClaudeSessionRow, error) {
-		if listing == nil {
-			rows, err := removalpass.ListClaudeSessionsFunc(ctx)
-			listing = &cleanupListing{rows: rows, err: err}
-		}
-		return listing.rows, listing.err
-	}, c.SessionID); why != "" {
+	if why := removalpass.UnrecordedSessionWhy(ctx, c.WorkspaceRoot, c.InstancePath, c.SessionID); why != "" {
 		b.refuse(retaskStateUnknown, "%s; %s", removal.ScrubEvidence(why, removalpass.UnitEvidenceMax), cleanupRunAgain)
 		return nil
 	}

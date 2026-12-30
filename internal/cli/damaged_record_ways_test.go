@@ -340,7 +340,7 @@ func TestDamagedRecordWays_BothRecordsWhole(t *testing.T) {
 			stopped := s.stays(t)
 			s.put(t, secondListed)
 			for _, said := range []string{running, stopped, s.stays(t)} {
-				for _, want := range []string{"session " + besideID, "if it is running", "niwa destroy " + name, "removes both sessions"} {
+				for _, want := range []string{"session " + besideID, "if it is running", "niwa destroy " + name, "removes the instance and the sessions Claude Code still lists"} {
 					if !strings.Contains(said, want) {
 						t.Errorf("the refusal doesn't say %q:\n%s", want, said)
 					}

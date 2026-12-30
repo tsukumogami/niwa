@@ -71,7 +71,9 @@ type PreflightRun struct {
 	// with a reason of its own. The verdict-only question leaves it off: the
 	// rule it asks too reads the same from the facts.
 	OwedWakes bool
-	ctx       context.Context // as RemovalGate's
+	// Calls runs the listing UnrecordedSessionWhy takes, which is never List's.
+	Calls *ClaudeCalls
+	ctx   context.Context // as RemovalGate's
 }
 
 // PreflightKept finds the instances of r that something still needs: a
@@ -91,18 +93,19 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		storeErr      error
 	)
 	damaged, damagedWhys, unasked := map[string]string{}, map[string]string{}, map[string]bool{}
-	mappings, unreadRecords, storeErr = workspace.ReadSessionStore(workspaceRoot)
+	recorded, unreadHere, readErr := workspace.ReadSessionStore(workspaceRoot)
 	for _, d := range instanceDirs {
-		if recs, here := damagedFor(mappings, unreadRecords, d); len(recs) > 0 {
+		if recs, here := damagedFor(recorded, unreadHere, d); len(recs) > 0 {
 			dir := filepath.Clean(d)
 			damaged[dir], damagedWhys[dir] = damagedFile(recs[0]), damagedReason(recs, here, dir, anywhereByHand)
 		}
 	}
 	if r.List != nil {
+		mappings, unreadRecords, storeErr = workspace.ReadSessionStore(workspaceRoot)
 		rows := sync.OnceValues(func() ([]ClaudeSessionRow, error) { return r.List(context.Background()) })
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			_, items[dir] = InstanceSessions(workspaceRoot, mappings, unreadRecords, storeErr, dir, rows)
+			_, items[dir] = InstanceSessions(mappings, unreadRecords, storeErr, dir, rows)
 		}
 	}
 
@@ -115,6 +118,10 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	if gate.Active() {
 		ids := map[string][]string{}
 		byPath, idsErr := SessionIDsByInstance(workspaceRoot)
+		if idsErr == nil {
+			// A damaged record the first reading would have shown isn't known then.
+			idsErr = readErr
+		}
 		for path, sids := range byPath {
 			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
 		}
@@ -156,6 +163,20 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		}
 	}
 
+	// After the command was asked, so that it hears what it heard without this.
+	if r.List != nil && storeErr == nil {
+		ctx := r.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		for _, d := range instanceDirs {
+			dir := filepath.Clean(d)
+			if why := UnrecordedSessionWhy(WithClaudeCalls(ctx, r.Calls), workspaceRoot, dir); why != "" {
+				items[dir] = append(items[dir], PreflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+			}
+		}
+	}
+
 	// A session store that can't be read is a reason of its own already.
 	if r.OwedWakes && storeErr == nil {
 		for _, d := range instanceDirs {
@@ -184,14 +205,12 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 
 // InstanceSessions reads which sessions run in the instance directory dir:
 // the running ones, and an item for each of them and for each reading that
-// couldn't say. mappings, unreadRecords and storeErr are the reading of root's
-// session store. rows lists Claude Code's sessions, and is called only when a
-// Claude session is mapped to the instance, or was started for it and has no
-// session record (unrecordedSessions): one of those that is still listed is an item
-// too, running or stopped. The preflight, an unforced reset's read
+// couldn't say. mappings, unreadRecords and storeErr are the session store's
+// reading. rows lists Claude Code's sessions, and is called only when a Claude
+// session is mapped to the instance. The preflight, an unforced reset's read
 // right before it deletes, and a forced reset's list of sessions to end all come
 // from here.
-func InstanceSessions(root string, mappings []workspace.SessionMapping, unreadRecords []error, storeErr error, dir string, rows func() ([]ClaudeSessionRow, error)) (running []RunningSession, items []PreflightItem) {
+func InstanceSessions(mappings []workspace.SessionMapping, unreadRecords []error, storeErr error, dir string, rows func() ([]ClaudeSessionRow, error)) (running []RunningSession, items []PreflightItem) {
 	unread := func(why string) {
 		items = append(items, PreflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 	}
@@ -203,11 +222,7 @@ func InstanceSessions(root string, mappings []workspace.SessionMapping, unreadRe
 		unread(why)
 	}
 	owners := ClaudeOwners(mappings, []string{dir})
-	missing, err := unrecordedSessions(root, dir)
-	if err != nil && storeErr == nil {
-		unread(err.Error())
-	}
-	if len(owners)+len(missing) == 0 {
+	if len(owners) == 0 {
 		return nil, items
 	}
 	listed, err := rows()
@@ -220,9 +235,6 @@ func InstanceSessions(root string, mappings []workspace.SessionMapping, unreadRe
 		items = append(items, PreflightItem{Check: removal.CheckSession, Reason: RunningSessionReason(r.Row, r.Mapping), Answer: clidoc.AnswerHeld, Sessions: validSessions(r.Mapping.SessionID)})
 	}
 	if why := UnplacedRunningSession(listed, dir); why != "" {
-		unread(why)
-	}
-	if why := unrecordedWhy(missing, listed); why != "" {
 		unread(why)
 	}
 	return running, items
