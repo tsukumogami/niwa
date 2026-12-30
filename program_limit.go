@@ -90,6 +90,7 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 		}
 		return workspace.SessionMapping{}, fs.ErrNotExist
 	}, "")
+	// A mode on record wins, whether or not the record names the session.
 	if d := &held.Dispatchers[0]; uncomposed && d.Unknown != "" {
 		d.Unknown = "a program registered its session, and no launch of it was composed"
 		d.Running.Unsure = "niwa keeps no mode for such a session"
@@ -98,8 +99,8 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 }
 
 // registeredOnly reports whether m is of a session a program registered and
-// composed no launch for. Such a session has no launch record, and nothing is
-// wrong with that.
+// composed no launch for. Such a session has no launch record that names it, and
+// nothing is wrong with that.
 func registeredOnly(root string, m workspace.SessionMapping) bool {
 	launched, _, err := workspace.AuthorityRecordSession(root, m.DispatchID)
 	if err != nil || launched != "" {

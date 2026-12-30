@@ -567,7 +567,9 @@ secret and replaced; `Path` and `Name` have the instance's exactly. Some of them
 about the session:
 
 - The folder is untrusted in Claude Code. A person has to trust it, or the
-  workspace has to set `trust_instances = true` under `[claude]`.
+  workspace has to set `trust_instances = true` under `[claude]`. `niwa dispatch`
+  refuses most such workspaces before it creates anything
+  ([when](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)).
 - The workspace's default dispatch profile isn't applied, because a program's
   session can't use one. Set `Request.NoProfile` to say that you know. It silences
   this warning and no other.

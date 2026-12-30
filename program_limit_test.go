@@ -297,8 +297,9 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 		must(t, workspace.RemoveLaunchRecord(w.root, reg.DispatchID))
 		lostRecord(t)
 	})
-	// A dispatch's session with none of its records left has no program behind it.
-	t.Run("a dispatch with no records", func(t *testing.T) {
+	// Only the session's own record and the workspace root's copy of the authority
+	// record are left. There is no program behind such a session.
+	t.Run("a dispatch with only its session record and the root's copy", func(t *testing.T) {
 		_, instance := w.dispatched(t, "default")
 		t.Chdir(instance)
 		rec, _, _, err := dispatchmode.InstanceRecord(w.root, instance)
