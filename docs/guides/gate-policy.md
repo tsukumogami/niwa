@@ -2765,7 +2765,9 @@ one of these: `cat`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `cut`,
 (`< <file>`), whatever command reads it. A file attached to an option
 (`diff --from-file=<file>`) or given with `-f` to `grep`, `sed` or `awk` counts
 as read. A command that only says something
-about the file (`ls`, `test`, `wc`, `stat`) isn't. The reason names the reads
+about the file (`ls`, `test`, `wc`, `stat`) isn't. One of the programs above is
+refused even with an option that makes it print nothing of the file, such as
+`grep -q` or `diff -q`. The reason names the reads
 that pass for that kind of file. `niwa gate explain` shows it as
 `settings-read` or `servers-read`.
 

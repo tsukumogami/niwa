@@ -97,6 +97,31 @@ func attached(w string) string {
 	return ""
 }
 
+// textWords returns how many words after the option w are its values and name
+// nothing base prints: diff -x <pattern>, jq --arg <name> <value>.
+func textWords(base, w string) int {
+	switch base {
+	case "jq", "gojq", "jaq":
+		if w == "--arg" || w == "--argjson" {
+			return 2
+		}
+	case "diff":
+		switch w {
+		case "--exclude", "--exclude-from", "--ignore-matching-lines", "--label":
+			return 1
+		}
+		if len(w) < 2 || w[0] != '-' || w[1] == '-' {
+			return 0
+		}
+		// The first letter that takes a value takes the rest of the word, and
+		// the next word only when nothing is left.
+		if at := strings.IndexAny(w, "CDFILSUWXx"); at == len(w)-1 && strings.IndexByte(textShort, w[at]) >= 0 {
+			return 1
+		}
+	}
+	return 0
+}
+
 // longIn reports whether name is one of the long options in set, or the start
 // of one, as a program that lets a long name be cut short takes it.
 func longIn(set map[string]bool, name string) bool {
@@ -146,9 +171,14 @@ func ReadWords(cmd Command) []ReadWord {
 		}
 	}
 	if !r.program {
+		ended := false
 		for i := 1; i < len(cmd.Argv); i++ {
 			add(i)
 			addValue(attached(cmd.Argv[i]))
+			ended = ended || cmd.Argv[i] == "--"
+			if !ended {
+				i += textWords(base, cmd.Argv[i])
+			}
 		}
 		return out
 	}
@@ -157,6 +187,8 @@ func ReadWords(cmd Command) []ReadWord {
 	for i := 1; i < len(cmd.Argv); i++ {
 		w := cmd.Argv[i]
 		switch {
+		case w == "" && !ended && (base == "sed" || base == "gsed") && (cmd.Argv[i-1] == "-i" || cmd.Argv[i-1] == "-I"):
+			// macOS's empty suffix, not the script: sed -i '' <script> <file>.
 		case ended || w == "-" || !strings.HasPrefix(w, "-"):
 			operands = append(operands, i)
 		case w == "--":

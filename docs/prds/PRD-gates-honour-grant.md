@@ -476,7 +476,8 @@ gate adds no restriction and Claude Code's own permissions decide.
   session too when it prints one of Claude Code's settings files, an
   `.mcp.json` or niwa's `.niwa/launch-settings.json`, which can hold secrets:
   by a Bash command, or by the Read tool where the workspace hook runs for it.
-  Only the `jq` forms that leave the secrets out pass.
+  Only the `jq` forms that print key names, or one plain key other than `env`
+  of a settings file, pass.
 - **R34. The exemption is a machine setting.** The instance list that lifts a
   merge for sessions niwa didn't dispatch is a machine configuration key, not
   a workspace environment value.

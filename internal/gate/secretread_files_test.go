@@ -313,6 +313,23 @@ func TestSecretReadInALongLoop(t *testing.T) {
 	}
 }
 
+// A long loop that prints its files and then removes them passes when none of
+// them is one of these.
+func TestLongLoopThatReadsAndRemovesPasses(t *testing.T) {
+	env, inst := protectFixture(t)
+	var names strings.Builder
+	for i := range shellops.MaxLoopNames + 50 {
+		fmt.Fprintf(&names, " docs/f%d.md", i)
+	}
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	for _, body := range []string{`rm "$f"`, `cat "$f"; rm "$f"`, `head -1 "$f" && rm -f "$f"`} {
+		line := "for f in" + names.String() + "; do " + body + "; done"
+		if v := decideHookLine(line, "/bin/bash", inst, env, b); v.Verdict != VerdictNone {
+			t.Errorf("%s: %s (%s), want none", body, v.Verdict, v.Reason)
+		}
+	}
+}
+
 // A file attached to an option is judged, and so is one given as a program's
 // patterns; a value that only names a file to leave out isn't.
 func TestSecretReadThroughOptions(t *testing.T) {

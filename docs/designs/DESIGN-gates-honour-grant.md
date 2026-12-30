@@ -1084,7 +1084,7 @@ a `+` refspec; `repo-delete` is `gh repo delete` and a `gh api` DELETE on
 `repos/<o>/<r>`; `gate-write` is a write to a protected path (below);
 `secret-read` is a command or a `Read` call that prints a Claude Code settings
 file, an `.mcp.json` or `.niwa/launch-settings.json`, but for the `jq` forms
-that leave the secrets out;
+that print key names, or one plain key other than `env`;
 `script` is a command word, or the script operand of a shell, `source` or
 `.`, whose file name is a `[gate.scripts]` entry (matching rules above).
 `niwa dispatch` whose harness isn't literally `claude` (from `--harness`,
@@ -1391,7 +1391,7 @@ classify any.
 | Any other tool on an unlisted server | not gated | dispatch's `--mcp-server` narrowing decides whether it's reachable |
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` on the gate's own files | protected paths, `gate-write` | denied to every session |
 | A Bash redirect or listed write-capable command whose literal target is one of the gate's own files | `gate-write` | denied; a non-literal target is a named residual |
-| `Read`, or a Bash command that prints a file, on a settings file, an `.mcp.json` or `.niwa/launch-settings.json` | `secret-read` | denied to every session, but for the `jq` reads that leave the secrets out; `Read` only where the workspace registers the hook for it |
+| `Read`, or a Bash command that prints a file, on a settings file, an `.mcp.json` or `.niwa/launch-settings.json` | `secret-read` | denied to every session, but for the `jq` reads that print key names, or one plain key other than `env`; `Read` only where the workspace registers the hook for it |
 | `Monitor` with a command | classified as a Bash command | yes |
 | The released `merge-exec.sh` run any way, renamed path included | the script's own `check -C <instance>`; an unmapped id, no instance or a failed call is unresolved and refuses | yes while niwa is reachable; with niwa missing, the marker test refuses a dispatched session; a session hiding niwa and working outside any instance, a borrowed id of a holding session, or an edited copy is out of reach |
 | A Codex-dispatched worker | out of reach: Codex has no PreToolUse hook; starting one is gated instead: `niwa dispatch` whose harness (`--harness`, `NIWA_DISPATCH_HARNESS`, or the configured default) isn't literally `claude` gets an ask verdict from a fixed rule in the `niwa` recogniser, as `codex` itself does from the command table | escalated with the per-session identity; a Codex worker the owner starts holds the shared token unguarded |
