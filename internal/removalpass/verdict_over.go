@@ -2,7 +2,6 @@ package removalpass
 
 import (
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -92,7 +91,6 @@ func (a *PassActor) verdictOverFor(t PassUnit, unit *removal.Unit, mark removal.
 	if why.Reason != "" {
 		return &VerdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: why.Reason}
 	}
-	slices.Sort(ids)
 	r := a.vover.seam.Ask(a.Ctx, t.InstancePath, ids)
 	if r.AskedAt.IsZero() {
 		return &VerdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: r.Note}

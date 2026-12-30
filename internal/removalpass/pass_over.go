@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -254,7 +253,6 @@ func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
 		rec.Skipped = why.Reason
 		return rec
 	}
-	slices.Sort(ids)
 	r := seam.Act(a.Ctx, u.InstancePath, ids)
 	if r.AskedAt.IsZero() {
 		// The pass's time ran out before the command could run: nothing was
