@@ -326,14 +326,15 @@ func sameSessionReason(matches []string, env PathEnv) string {
 
 // SecretFileWrite returns ReasonSettingsFile when p is one of Claude Code's
 // settings files (settings*.json or remote-settings.json in a .claude
-// directory or CLAUDE_CONFIG_DIR), ReasonSecretsFile when it is another
-// protected file that can hold a secret: an .mcp.json, the launch settings in
-// a .niwa directory, the machine config and provider credentials in niwa's
-// config directory, Claude Code's .claude.json, or gh's configuration
-// directory and what is in it. It returns "" otherwise. It is matched as written
-// and with every symlink resolved; a relative p whose directory isn't known is
-// matched by its names alone, as ProtectedWrite matches it. It only picks the
-// reason: whether p is protected is ProtectedWrite's to say.
+// directory or CLAUDE_CONFIG_DIR) or the launch settings in a .niwa directory,
+// ReasonServersFile when it is an .mcp.json, and ReasonSecretsFile when it is
+// another protected file that can hold a secret: the machine config and
+// provider credentials in niwa's config directory, Claude Code's .claude.json,
+// or gh's configuration directory and what is in it. It returns "" otherwise.
+// It is matched as written and with every symlink resolved; a relative p whose
+// directory isn't known is matched by its names alone, as ProtectedWrite
+// matches it. It only picks the reason: whether p is protected is
+// ProtectedWrite's to say.
 func SecretFileWrite(p string, env PathEnv) string {
 	if p == "" {
 		return ""
@@ -366,10 +367,11 @@ func secretFile(cs []string, a *anchors) string {
 		parent = cs[last-1]
 	}
 	switch {
-	case isSettings(name) && (parent == fClaude || a != nil && in(a.settingsDirs)):
+	case isSettings(name) && (parent == fClaude || a != nil && in(a.settingsDirs)),
+		name == fLaunchSettings && parent == fNiwa:
 		return ReasonSettingsFile
-	case name == fMCP, name == fLaunchSettings && parent == fNiwa:
-		return ReasonSecretsFile
+	case name == fMCP:
+		return ReasonServersFile
 	case (name == fMachineConfig || name == fProviderAuth) && a != nil && in(a.configDirs):
 		return ReasonSecretsFile
 	case a != nil && slices.ContainsFunc(a.secretPaths, func(p string) bool { return within(cs, splitFold(p)) }):
@@ -1048,7 +1050,11 @@ func patternProtected(cs []string) bool {
 // the one after it, and only a dot name starts a protected pair). As the
 // shells read a pattern by default, only a component that starts with a dot
 // matches a name that does, so * and ** never stand for .niwa or .git.
-func globMayProtect(cs []string) bool {
+func globMayProtect(cs []string) bool { return globMayBe(cs, patternMayBeProtected) }
+
+// globMayBe reports whether test holds for some reading of cs, read as
+// globMayProtect says. Past eight ** it says yes without asking.
+func globMayBe(cs []string, test func(cs []string) bool) bool {
 	var squeezed []string
 	stars := 0
 	for _, c := range cs {
@@ -1063,18 +1069,18 @@ func globMayProtect(cs []string) bool {
 	if stars > 8 {
 		return true
 	}
-	return mayProtect(squeezed, 0)
+	return mayBe(squeezed, 0, test)
 }
 
-// mayProtect tries each ** in cs from i on as none and as one name.
-func mayProtect(cs []string, i int) bool {
+// mayBe tries each ** in cs from i on as none and as one name.
+func mayBe(cs []string, i int, test func(cs []string) bool) bool {
 	for ; i < len(cs); i++ {
 		if cs[i] == "**" {
 			none := append(append([]string{}, cs[:i]...), cs[i+1:]...)
-			return mayProtect(none, i) || mayProtect(cs, i+1)
+			return mayBe(none, i, test) || mayBe(cs, i+1, test)
 		}
 	}
-	return patternMayBeProtected(cs)
+	return test(cs)
 }
 
 // patternMayBeProtected is patternProtected with each component one that
@@ -1198,6 +1204,9 @@ type anchors struct {
 	// listed, so a file anywhere with a settings file's name may be where one
 	// of them leads, and is protected.
 	settingsUnread bool
+	// secrets lists the existing files a read is refused for, by identity
+	// (anchors.readSecrets), once however many reads ask.
+	secrets func() []secretIdentity
 }
 
 func newAnchors(env PathEnv) *anchors {
@@ -1205,6 +1214,7 @@ func newAnchors(env PathEnv) *anchors {
 		return env.built
 	}
 	a := &anchors{env: env}
+	a.secrets = sync.OnceValue(a.readSecrets)
 	addTree := func(base string, parts ...string) {
 		if base != "" && filepath.IsAbs(base) {
 			a.trees = append(a.trees, filepath.Join(append([]string{base}, parts...)...))

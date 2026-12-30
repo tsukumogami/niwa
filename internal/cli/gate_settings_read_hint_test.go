@@ -9,9 +9,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/gate"
 )
 
-// The edit tools' refusal on a settings file names a read by key, and on
-// another file that can hold a secret says not to print it, as a Bash
-// write's does.
+// The edit tools' refusal on a settings file names a read by key, on an
+// .mcp.json the reads that print names only, and on another file that can hold
+// a secret says not to print it, as a Bash write's does.
 func TestGateHookEditToolReadHint(t *testing.T) {
 	home := gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
@@ -22,8 +22,8 @@ func TestGateHookEditToolReadHint(t *testing.T) {
 		{filepath.Join(inst, "repo", ".claude", "settings.local.json"), "jq keys <file>, then jq '.<key>' <file>, but not env"},
 		{filepath.Join(home, ".claude", "settings.json"), "jq keys <file>, then jq '.<key>' <file>, but not env"},
 		{"~/.claude/settings.json", "jq keys <file>, then jq '.<key>' <file>, but not env"},
-		{filepath.Join(inst, ".mcp.json"), "don't print it whole"},
-		{filepath.Join(inst, ".niwa", "launch-settings.json"), "don't print it whole"},
+		{filepath.Join(inst, ".mcp.json"), "jq keys <file> or jq '.mcpServers | keys' <file>"},
+		{filepath.Join(inst, ".niwa", "launch-settings.json"), "jq keys <file>, then jq '.<key>' <file>, but not env"},
 		{filepath.Join(home, ".config", "niwa", "provider-auth.toml"), "don't print it whole"},
 		{filepath.Join(inst, ".claude", "hooks", "x.sh"), "use cat or jq in a command of its own"},
 	} {

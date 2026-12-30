@@ -28,6 +28,7 @@ func settingsFixture(t *testing.T) (env PathEnv, inst string, files []string) {
 		filepath.Join(env.Home, ".claude", "settings.json"),
 		filepath.Join(env.Home, ".claude", "remote-settings.json"),
 		filepath.Join(env.ClaudeConfigDir, "settings.json"),
+		filepath.Join(inst, ".niwa", "launch-settings.json"),
 	}
 	for _, f := range files {
 		writeFile(t, f, "{}\n")
@@ -77,6 +78,23 @@ func TestSettingsWriteReasonNamesAReadByKey(t *testing.T) {
 	check(`cd "$D" && echo x > .claude/settings.json`, inst)
 }
 
+// A refused write to an .mcp.json names the reads that print names only.
+func TestServersWriteReasonNamesTheNameReads(t *testing.T) {
+	env, inst := protectFixture(t)
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	for _, f := range []string{filepath.Join(inst, ".mcp.json"), filepath.Join(inst, "repo", ".mcp.json")} {
+		writeFile(t, f, "{}\n")
+		for _, c := range []string{"echo x > F", "rm -f F", "cp new F", `python3 -c "print(open('F').read())"`} {
+			cmd := strings.ReplaceAll(c, "F", f)
+			v := decideHookLine(cmd, "/bin/bash", inst, env, b)
+			wantVerdict(t, cmd, v, VerdictDeny, "jq keys <file>", "jq '.mcpServers | keys' <file>", "ask a person")
+			if v.Rule != RuleGateWrite || catWord.MatchString(v.Reason) {
+				t.Errorf("%s: rule %q, reason %s", cmd, v.Rule, v.Reason)
+			}
+		}
+	}
+}
+
 // The other protected files niwa or a person may keep a secret in get a
 // reason that says so and names no command that prints one whole.
 func TestSecretsFileWriteReasonSaysNotToPrintIt(t *testing.T) {
@@ -88,9 +106,6 @@ func TestSecretsFileWriteReasonSaysNotToPrintIt(t *testing.T) {
 		filepath.Join(env.Home, ".claude.json"),
 		filepath.Join(env.ClaudeConfigDir, ".claude.json"),
 		filepath.Join(env.Home, ".config", "gh", "hosts.yml"),
-		filepath.Join(inst, ".mcp.json"),
-		filepath.Join(inst, "repo", ".mcp.json"),
-		filepath.Join(inst, ".niwa", "launch-settings.json"),
 		filepath.Join(env.Home, ".config", "niwa", "provider-auth.toml"),
 		filepath.Join(env.Home, ".config", "niwa", "config.toml"),
 		filepath.Join(env.NiwaConfigDir, "config.toml"),
@@ -132,8 +147,8 @@ func TestOtherProtectedFilesKeepTheirReadHint(t *testing.T) {
 }
 
 // The reads the reason names, taken from its words and run by a shell, pass the
-// gate and print no value of env, whatever keys the file has. An unquoted $schema
-// would be empty to the shell, and jq would print the whole file.
+// gate and print no value of env, whatever keys the file has. $schema is no plain
+// key, so the gate refuses the read of it, and a shell prints nothing for it.
 func TestSettingsReadHintPrintsNoEnvValue(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq isn't installed; the reads the reason names need it")
@@ -158,8 +173,12 @@ func TestSettingsReadHintPrintsNoEnvValue(t *testing.T) {
 			for _, r := range reads {
 				for _, key := range []string{"hooks", "permissions", "$schema"} {
 					cmd := strings.NewReplacer("<key>", key, "<file>", file).Replace(r)
-					if v := decideHookLine(cmd, "/bin/bash", inst, env, b); v.Verdict != VerdictNone {
-						t.Errorf("%s: %s: verdict %q (%s), want none", name, cmd, v.Verdict, v.Reason)
+					want := VerdictNone
+					if strings.Contains(cmd, "$schema") {
+						want = VerdictDeny
+					}
+					if v := decideHookLine(cmd, "/bin/bash", inst, env, b); v.Verdict != want {
+						t.Errorf("%s: %s: verdict %q (%s), want %q", name, cmd, v.Verdict, v.Reason, want)
 					}
 					sh := exec.Command("/bin/sh", "-c", cmd)
 					sh.Env = []string{"PATH=" + os.Getenv("PATH")}

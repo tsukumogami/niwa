@@ -1,8 +1,12 @@
 package gate
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
@@ -31,9 +35,176 @@ const (
 // ("" when the walker lost track of it).
 type secretFileOf func(word shellops.ReadWord, dir string, env PathEnv) secretKind
 
-// secretReadFile is the secretFileOf the gate uses. It is the one place that
-// knows where these files are. It names none yet, so no read is refused.
-func secretReadFile(shellops.ReadWord, string, PathEnv) secretKind { return notSecret }
+// secretReadFile is the secretFileOf the gate uses. A relative word resolves
+// against dir, itself relative to env.Cwd when not absolute, and one whose
+// directory isn't known is matched by its names alone. A glob counts when a
+// path a shell would expand it to is one of these files, and past the
+// expansion bounds, or in a directory that isn't known, when its names could
+// be one's.
+func secretReadFile(word shellops.ReadWord, dir string, env PathEnv) secretKind {
+	if word.Path == "" {
+		return notSecret
+	}
+	switch {
+	case dir == "":
+		env.Cwd = ""
+	case filepath.IsAbs(dir):
+		env.Cwd = dir
+	case env.Cwd != "":
+		env.Cwd = joinRaw(env.Cwd, dir)
+	}
+	if !word.Glob {
+		return secretPath(word.Path, env)
+	}
+	// An unquoted jq filter such as .jobs[].name comes here as a pattern.
+	pattern := closeBrackets(word.Path)
+	if !filepath.IsAbs(pattern) {
+		if !filepath.IsAbs(env.Cwd) {
+			return secretNames(pattern)
+		}
+		pattern = joinRaw(escapeGlob(env.Cwd), pattern)
+	}
+	matches, over := env.expandGlob(pattern, "")
+	if over {
+		return secretNames(pattern)
+	}
+	raw, clean := splitFold(pattern), splitFold(filepath.Clean(pattern))
+	for _, m := range matches {
+		if cs := splitFold(m); !shellMatches(clean, cs) && !shellMatches(raw, cs) {
+			continue
+		}
+		if k := secretPath(m, env); k != notSecret {
+			return k
+		}
+	}
+	return notSecret
+}
+
+// secretPath says which kind of file p is, read as written, with its links
+// resolved and by identity. Of two kinds it is secretServers, which lets less
+// through.
+func secretPath(p string, env PathEnv) secretKind {
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return kindOfReason(secretFile(splitFold(filepath.Clean(p)), nil))
+	}
+	a := newAnchors(env)
+	kind := kindOfReason(secretFile(splitFold(written), a))
+	for _, r := range resolved {
+		kind = max(kind, kindOfReason(secretFile(splitFold(r), a)))
+		info, err := os.Stat(r)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		for _, s := range a.secrets() {
+			if os.SameFile(info, s.info) {
+				kind = max(kind, s.kind)
+			}
+		}
+	}
+	return kind
+}
+
+// kindOfReason is the kind of the file SecretFileWrite gives reason for. The
+// files ReasonSecretsFile stands for can be read.
+func kindOfReason(reason string) secretKind {
+	switch reason {
+	case ReasonSettingsFile:
+		return secretSettings
+	case ReasonServersFile:
+		return secretServers
+	}
+	return notSecret
+}
+
+// secretIdentity is one existing file a read is refused for.
+type secretIdentity struct {
+	info os.FileInfo
+	kind secretKind
+}
+
+// readSecrets lists the files a read is refused for that exist at the instance
+// and the workspace root and in Claude Code's user directories.
+func (a *anchors) readSecrets() []secretIdentity {
+	var out []secretIdentity
+	add := func(p string, kind secretKind) {
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+			out = append(out, secretIdentity{info, kind})
+		}
+	}
+	dirs := slices.Clone(a.settingsDirs)
+	for _, base := range []string{a.env.Instance, a.env.WorkspaceRoot, a.env.Home, a.env.AccountHome} {
+		if filepath.IsAbs(base) {
+			dirs = append(dirs, filepath.Join(base, ".claude"))
+		}
+	}
+	for _, d := range dirs {
+		found, _ := settingsFiles(d)
+		for _, f := range found {
+			add(f, secretSettings)
+		}
+	}
+	for _, base := range []string{a.env.Instance, a.env.WorkspaceRoot} {
+		if filepath.IsAbs(base) {
+			add(filepath.Join(base, ".niwa", "launch-settings.json"), secretSettings)
+			add(filepath.Join(base, ".mcp.json"), secretServers)
+		}
+	}
+	return out
+}
+
+// secretNames says which kind of file the pattern could name, by names alone.
+func secretNames(pattern string) secretKind {
+	cs := splitFold(filepath.Clean(pattern))
+	switch {
+	case globMayBe(cs, func(cs []string) bool { return len(cs) > 0 && couldBe(cs[len(cs)-1], fMCP) }):
+		return secretServers
+	case globMayBe(cs, func(cs []string) bool {
+		if len(cs) < 2 {
+			return false
+		}
+		parent, name := cs[len(cs)-2], cs[len(cs)-1]
+		return couldBe(parent, fNiwa) && couldBe(name, fLaunchSettings) ||
+			couldBe(parent, fClaude) && (isSettings(name) || couldBe(name, fSettings+fJSON) ||
+				couldBe(name, foldKey("settings.local.json")) || couldBe(name, fRemoteSettings))
+	}):
+		return secretSettings
+	}
+	return notSecret
+}
+
+// shellMatches reports whether a shell expands the folded pattern to the
+// folded path. expandGlob also gives names starting with a dot, which a shell
+// leaves out unless the pattern's own component starts with one: cat * doesn't
+// print .mcp.json.
+func shellMatches(pattern, path []string) bool {
+	at := make([]bool, len(path)+1)
+	at[0] = true
+	for _, c := range pattern {
+		if c == "." || c == "" {
+			continue
+		}
+		next := make([]bool, len(path)+1)
+		dotted := strings.HasPrefix(c, ".") || strings.HasPrefix(c, `\.`)
+		for i := range at {
+			switch {
+			case c == "**" || c == "***":
+				next[i] = next[i] || at[i]
+				if next[i] && i < len(path) && !strings.HasPrefix(path[i], ".") {
+					next[i+1] = true
+				}
+			case !at[i] || i == len(path):
+			case !hasGlob(c):
+				next[i+1] = unescapeGlob(c) == path[i]
+			case dotted || !strings.HasPrefix(path[i], "."):
+				ok, err := filepath.Match(shellops.GoPattern(c), path[i])
+				next[i+1] = ok || err != nil
+			}
+		}
+		at = next
+	}
+	return at[len(path)]
+}
 
 // plainKey is a jq filter that prints one key: .hooks.
 var plainKey = regexp.MustCompile(`^\.[A-Za-z_][A-Za-z0-9_]*$`)
@@ -69,6 +240,13 @@ func SecretReads(res shellops.Result, env PathEnv) []shellops.Operation {
 func secretReads(res shellops.Result, env PathEnv, fileOf secretFileOf) []shellops.Operation {
 	for _, cmd := range slices.Concat(res.Commands, res.Reads) {
 		for _, w := range shellops.ReadWords(cmd) {
+			if env.globs == nil {
+				// Shared by every read of the line, so its work is bounded
+				// however many globs it has.
+				env.built = newAnchors(env)
+				env.globs = newGlobReader()
+				env.globs.maxCost = maxPatternCost
+			}
 			if k := fileOf(w, cmd.Dir, env); k != notSecret && !allowedRead(cmd, k) {
 				return []shellops.Operation{secretReadOp(k, w.Path, cmd.Dir, cmd.Via, env)}
 			}
@@ -78,16 +256,21 @@ func secretReads(res shellops.Result, env PathEnv, fileOf secretFileOf) []shello
 }
 
 // SecretFileRead is SecretReads for a tool that prints the file at p whole.
-// A path starting with ~ is checked expanded and as given.
+// A path starting with ~ is checked expanded and as given, and one with space
+// around it also without, U+FEFF included: a tool written in JavaScript may
+// trim that.
 func SecretFileRead(p string, env PathEnv) []shellops.Operation {
 	return secretFileRead(p, env, secretReadFile)
 }
 
 func secretFileRead(p string, env PathEnv, fileOf secretFileOf) []shellops.Operation {
-	words := []string{p}
-	if expanded, known := ExpandTilde(p, env); known && expanded != p {
-		words = append(words, expanded)
+	words := []string{p, strings.TrimFunc(p, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })}
+	for _, w := range words {
+		if expanded, known := ExpandTilde(w, env); known {
+			words = append(words, expanded)
+		}
 	}
+	env.built = newAnchors(env)
 	for _, w := range words {
 		if k := fileOf(shellops.ReadWord{Path: w}, env.Cwd, env); k != notSecret {
 			return []shellops.Operation{secretReadOp(k, p, "", "", env)}

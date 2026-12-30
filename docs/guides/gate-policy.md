@@ -2767,6 +2767,12 @@ about the file (`ls`, `test`, `wc`, `stat`) isn't. The reason names the reads
 that pass for that kind of file. `niwa gate explain` shows it as
 `settings-read` or `servers-read`.
 
+The file is known by its path, whatever the case of its letters, and through a
+symlink that leads to it. A pattern is judged by what a shell expands it to, so
+`cat .claude/*` is refused where a settings file is in the folder. When the
+line's folder isn't known, or the pattern matches more than the gate looks
+through, the names alone decide.
+
 A Read call is judged by its `file_path` in the same way, and since the tool
 prints the file, it's always refused for these. This acts only where the
 workspace registers the gate's hook for Read. A hook registered for Bash and

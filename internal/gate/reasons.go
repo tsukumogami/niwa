@@ -118,8 +118,8 @@ const (
 	// Code's sessions directory, so its reason names those records.
 	ReasonSessionRecords = "session-records"
 	// ReasonSettingsFile marks a gate-write whose target is one of Claude
-	// Code's settings files (SecretFileWrite), so its reason names a read
-	// that leaves env out.
+	// Code's settings files or niwa's launch settings (SecretFileWrite), so its
+	// reason names a read that leaves env out.
 	ReasonSettingsFile = "settings-file"
 	// ReasonSecretsFile marks a gate-write whose target is another protected
 	// file that can hold a secret (SecretFileWrite), so its reason says not
@@ -134,10 +134,11 @@ const (
 const (
 	reasonGateWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use cat or jq in a command of its own; to change it, ask a person to do it from a terminal"
 	// reasonSettingsWrite is reasonGateWrite for one of Claude Code's settings
-	// files. niwa writes the values a session gets, secrets among them, into
-	// env there, so the read it names lists the keys and prints one. The quotes
-	// keep a shell from emptying a key such as $schema, which would leave jq
-	// printing the whole file.
+	// files, or niwa's launch settings. niwa writes the values a session gets,
+	// secrets among them, into env there, so the read it names lists the keys
+	// and prints one. Only a plain key passes (plainKey): a read of $schema is
+	// refused, and the quotes keep a shell from emptying that name before the
+	// gate sees it.
 	reasonSettingsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use jq keys <file>, then jq '.<key>' <file>, but not env (secrets); to change it, ask a person to do it from a terminal"
 	// reasonSecretsWrite is reasonGateWrite for the other protected files that
 	// can hold a secret. They have no one form, so it names no command.
