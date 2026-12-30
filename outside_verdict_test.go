@@ -167,7 +167,7 @@ func TestOutsideProgramVerdictBesideADamagedRecord(t *testing.T) {
 		got, fields, _ := p.asked(t, "-verdict", s.Dir)
 		sameVerdict(t, got.stdout, p.verdict(t, s).stdout)
 		if !strings.Contains(fields, "\nanswer could-not-check\n") || !strings.Contains(fields, filepath.Base(record)) {
-			t.Errorf("%s: the fields are\n%s\nwant could-not-check, naming %s", s.Instance, fields, filepath.Base(record))
+			t.Errorf("%s: niwa judges the instance by the other one alone, or doesn't name the damaged record: the fields are\n%s\nwant could-not-check, naming %s", s.Instance, fields, filepath.Base(record))
 		}
 	}
 }

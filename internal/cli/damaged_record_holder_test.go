@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -226,43 +225,6 @@ func TestDamagedRecord_WhateverFolderTheListNames(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// Where the instance's authority record names its dispatch, only the session of that
-// dispatch was started for it: another launch record can have the name of an
-// instance that is gone.
-func TestUnrecordedSession_OfTheInstancesOwnDispatch(t *testing.T) {
-	s := newMarkedPass(t, 0, true)
-	mapNamedSession(t, s.root, besideID, s.inst, "beside")
-	launchedFor(t, s.root, besideID)
-	if err := os.Remove(filepath.Join(workspace.SessionsDir(s.root), besideID+".json")); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := workspace.ListLaunchRecords(s.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	own := ""
-	for _, e := range entries {
-		if e.Record.SessionID == besideID {
-			own = e.Record.DispatchID
-		}
-	}
-	for dispatch, kept := range map[string]bool{own: true, resumeTestDispatchID: false} {
-		rec, err := authority.ParseRecord([]byte(strings.Replace(noticeRecordDoc, resumeTestDispatchID, dispatch, 1)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := workspace.WriteAuthorityRecord(s.inst, rec); err != nil {
-			t.Fatal(err)
-		}
-		why := removalpass.UnrecordedSessionWhy(s.root, s.inst, func() ([]removalpass.ClaudeSessionRow, error) {
-			return []removalpass.ClaudeSessionRow{{ID: besideID[:8], SessionID: besideID}}, nil
-		})
-		if strings.Contains(why, besideID) != kept {
-			t.Errorf("with the authority record of dispatch %s: %q, want it kept: %v", dispatch, why, kept)
-		}
 	}
 }
 

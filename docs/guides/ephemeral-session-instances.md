@@ -333,6 +333,10 @@ works in. The launch record still has the old name then, and another instance ca
 have that name by now. Write the name the session's own instance has today, in
 `instance_name` and in `instance_path`.
 
+When the session's instance is gone too, repair the record the same way, with the
+name the instance had. Once the session is gone, the next automatic pass runs the
+workspace's `[session.on_reap]` command for it and then deletes the record.
+
 Don't guess a value. A record with the wrong `instance_path` names another
 instance, and the one its session does use reads as free: the next command
 removes it if nothing else keeps it. When you can't find the right values, leave
@@ -348,6 +352,9 @@ This is for a session nobody needs any more. In this order:
    unsure.
 2. Stop the session and remove it in Claude Code's agent view.
 3. Move the file out of `.niwa/sessions`, to a directory outside the workspace.
+
+With the file gone, the workspace's `[session.on_reap]` command never runs for that
+session. When the command has something to close for it, repair the file instead.
 
 Moving the file first is the mistake to avoid: with the file gone, the instance
 reads as one that session doesn't use, and the next command removes it if nothing
