@@ -1475,7 +1475,8 @@ controlling terminal, the same prompt `niwa retire --override-not-over`
 uses, and goes on only once you type it; a code that doesn't match, or no
 terminal to ask on, refuses and writes nothing. Above the code it says how to
 switch acting off again. A person isn't asked for a code for an arm the
-record or the flag would refuse anyway. On success it writes `~/.niwa/observer/armed`, 0600 in the 0700 observer directory and
+record or the flag would refuse anyway. On success it writes
+`~/.niwa/observer/armed`, 0600 in the 0700 observer directory and
 renamed into place, with schema `niwa.observe.armed/v1`: `armed_at`, the
 summary that passed, `guard_ack` and `armed_by`, who armed the host: the
 operating-system `user` who ran `arm`, niwa's configured `principal`, when
