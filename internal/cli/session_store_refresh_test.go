@@ -573,7 +573,6 @@ func TestSelection_NoConfigFolder(t *testing.T) {
 			_, _, err := removalpass.SelectBackstopTargets(root, jobs, time.Now(), idleGraceWarning)
 			return err
 		},
-		"sessions by instance": func(root, _ string) error { _, err := removalpass.SessionIDsByInstance(root); return err },
 		"an instance's owners": func(root, _ string) error {
 			_, err := owningClaudeMappings(root, []string{filepath.Join(root, freeUnit)})
 			return err

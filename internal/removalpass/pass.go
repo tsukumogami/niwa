@@ -188,6 +188,10 @@ type PassResult struct {
 	// backstop, kept, or not reached. Each stopped unit the over question
 	// covered carries that result too, merged in by instance.
 	Outcomes []UnitOutcome
+	// StoreUnread is each instance that stayed because a reading of the
+	// workspace's session records failed while the pass ran. A caller that
+	// reports the pass says so, since such a pass isn't a clean one.
+	StoreUnread map[string]bool
 }
 
 // Run is the one pass every removal niwa makes on its own runs through.
@@ -227,7 +231,7 @@ type PassResult struct {
 // What a pass prints and warns goes to scope.Out and scope.Grace, never to a
 // stream of the process, so two passes at once each keep their own.
 func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassScope) (PassResult, error) {
-	var res PassResult
+	res := PassResult{StoreUnread: map[string]bool{}}
 	if mode != PassActAll && mode != PassVerdictOnly {
 		return res, fmt.Errorf("unknown pass mode %d", mode)
 	}
@@ -343,7 +347,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, verdictOnly: verdictOnly, Cfg: cfg, CfgErr: cfgErr, LockHolder: "reap", LockHeld: verdictOnly && scope.LockHeld, Out: scope.Out, Grace: scope.Grace, open: open}
+	a := &PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, verdictOnly: verdictOnly, Cfg: cfg, CfgErr: cfgErr, LockHolder: "reap", LockHeld: verdictOnly && scope.LockHeld, Out: scope.Out, Grace: scope.Grace, open: open, StoreUnread: res.StoreUnread}
 	defer a.Close()
 	if verdictOnly {
 		a.LockHolder = "reap --verdict-only"
@@ -449,13 +453,6 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		gate := NewRemovalGate(workspaceRoot, RemoveStepReap, scope.Out)
 		gate.Deadline = deadline
 		steps = UnitSteps{Gate: gate, OnReap: onReap, TellsEnded: true}
-		if gate.Active() {
-			ids, err := SessionIDsByInstance(workspaceRoot)
-			if err != nil {
-				return res, err
-			}
-			steps.SessionIDs = ids
-		}
 		a.trim = a.newTrimStep(deadline)
 	}
 	for i, t := range targets {

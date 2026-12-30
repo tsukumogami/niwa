@@ -164,6 +164,10 @@ the pre-removal command with NIWA_REMOVE_STEP=trim, and none runs while a
 root niwa apply holds the workspace's apply lock. trim = false turns it off.
 The count line on stderr says how many trees were trimmed.
 
+When the workspace's session records can't be read, reap keeps every instance
+it can't judge without them. It then exits 1, and if it had begun on the
+instances, its last line says how many stayed because of it.
+
 reap runs on demand and is also invoked opportunistically at the start of
 niwa create, niwa dispatch, and niwa watch so session fan-out self-bounds.
 
@@ -300,7 +304,12 @@ func runReap(cmd *cobra.Command, args []string) error {
 
 	res, err := reapWorkspacePass(class.WorkspaceRoot, time.Now())
 	if err != nil {
-		return err
+		if len(res.StoreUnread) == 0 {
+			return err
+		}
+		// The pass got as far as keeping units before it ended, so its counts
+		// are printed, and the error below is the last line.
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: the reap stopped early: %s\n", removal.ScrubEvidence(err.Error(), removalpass.GateReasonMax))
 	}
 	if res.SettingsInvalid {
 		// The pass printed why and judged no unit. Nothing was found, so
@@ -322,6 +331,9 @@ func runReap(cmd *cobra.Command, args []string) error {
 	// The pass's counts, with what the unit records say is stopped and not
 	// retired: one line on standard error, every run.
 	fmt.Fprintln(cmd.ErrOrStderr(), countPass(class.WorkspaceRoot, res).reapLine())
+	if n := len(res.StoreUnread); n > 0 {
+		return errors.New(passCounts{StoreUnread: n}.unreadText())
+	}
 	if m := sweepHookWorktrees(class.WorkspaceRoot, defaultJobsDir(), time.Now(), cmd.ErrOrStderr()); m > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Removed %d unchanged worktree(s) whose session has ended\n", m)
 	}

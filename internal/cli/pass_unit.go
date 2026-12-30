@@ -44,13 +44,16 @@ type passCounts struct {
 	KeptSetWarning string
 	// NotReached counts the units the pass didn't reach or was cut short in.
 	NotReached int
+	// StoreUnread counts the instances that stayed because the workspace's
+	// session records couldn't be read while the pass ran.
+	StoreUnread int
 }
 
 // countPass gathers the counts for the pass res over the workspace at root:
 // the stopped units from the unit records as the pass left them, the rest
 // from res.
 func countPass(workspaceRoot string, res removalpass.PassResult) passCounts {
-	c := passCounts{Reaped: res.Reaped, Trimmed: res.Trimmed}
+	c := passCounts{Reaped: res.Reaped, Trimmed: res.Trimmed, StoreUnread: len(res.StoreUnread)}
 	kept := map[string]string{}
 	for _, k := range res.Kept {
 		if kept[k.Name] != clidoc.AnswerHeld {
@@ -111,7 +114,19 @@ func (c passCounts) tail() string {
 // dispatchLine is the line each dispatch prints after its opportunistic
 // pass.
 func (c passCounts) dispatchLine() string {
-	return "niwa: " + c.tail() + c.warningLine()
+	line := "niwa: " + c.tail() + c.warningLine()
+	if c.StoreUnread > 0 {
+		line += "\nniwa: warning: " + c.unreadText()
+	}
+	return line
+}
+
+// unreadText says that the session records couldn't be read and how many
+// instances stayed because of it: the last line of a dispatch's pass, and the
+// error niwa reap ends with.
+func (c passCounts) unreadText() string {
+	return fmt.Sprintf("the workspace's session records couldn't be read, so %d %s stayed that might have gone; run niwa reap once .niwa/sessions can be read again",
+		c.StoreUnread, plural(c.StoreUnread, "instance", "instances"))
 }
 
 // warningLine is the kept set's size warning as a line of its own, with

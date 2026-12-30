@@ -4,7 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -31,9 +31,6 @@ type stoppedUnit struct {
 	InstancePath string
 	SessionID    string
 	Mapping      workspace.SessionMapping
-	// Sessions are every mapped session id naming the instance, for
-	// NIWA_SESSION_IDS and the mark's basis.
-	Sessions []string
 	// LastActivity is the later of the job's state.json and the session
 	// transcript's modification times; zero when neither could be read.
 	LastActivity time.Time
@@ -111,11 +108,9 @@ func SelectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 		return nil, err
 	}
 	byPath := make(map[string]workspace.SessionMapping, len(mappings))
-	ids := map[string][]string{}
 	for _, m := range mappings {
 		if m.InstancePath != "" {
 			byPath[m.InstancePath] = m
-			ids[m.InstancePath] = append(ids[m.InstancePath], m.SessionID)
 		}
 	}
 	home := enginebase.HomeDir()
@@ -138,14 +133,11 @@ func SelectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 		if !ok || js.State == "working" || js.Tempo == "active" {
 			continue
 		}
-		sessions := append([]string(nil), ids[rec.Path]...)
-		sort.Strings(sessions)
 		units = append(units, stoppedUnit{
 			Name:         reapTargetName(ReapTarget{InstancePath: rec.Path, Mapping: m}),
 			InstancePath: rec.Path,
 			SessionID:    m.SessionID,
 			Mapping:      m,
-			Sessions:     sessions,
 			LastActivity: StoppedActivity(jobsDir, home, rec.Path, m.SessionID),
 		})
 	}
@@ -221,6 +213,7 @@ func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
 	// session holds is asked all the same, and the rule keeps it after.
 	facts, read := UnitSessionFactsFunc(a.Ctx, a.Root, u.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
+		a.storeFailed(u.InstancePath)
 		rec.Skipped, rec.Reach = "its sessions' facts could not be read", ReachCut
 		if a.Ctx.Err() != nil {
 			rec.Skipped = "the pass's time ran out"
@@ -255,7 +248,14 @@ func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
 		return rec
 	}
 
-	r := seam.Act(a.Ctx, u.InstancePath, u.Sessions)
+	// The ids are for NIWA_SESSION_IDS and the mark's basis.
+	ids, why := a.commandSessionIDs(u.InstancePath)
+	if why.Reason != "" {
+		rec.Skipped = why.Reason
+		return rec
+	}
+	slices.Sort(ids)
+	r := seam.Act(a.Ctx, u.InstancePath, ids)
 	if r.AskedAt.IsZero() {
 		// The pass's time ran out before the command could run: nothing was
 		// asked.

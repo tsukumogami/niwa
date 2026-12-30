@@ -277,8 +277,8 @@ session record 11111111-2222-4333-8444-555555555555.json is damaged and may name
 | `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
 | `niwa watch discard` | Keeps the review. |
 
-`niwa watch` itself doesn't ask this question when it removes a finished
-review's instance: it goes by its own staged record, which names the instance.
+A `niwa watch` pass keeps a finished review's instance too, though its own staged
+record names it.
 
 A session record that is missing altogether can hide a session too. When a launch
 record names the instance and Claude Code still lists its session, the same
@@ -315,6 +315,8 @@ Restore the file's permissions, or write these fields again:
 | `instance_name` | The session's launch record: the file in `.niwa-launch/` whose `session_id` is this session's has an `instance_name`. A session the start hook made an instance for has no launch record: its instance is named `<config>-<first 8 characters of the session id>`, where `<config>` is the workspace's name. |
 | `instance_path` | The workspace root followed by that name. |
 | `ephemeral` | `true` for an instance niwa made for the session. Without it no pass ever removes the instance. |
+| `handle` | For a Claude Code session, its short id: the name of its folder in Claude Code's `jobs` folder. Without it `niwa retask` refuses the session. |
+| `dispatch_id` | For a session `niwa dispatch` started, the launch record's `dispatch_id`. It's the reap key the on-reap command gets. |
 
 A field the message complains about is corrected, or taken out when it isn't in
 the table; `created` can be left out.
@@ -2199,6 +2201,11 @@ unreadable setting or lacked a secret it lists, or a lock that couldn't be
 taken). A unit with both reads as held. The count line splits the kept units
 the same way, as `kept N (H held, C could not check)`, and counts each unit
 once, including one the before_remove command kept.
+
+When the workspace's session records can't be read, `niwa reap` keeps every
+instance it can't judge without them and exits 1. If it had begun on the
+instances, its last line says so, and how many stayed because of it. A dispatch
+prints the same as a warning after its own line.
 
 `niwa reap --verdict-only` shows each tree the trim would remove on a
 `trim:` line, and each it would keep on a `build tree kept:` line with why;

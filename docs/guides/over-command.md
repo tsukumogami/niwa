@@ -80,6 +80,10 @@ A session keep (an interactive mode, a wait record, a person's recent turn)
 doesn't stop the question. The unit is asked all the same, and the rule keeps
 it afterwards.
 
+A unit isn't asked either while the workspace's session records can't be read,
+or while a damaged one may name it: the command would get an incomplete
+`NIWA_SESSION_IDS`. The unit stays, and no mark is written.
+
 Each other stopped unit is asked at every pass, so a command that answers not
 over or unknown is asked again next time. A yes is never asked again: once the
 mark is in place the unit carries a valid mark and is skipped. If later work

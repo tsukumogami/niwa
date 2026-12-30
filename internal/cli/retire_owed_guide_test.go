@@ -67,7 +67,7 @@ func TestRetire_SeesTheWatchersWakeInEveryState(t *testing.T) {
 // followed with both commands. A row names what the guide says for it.
 func TestRetire_TheGuidesCommandsForAnOwedWakeWork(t *testing.T) {
 	const (
-		byRetaskRow = "| that session, stopped, and no other in the instance | `niwa retask <session-id> <prompt>` |"
+		byRetaskRow = "| that session, stopped or idle, and no other in the instance | `niwa retask <session-id> <prompt>` |"
 		byResumeRow = "| not that session, and no other running in the instance | `niwa resume <session-id> <prompt>` |"
 		beside      = "| that session and another one in the instance | neither, while the other is listed |"
 		runs        = "| not that session, but another one running in the instance | neither, while the other runs |"
@@ -80,6 +80,7 @@ func TestRetire_TheGuidesCommandsForAnOwedWakeWork(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		listed         bool // the session given to retire
+		idle           bool // and running, with nothing to do
 		other          bool // the other one is listed
 		alive          bool // and running
 		owed           string
@@ -87,6 +88,7 @@ func TestRetire_TheGuidesCommandsForAnOwedWakeWork(t *testing.T) {
 		resume, retask string // what each refusal says, "" for a command that works
 	}{
 		{name: "only that session", listed: true, owed: resumeTestSessionID, row: byRetaskRow, resume: "niwa retask"},
+		{name: "only that session, idle", listed: true, idle: true, owed: resumeTestSessionID, row: byRetaskRow, resume: "niwa retask"},
 		{name: "none", owed: resumeTestSessionID, row: byResumeRow, retask: "job-entry-gone"},
 		{name: "only the other, stopped", other: true, owed: resumeTestSessionID, row: byResumeRow, retask: "job-entry-gone"},
 		{name: "both, the other stopped", listed: true, other: true, owed: resumeTestSessionID, row: beside,
@@ -104,7 +106,9 @@ func TestRetire_TheGuidesCommandsForAnOwedWakeWork(t *testing.T) {
 				t.Errorf("the guide doesn't say %q", tc.row)
 			}
 			rf := newRetaskFixture(t, func(f *retaskFixture, s *retaskSetup) {
-				stoppedWorker(f, s)
+				if !tc.idle {
+					stoppedWorker(f, s)
+				}
 				if !tc.listed {
 					s.Session = nil
 				}

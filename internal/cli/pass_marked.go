@@ -67,23 +67,20 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 		return res, fmt.Errorf("no ephemeral session mapping names %s", filepath.Base(instancePath))
 	}
 	now := time.Now()
-	a := &removalpass.PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, Cfg: cfg, CfgErr: cfgErr, LockHolder: step, LockHeld: lockHeld, Out: reapStderr, Grace: idleGraceWarning}
+	a := &removalpass.PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, Cfg: cfg, CfgErr: cfgErr, LockHolder: step, LockHeld: lockHeld, Out: reapStderr, Grace: idleGraceWarning, StoreUnread: map[string]bool{}}
 	defer a.Close()
 	a.Setup(ctx, []string{instancePath})
 	gate := removalpass.NewRemovalGate(workspaceRoot, step, reapStderr)
 	steps := removalpass.UnitSteps{Gate: gate, OnReap: removalpass.NewOnReapStep(workspaceRoot, reapStderr), TellsEnded: true, ByName: true}
-	if gate.Active() {
-		ids, err := removalpass.SessionIDsByInstance(workspaceRoot)
-		if err != nil {
-			return res, err
-		}
-		steps.SessionIDs = ids
-	}
 	u := removalpass.PassUnit{ReapTarget: removalpass.ReapTarget{SessionID: m.SessionID, InstancePath: instancePath, Agent: m.Agent, Mapping: m}}
 	take := a.TakeUnit(u, steps)
 	// A unit kept on the way gets its record, as a pass's would.
 	a.RecordUnit(take.Outcome)
 	res.Removed = take.Reaped
 	res.Outcome = take.Outcome
+	if len(a.StoreUnread) > 0 && !take.Reaped {
+		// A failed reading says nothing about the unit, so it is no keep.
+		return res, errors.New(take.Outcome.Reason)
+	}
 	return res, nil
 }

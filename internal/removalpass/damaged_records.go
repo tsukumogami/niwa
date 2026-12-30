@@ -210,6 +210,12 @@ func damagedWhy(mappings []workspace.SessionMapping, unread []error, instancePat
 	if len(recs) == 0 {
 		return ""
 	}
+	return damagedReason(recs, here, instancePath, anywhere)
+}
+
+// damagedReason words what damagedFor found for the instance at instancePath, at
+// least one record.
+func damagedReason(recs []*workspace.UnreadRecordError, here bool, instancePath, anywhere string) string {
 	if here {
 		return damagedStep(recs, " and may name this instance")
 	}

@@ -90,11 +90,12 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		unreadRecords []error
 		storeErr      error
 	)
-	damaged, unasked := map[string]string{}, map[string]bool{}
+	damaged, damagedWhys, unasked := map[string]string{}, map[string]string{}, map[string]bool{}
 	mappings, unreadRecords, storeErr = workspace.ReadSessionStore(workspaceRoot)
 	for _, d := range instanceDirs {
-		if recs, _ := damagedFor(mappings, unreadRecords, d); len(recs) > 0 {
-			damaged[filepath.Clean(d)] = damagedFile(recs[0])
+		if recs, here := damagedFor(mappings, unreadRecords, d); len(recs) > 0 {
+			dir := filepath.Clean(d)
+			damaged[dir], damagedWhys[dir] = damagedFile(recs[0]), damagedReason(recs, here, dir, anywhereByHand)
 		}
 	}
 	if r.List != nil {
@@ -113,27 +114,28 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	gate.Deadline, gate.ctx = r.deadline, r.ctx
 	if gate.Active() {
 		ids := map[string][]string{}
-		byPath, idsErr := SessionIDsByInstance(workspaceRoot)
-		for path, sids := range byPath {
+		for path, sids := range SessionIDsByInstance(mappings) {
 			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
 		}
 		processes := sync.OnceValue(r.Processes)
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			if idsErr != nil && gate.CfgErr == nil {
+			if storeErr != nil && gate.CfgErr == nil {
 				// The command is told an instance's sessions, so it isn't asked
 				// while niwa doesn't know them. With its declaration unread it
 				// isn't started either, and the gate says why and what to do.
-				items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: "the instance's sessions couldn't be read: " + idsErr.Error(), Answer: clidoc.AnswerCouldNotCheck})
+				items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: "the instance's sessions couldn't be read: " + storeErr.Error(), Answer: clidoc.AnswerCouldNotCheck})
 				continue
 			}
 			if damaged[dir] != "" && gate.CfgErr == nil {
-				// Nor while a damaged record may hide one of them. The session
-				// item says so already, in a run that has a List.
+				// Nor while a damaged record may hide one of them. A command that
+				// isn't asked hasn't let the instance go, so the record keeps it
+				// where nothing else does: a run without a List has no session
+				// item, and one with a List reads again what the record is of,
+				// which can have changed since.
 				unasked[dir] = true
-				if r.List == nil {
-					// Without one nothing else would keep the instance.
-					items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: UnreadMayName(mappings, unreadRecords, dir), Answer: clidoc.AnswerCouldNotCheck})
+				if len(items[dir]) == 0 {
+					items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: damagedWhys[dir], Answer: clidoc.AnswerCouldNotCheck})
 				}
 				continue
 			}

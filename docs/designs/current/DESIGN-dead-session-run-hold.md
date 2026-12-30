@@ -311,8 +311,7 @@ the workspace holds one, the three commands withhold the bit for every instance.
 can't be placed, or no readable record names the instance. While that holds,
 every command that removes an instance, the automatic reap
 included, keeps it, whatever a readable record says, and doesn't run the gate.
-Two don't keep it: `niwa destroy --force` warns and removes it, and a
-`niwa watch` pass removing a finished review goes by its own staged record.
+`niwa destroy --force` warns and removes it all the same.
 `ListSessionMappings` still skips the records it can't read.
 
 **What a withheld bit says.** A reading that can't say the sessions ended

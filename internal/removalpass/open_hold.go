@@ -62,6 +62,8 @@ type OpenQuestion struct {
 	// recordsGone is GoneReviewHold's: a missing folder of process records is no
 	// reason, and any record that may name another session of Instance is one.
 	recordsGone bool
+	// storeFailed, when set, is called when the session records can't be read.
+	storeFailed func()
 }
 
 // OpenRecords is one read of Claude Code's process records and job entries,
@@ -372,6 +374,9 @@ func unusableRecord(record string, err error) string {
 func (r *recordReader) mappings() {
 	mappings, unread, err := workspace.ReadSessionStore(r.q.Root)
 	if err != nil {
+		if r.q.storeFailed != nil {
+			r.q.storeFailed()
+		}
 		r.mayName("the workspace's session records can't be read: " + removal.ScrubEvidence(err.Error(), 400))
 		return
 	}
