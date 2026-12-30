@@ -1275,6 +1275,10 @@ func displayMode(m string) string {
 	return m
 }
 
+// policyStricter is policyAgainst's answer where current policy is simply the
+// tighter of the two.
+const policyStricter = "which is stricter"
+
 // policyAgainst says how current, the mode current policy gives, stands to a
 // recorded one retask won't keep, in words that follow current's name. mode is
 // what a resume launches with instead (launchplan.ModeAtWake).
@@ -1283,7 +1287,7 @@ func policyAgainst(recorded, current, mode string) string {
 	case current == "dontAsk" && recorded != modecap.Bypass:
 		return "which never asks"
 	case current == mode || current == "" && mode == modecap.Default:
-		return "which is stricter"
+		return policyStricter
 	}
 	return "which niwa can't rank against " + displayMode(recorded)
 }
@@ -1294,8 +1298,12 @@ func resumedModeWhy(recorded, current, mode string, kept bool) string {
 	if kept {
 		return ", since the worker has no recorded mode and Claude Code's own settings could name another"
 	}
+	against := policyAgainst(recorded, current, mode)
+	if against == policyStricter {
+		return fmt.Sprintf(", the mode current policy gives, instead of the recorded %s, which is more permissive", displayMode(recorded))
+	}
 	return fmt.Sprintf(" instead of the recorded %s, because current policy gives %s, %s",
-		displayMode(recorded), displayMode(current), policyAgainst(recorded, current, mode))
+		displayMode(recorded), displayMode(current), against)
 }
 
 // withdrawResumedJob stops and removes the job a resume just started under

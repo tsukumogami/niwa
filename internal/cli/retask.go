@@ -2039,8 +2039,8 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
 	recorded := v.Record.PermissionMode
 	if mode, kept := launchplan.ModeAtWake(recorded, current); !kept {
-		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, %s; a wake keeps the recorded mode, so retask won't wake it. To bring it back in %s, stop it if it's still running (niwa stop %s), save any work in its job directory, since claude rm deletes that directory, take its job out of Claude Code with claude rm %s, then run niwa resume %s <prompt>. If claude rm keeps the job because the worker's worktree is still there, rename the worktree, run claude rm again, and give it its old name back before the resume",
-			displayMode(recorded), displayMode(current), policyAgainst(recorded, current, mode), mode, v.Record.InstanceName, v.ShortID, v.Record.InstanceName)
+		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, %s; a wake keeps the recorded mode, so retask won't wake it. Continue its work with a new dispatch",
+			displayMode(recorded), displayMode(current), policyAgainst(recorded, current, mode))
 	}
 	return r.res, nil
 }

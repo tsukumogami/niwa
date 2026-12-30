@@ -2,6 +2,10 @@ package cli
 
 import (
 	"context"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -116,10 +120,13 @@ func newWakeModeFixture(t *testing.T, recorded, current string) *retaskFixture {
 
 // TestRetask_EveryRecordedModeUnderEveryPolicy: retask wakes the worker, with
 // no flag, exactly where the table says so. Elsewhere it stops nothing and its
-// refusal names both modes, the mode resume uses, and the commands to run.
+// refusal names both modes, says to continue the work with a new dispatch, and
+// names no command.
 func TestRetask_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 	eachWakeMode(t, func(t *testing.T, recorded, current, cell string) {
 		rf := newWakeModeFixture(t, recorded, current)
+		trees := []string{rf.instancePath(), filepath.Join(rf.home, ".claude")}
+		before := treeBytes(t, trees...)
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		if cell == wakeModeWakes {
 			if err != nil {
@@ -129,31 +136,50 @@ func TestRetask_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 			return
 		}
 		msg := assertRefusal(t, err, resumeTestInstance, retaskPolicyTightened)
-		for _, want := range []string{
-			"the worker runs in permission mode " + displayMode(recorded),
-			"current policy gives a new dispatch " + displayMode(current) + ", " + wakeModeRelation(recorded, current) + ";",
-			// The stop comes before the save, so the worker can't write more
-			// after it, and both come before claude rm deletes the directory.
-			"bring it back in " + cell + ", stop it if it's still running (niwa stop " + resumeTestInstance +
-				"), save any work in its job directory, since claude rm deletes that directory, " +
-				"take its job out of Claude Code with claude rm " + retaskTestShort +
-				", then run niwa resume " + resumeTestInstance + " <prompt>",
-			// Why claude rm may keep the job.
-			"rename the worktree, run claude rm again, and give it its old name back",
-		} {
-			if !strings.Contains(msg, want) {
-				t.Errorf("the refusal lacks %q: %s", want, msg)
-			}
+		want := "the worker runs in permission mode " + displayMode(recorded) +
+			" and current policy gives a new dispatch " + displayMode(current) + ", " + wakeModeRelation(recorded, current) +
+			"; a wake keeps the recorded mode, so retask won't wake it. Continue its work with a new dispatch"
+		if !strings.HasSuffix(msg, want) {
+			t.Errorf("the refusal is\n%s\nwant it to end\n%s", msg, want)
 		}
 		rf.assertNoAction(t)
 		rf.assertStoresUnchanged(t)
+		if after := treeBytes(t, trees...); !maps.Equal(before, after) {
+			t.Errorf("the refused retask changed the instance or Claude Code's files:\n before %q\n after  %q", before, after)
+		}
 	})
 }
 
-// TestResume_GivesRetasksWayBackForAListedWorker: resume sends a worker whose
+// treeBytes is every path under the roots, with a file's content.
+func treeBytes(t *testing.T, roots ...string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			out[p] = d.Type().String()
+			if d.Type().IsRegular() {
+				data, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				out[p] += string(data)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// TestResume_GivesRetasksReasonForAListedWorker: resume sends a worker whose
 // job is still listed to retask, except where retask refuses it for its mode.
-// There it passes on retask's reason, with the commands that bring it back.
-func TestResume_GivesRetasksWayBackForAListedWorker(t *testing.T) {
+// There it passes on retask's reason, which says to start a new dispatch.
+func TestResume_GivesRetasksReasonForAListedWorker(t *testing.T) {
 	rf := newWakeModeFixture(t, "auto", "acceptEdits")
 	_, stderr, err := runResumeCmd(t, resumeTestInstance)
 	if err == nil {
@@ -163,9 +189,7 @@ func TestResume_GivesRetasksWayBackForAListedWorker(t *testing.T) {
 		"still lists the job entry of session " + resumeTestSessionID,
 		"niwa retask doesn't take the session as it is now either: ",
 		"the worker runs in permission mode auto and current policy gives a new dispatch acceptEdits",
-		"save any work in its job directory",
-		"claude rm " + retaskTestShort,
-		"niwa resume " + resumeTestInstance + " <prompt>",
+		"Continue its work with a new dispatch",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, err)
@@ -200,9 +224,13 @@ func TestResume_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 			t.Errorf("a line about the mode was printed: %v, want %v\n%s", changed, want != recorded, stderr)
 		}
 		if cell != wakeModeWakes {
-			why := "instead of the recorded " + displayMode(recorded) + ", because current policy gives " +
-				displayMode(current) + ", " + wakeModeRelation(recorded, current)
-			if !strings.Contains(stderr, why) {
+			relation := wakeModeRelation(recorded, current)
+			why := " instead of the recorded " + displayMode(recorded) + ", because current policy gives " +
+				displayMode(current) + ", " + relation
+			if relation == "which is stricter" {
+				why = ", the mode current policy gives, instead of the recorded " + displayMode(recorded) + ", which is more permissive"
+			}
+			if !strings.Contains(stderr, "niwa resume: launching with --permission-mode "+want+why+"\n") {
 				t.Errorf("the line about the mode lacks %q\n%s", why, stderr)
 			}
 		}

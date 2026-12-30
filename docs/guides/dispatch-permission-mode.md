@@ -327,30 +327,8 @@ refuses.
   `auto`, `plan` or `dontAsk`: `default` for `auto`, else policy's own. Under any
   other policy it passes none either.
 
-The refusal names both modes, the mode a resume would use and the commands for
-it. Claude Code still lists the worker's job at that point, and resume doesn't
-start a session that is listed, so the job comes out first.
-
-If the worker is still running, stop it, so that it writes nothing more:
-
-```
-niwa stop <instance>
-```
-
-Then save its work. `claude rm` deletes the worker's job directory,
-`jobs/<short id>/` in Claude Code's configuration directory (`~/.claude` unless
-you moved it), and doesn't look for unsaved work there. Copy or push anything
-you need from it, then run:
-
-```
-claude rm <short id>
-niwa resume <instance> "<prompt>"
-```
-
-Claude Code keeps the job while the worktree it recorded for the session is still
-there, and `niwa resume` then refuses because the job is listed. In that case
-rename the worktree, usually `.niwa/worktrees/<repo>-<id>` in the instance, run
-`claude rm` again, and give the worktree its old name back before the resume.
+Retask's refusal names both modes. Continue the worker's work with a new
+dispatch.
 
 A dispatch that narrows a worker to a mode it couldn't be retasked in says so at
 the end of its line.

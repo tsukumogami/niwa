@@ -1,4 +1,4 @@
 exit: 1
 -- stdout --
 -- stderr --
-niwa: error: cannot retask "rs+work-0123abcd": policy-tightened: the worker runs in permission mode bypassPermissions and current policy gives a new dispatch plan, which is stricter; a wake keeps the recorded mode, so retask won't wake it. To bring it back in plan, stop it if it's still running (niwa stop rs+work-0123abcd), save any work in its job directory, since claude rm deletes that directory, take its job out of Claude Code with claude rm 11111111, then run niwa resume rs+work-0123abcd <prompt>. If claude rm keeps the job because the worker's worktree is still there, rename the worktree, run claude rm again, and give it its old name back before the resume
+niwa: error: cannot retask "rs+work-0123abcd": policy-tightened: the worker runs in permission mode bypassPermissions and current policy gives a new dispatch plan, which is stricter; a wake keeps the recorded mode, so retask won't wake it. Continue its work with a new dispatch

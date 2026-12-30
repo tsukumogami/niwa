@@ -43,8 +43,8 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
 
   # The machine gives every dispatch auto mode, so the worker is recorded in it.
   # The wake passes no flag, and the worker goes on in its own session. Once the
-  # machine is set to a mode that doesn't let it keep auto, retask refuses and
-  # names both modes and the way back.
+  # machine is set to a mode that doesn't let it keep auto, retask refuses,
+  # changes nothing, names both modes and says to start a new dispatch.
   @critical
   Scenario: niwa retask wakes a worker dispatched in auto mode
     Given a clean niwa environment
@@ -71,9 +71,9 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     When I retask the worker by instance name with "FOLLOW-UP-TWO"
     Then the exit code is not 0
     And the error output contains "policy-tightened: the worker runs in permission mode auto and current policy gives a new dispatch acceptEdits"
-    And the error output contains "To bring it back in default, stop it if it's still running (niwa stop"
-    And the error output contains "take its job out of Claude Code with claude rm"
+    And the error output contains "so retask won't wake it. Continue its work with a new dispatch"
     And the worker's transcript ends with "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
 
   # A crash of the host leaves every session that ran there listed with no
   # process and a job state that reads failed. Resume sends the caller to
