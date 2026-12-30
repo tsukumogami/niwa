@@ -43,6 +43,8 @@ func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 		read := "cat, jq or git config"
 		if strings.Contains(cmd, "settings.") {
 			read = "use jq keys <file>, then jq .<key> <file>, but not env"
+		} else if strings.Contains(cmd, ".claude.json") {
+			read = "it can hold secrets, so read only the key you need"
 		}
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")

@@ -81,8 +81,12 @@ func TestSettingsWriteReasonNamesAReadByKey(t *testing.T) {
 func TestSecretsFileWriteReasonSaysNotToPrintIt(t *testing.T) {
 	env, inst := protectFixture(t)
 	env.NiwaConfigDir = filepath.Join(filepath.Dir(env.Home), "xdg", "niwa")
+	env.ClaudeConfigDir = filepath.Join(filepath.Dir(env.Home), "claude-config")
 	b := bound(authority.Autonomous, authority.PermissionModeNone)
 	for _, f := range []string{
+		filepath.Join(env.Home, ".claude.json"),
+		filepath.Join(env.ClaudeConfigDir, ".claude.json"),
+		filepath.Join(env.Home, ".config", "gh", "hosts.yml"),
 		filepath.Join(inst, ".mcp.json"),
 		filepath.Join(inst, "repo", ".mcp.json"),
 		filepath.Join(inst, ".niwa", "launch-settings.json"),

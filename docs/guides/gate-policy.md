@@ -1582,10 +1582,12 @@ either, as for every protected path.
 
 For one of Claude Code's settings files the reason names a read that leaves
 out `env`, which can hold secrets: `jq keys <file>` lists the keys, and
-`jq .<key> <file>` prints one of them. For the other protected files that can
-hold a secret (any `.mcp.json`, `.niwa/launch-settings.json`, and
-`config.toml` and `provider-auth.toml` in niwa's config directory) it says to
-read only the key you need. `niwa gate explain` shows the operation's reason
+`jq .<key> <file>` prints one of them. For these other files, which can hold a
+secret too, it says to read only the key you need: any `.mcp.json`,
+`.niwa/launch-settings.json`, `config.toml` and `provider-auth.toml` in niwa's
+config directory, Claude Code's `.claude.json`, and gh's configuration
+directory `~/.config/gh`. For a glob the reason follows the one match it
+names, whatever else matches. `niwa gate explain` shows the operation's reason
 as `settings-file` or `secrets-file`.
 
 Removing, renaming or replacing a directory that holds any of these counts as
@@ -2659,7 +2661,8 @@ the name alone counts. Nothing lifts a protected write from interpreter
 code: no role, not even for a repository's own `.niwa/`, and no machine
 setting. The reason names the forms the gate can see instead: read the file
 with `cat`, `jq` or `git config` (one of Claude Code's settings files with
-`jq`, by key), or, for a file a role's entry could name, write
+`jq`, by key; of the other files that can hold a secret, only the key you
+need), or, for a file a role's entry could name, write
 it with the edit tools. Code that
 names only ordinary paths (`json.load(open('package.json'))`, a test
 fixture under `tests/`) gets no verdict from this.

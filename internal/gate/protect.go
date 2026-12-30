@@ -316,8 +316,9 @@ func sameSessionReason(matches []string, env PathEnv) string {
 // settings files (settings*.json or remote-settings.json in a .claude
 // directory or CLAUDE_CONFIG_DIR), ReasonSecretsFile when it is another
 // protected file that can hold a secret: an .mcp.json, the launch settings in
-// a .niwa directory, or the machine config and provider credentials in
-// niwa's config directory. It returns "" otherwise. It is matched as written
+// a .niwa directory, the machine config and provider credentials in niwa's
+// config directory, Claude Code's .claude.json, or gh's configuration
+// directory and what is in it. It returns "" otherwise. It is matched as written
 // and with every symlink resolved; a relative p whose directory isn't known is
 // matched by its names alone, as ProtectedWrite matches it. It only picks the
 // reason: whether p is protected is ProtectedWrite's to say.
@@ -358,6 +359,8 @@ func secretFile(cs []string, a *anchors) string {
 	case name == fMCP, name == fLaunchSettings && parent == fNiwa:
 		return ReasonSecretsFile
 	case (name == fMachineConfig || name == fProviderAuth) && a != nil && in(a.configDirs):
+		return ReasonSecretsFile
+	case a != nil && slices.ContainsFunc(a.secretPaths, func(p string) bool { return within(cs, splitFold(p)) }):
 		return ReasonSecretsFile
 	}
 	return ""
@@ -1172,6 +1175,10 @@ type anchors struct {
 	// credentials are in. They're among trees too; this list only picks the
 	// reason for a file there (SecretFileWrite).
 	configDirs []string
+	// secretPaths are the .claude.json files and gh's configuration
+	// directory. They're among files and trees too; this list, as
+	// configDirs, only picks the reason.
+	secretPaths []string
 	// pathDirs are the PATH directories, where a file named niwa is
 	// protected.
 	pathDirs []string
@@ -1215,6 +1222,11 @@ func newAnchors(env PathEnv) *anchors {
 	for _, d := range []string{filepath.Join(h, ".config", "niwa"), filepath.Join(env.AccountHome, ".config", "niwa"), env.NiwaConfigDir} {
 		if filepath.IsAbs(d) {
 			a.configDirs = append(a.configDirs, d)
+		}
+	}
+	for _, p := range []string{filepath.Join(h, ".config", "gh"), filepath.Join(h, ".claude.json"), filepath.Join(env.ClaudeConfigDir, ".claude.json")} {
+		if filepath.IsAbs(p) {
+			a.secretPaths = append(a.secretPaths, p)
 		}
 	}
 	addTree(h, ".config", "git")
@@ -1324,6 +1336,7 @@ func newAnchors(env PathEnv) *anchors {
 	a.files = withResolved(a.files)
 	a.settingsDirs = withResolved(a.settingsDirs)
 	a.configDirs = withResolved(a.configDirs)
+	a.secretPaths = withResolved(a.secretPaths)
 	a.pathDirs = withResolved(a.pathDirs)
 	return a
 }
