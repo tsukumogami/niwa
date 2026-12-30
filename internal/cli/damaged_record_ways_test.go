@@ -392,6 +392,17 @@ func TestDamagedRecordWays_TheWorkspacesCommands(t *testing.T) {
 		}
 		assertInstancesExist(t, f.root, "test-ws-pass")
 	})
+	// A run that isn't given Claude Code's list has no session reason of its own.
+	t.Run("a look without the list of sessions", func(t *testing.T) {
+		f, log := setup(t)
+		kept := removalpass.PreflightKept(removalpass.PreflightRun{Root: f.root, Dirs: []string{f.inst}, Step: "destroy"})
+		if len(kept) != 1 || kept[0].Instance != f.inst || !strings.Contains(kept[0].Items[0].Reason, besideID+".json is damaged") {
+			t.Errorf("the look doesn't keep the instance for the damaged record: %+v", kept)
+		}
+		if got := gateRuns(t, log); len(got) != 0 {
+			t.Errorf("[session.before_remove] was asked: %q", got)
+		}
+	})
 	for _, force := range []bool{false, true} {
 		t.Run(fmt.Sprintf("destroy, force %v", force), func(t *testing.T) {
 			f, log := setup(t)
@@ -466,7 +477,7 @@ func TestDamagedRecordWays_ThePassSaysItStops(t *testing.T) {
 }
 
 // An instance whose own state file is damaged is named with a way on that works,
-// by retire and by a destroy of the whole workspace too.
+// by retire and by each destroy, with --force too.
 func TestDamagedRecordWays_ADamagedStateFile(t *testing.T) {
 	broken := func(t *testing.T, inst string) string {
 		path := filepath.Join(inst, workspace.StateDir, workspace.StateFile)
@@ -511,4 +522,27 @@ func TestDamagedRecordWays_ADamagedStateFile(t *testing.T) {
 		check(t, inst, fmt.Sprint(stderr, err))
 		assertInstancesExist(t, root, "beta")
 	})
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("destroy by name, force %v", force), func(t *testing.T) {
+			lateTestHome(t)
+			root := destroyTestSetup(t, []string{"alpha", "beta"})
+			installListingFake(t, &listingFake{})
+			inst := filepath.Join(root, "alpha")
+			whole := broken(t, inst)
+			chdirTo(t, root)
+			stderr := quietDestroyCmd()
+			setDestroyFlags(t, force, false, "")
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			if err == nil {
+				t.Error("destroy says it succeeded")
+			}
+			check(t, inst, fmt.Sprint(stderr, err))
+			writeTestFile(t, filepath.Join(inst, workspace.StateDir, workspace.StateFile), whole)
+			if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
+				t.Fatalf("destroy after the repair: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, inst)
+			assertInstancesExist(t, root, "beta")
+		})
+	}
 }

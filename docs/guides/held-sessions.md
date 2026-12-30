@@ -168,7 +168,9 @@ if there are two:
   its ids holds a `pending_wake`, a `dropped_wake` or an `in_flight`. For a session you
   know only by the folder's name, look at every file whose name starts with it. A session
   can go on under a new id, so a file that holds one of the three and is named for an id
-  you can't place may be this session's too.
+  you can't place may be this session's too. A wake for a koto wait isn't in that
+  folder: `niwa wake status` lists those, and a line for one of its ids that says `held`,
+  `claimed` or `sent-unconfirmed` means that the wake may still be owed.
 
 Once an entry is cleared, niwa may take its session for deleted, and a later pass may
 then remove the folders it kept for it. Putting the entry back doesn't bring those back.

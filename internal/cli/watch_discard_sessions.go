@@ -19,7 +19,7 @@ import (
 //   - one mapped to it that Claude Code still lists, stopped;
 //   - a mapping, or a running session, whose path niwa can't resolve and that
 //     may be there;
-//   - a session record that can't be read, when no readable one names it.
+//   - a session record that can't be read and may name it, whatever the others say.
 //
 // It is the reading destroy and the reap make (removalpass.PreflightKept, sessionStep), so
 // discard never removes an instance either would keep for a session. A session

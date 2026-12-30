@@ -13,8 +13,8 @@ import (
 )
 
 // A pass's kept line for a stopped session that Claude Code lists without a job
-// entry sends a person to the agent view, with what to make sure of first. For a
-// session with one it names niwa cleanup.
+// entry sends a person to the agent view, with what to make sure of first. For one
+// whose job entry is there, with no state to read in it, it names niwa cleanup.
 func TestKeptLine_AStoppedSession(t *testing.T) {
 	kept := func(t *testing.T, entry bool) string {
 		f := newCleanupFixture(t)
@@ -27,10 +27,15 @@ func TestKeptLine_AStoppedSession(t *testing.T) {
 		if err := workspace.WriteSessionMapping(f.root, m); err != nil {
 			t.Fatal(err)
 		}
-		if !entry {
-			if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.handle)); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.MkdirAll(filepath.Join(filepath.Dir(f.jobs), "sessions"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		gone := filepath.Join(f.jobs, tgtAlpha.handle)
+		if entry {
+			gone = filepath.Join(gone, "state.json")
+		}
+		if err := os.RemoveAll(gone); err != nil {
+			t.Fatal(err)
 		}
 		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobs, Now: time.Now()})
 		if err != nil {
@@ -56,8 +61,9 @@ func TestKeptLine_AStoppedSession(t *testing.T) {
 		}
 	})
 	t.Run("with one", func(t *testing.T) {
-		if got := kept(t, true); strings.Contains(got, "agent view") {
-			t.Errorf("the kept line sends a person to the agent view: %q", got)
+		got := kept(t, true)
+		if want := "which niwa cleanup " + tgtAlpha.handle + " does"; !strings.Contains(got, want) || strings.Contains(got, "agent view") {
+			t.Errorf("the kept line doesn't say %q, or sends a person to the agent view: %q", want, got)
 		}
 	})
 }

@@ -82,7 +82,7 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 // is left as it is. The same goes for an instance niwa owes a wake, and for one
 // a listed session without a session record was started for: the refusal says how
 // a person ends that one.
-func resetRefused(workspaceRoot, instanceDir string, err error) error {
+func resetRefused(ctx context.Context, workspaceRoot, instanceDir string, err error) error {
 	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || removalpass.UnownedWhy(mappings, unread, instanceDir) != "" {
 		return err
 	}
@@ -90,7 +90,7 @@ func resetRefused(workspaceRoot, instanceDir string, err error) error {
 		return err
 	}
 	if removalpass.UnrecordedSessionWhy(workspaceRoot, instanceDir, func() ([]removalpass.ClaudeSessionRow, error) {
-		return removalpass.ListClaudeSessionsFunc(context.Background())
+		return removalpass.ListClaudeSessionsFunc(ctx)
 	}) != "" {
 		return err
 	}

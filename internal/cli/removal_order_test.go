@@ -806,7 +806,7 @@ func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
 	}
 	inst := filepath.Join(root, "ws+a")
 	refusal := errors.New("nothing was reset")
-	if got := resetRefused(root, inst, refusal).Error(); !strings.Contains(got, "--force") {
+	if got := resetRefused(context.Background(), root, inst, refusal).Error(); !strings.Contains(got, "--force") {
 		t.Fatalf("with every record readable the refusal doesn't name --force: %s", got)
 	}
 
@@ -817,7 +817,7 @@ func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
 	if err := forcedResetRecords(root, inst); err == nil {
 		t.Fatal("a forced reset went on with the session records unread")
 	}
-	if got := resetRefused(root, inst, refusal).Error(); strings.Contains(got, "--force") {
+	if got := resetRefused(context.Background(), root, inst, refusal).Error(); strings.Contains(got, "--force") {
 		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
 	}
 }
@@ -840,7 +840,7 @@ func TestResetRefused_NoForceLineWhileARecordCantBePlaced(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := resetRefused(root, inst, errors.New("nothing was reset")).Error(); strings.Contains(got, "--force") {
+	if got := resetRefused(context.Background(), root, inst, errors.New("nothing was reset")).Error(); strings.Contains(got, "--force") {
 		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
 	}
 }

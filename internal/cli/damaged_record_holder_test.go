@@ -40,7 +40,7 @@ func TestRetire_NamesTheSessionThatHoldsTheInstance(t *testing.T) {
 	stopTarget := "niwa stop --workspace "
 	listed := []removalpass.ClaudeSessionRow{{ID: besideID[:8], SessionID: besideID}}
 	nobody := []string{"another session also uses this instance", "niwa can't tell for certain which one", "its folder is in the instance", "agent view"}
-	unlisted := []string{"another session also uses this instance", "Claude Code doesn't list it", "its folder is in the instance", "clear its job entry ", "niwa owes it no wake", "held-sessions.md"}
+	unlisted := []string{"a session that Claude Code doesn't list also uses this instance (its folder is in the instance)", "clear its job entry ", "niwa owes it no wake", "held-sessions.md"}
 	for _, tc := range []struct {
 		name          string
 		dir           string // the name of the other's job entry, when it isn't its short id
@@ -122,6 +122,9 @@ func TestRetire_NamesTheSessionThatHoldsTheInstance(t *testing.T) {
 				if strings.Contains(err.Error(), n) {
 					t.Errorf("the refusal says %q: %v", n, err)
 				}
+			}
+			if !strings.HasSuffix(err.Error(), "no mark was written; run niwa retire again after that") && tc.reason == cleanupInstanceShared {
+				t.Errorf("the refusal doesn't end with running retire again: %v", err)
 			}
 			f.unmarked(t)
 

@@ -372,7 +372,10 @@ Code has it no more. A stopped one can still be woken or resumed.
 
 `retire` and `cleanup` end one session, so they leave an instance another session
 uses. Stop the other one with `niwa stop <session-id>` if it's running. Once
-neither is needed, a person runs `niwa destroy <name>`.
+neither is needed, a person runs `niwa destroy <name>`. `retire` can't always tell
+which session the other one is, when no session record names it. It then says so and
+gives no id. While niwa owes a session of the instance a wake, or can't tell, `retire`
+says that too: leave the other session's job entry as it is.
 
 ## Teardown
 

@@ -321,7 +321,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 				writeTestFile(t, filepath.Join(f.jobsDir, resumedRunID[:8], "state.json"),
 					fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"working","cwd":%q}`, resumedRunID, f.clone))
 			},
-			wantOf: map[string]string{"cleanup": "rooted", "retire": "Claude Code doesn't list it (its folder is in the instance)", "destroy": "rooted"},
+			wantOf: map[string]string{"cleanup": "rooted", "retire": "a session that Claude Code doesn't list also uses this instance (its folder is in the instance)", "destroy": "rooted"},
 		},
 		{
 			name: "a working session is mapped to it through a symlink",
