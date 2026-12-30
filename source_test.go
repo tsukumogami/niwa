@@ -486,7 +486,7 @@ var sharedParts = map[string]parts{
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
 			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
 			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
-			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
+			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo Profile.Denies ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
 			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
