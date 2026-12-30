@@ -1125,10 +1125,12 @@ first one that couldn't be read, in the order mode, wait record, attempt
 count, person activity, unattributed turn, dialog age. The unattributed turn
 reads as unreadable when the document carries `unattributed_reason`, or a
 `last_unattributed_at` that doesn't parse; a document carrying neither has no
-unattributed turn. Two things the document doesn't settle by itself are
-settled here. An [entry niwa can't count](#uncountable-entries) counts as an
-unattributed turn at the latest time it may have been written, until that is 30
-minutes ago. In a transcript longer than the 8 MiB niwa reads, with no person's
+unattributed turn. Three things the document doesn't settle by itself are
+settled here. An unattributed turn [niwa can't tell from
+another](#doubtful-turns) counts at the latest time it may have been, unless a
+wake is owed (`turn-in-doubt`) or the session's id has changed. An [entry niwa can't
+count](#uncountable-entries) counts as an unattributed turn at the latest time it
+may have been written, until that is 30 minutes ago. In a transcript longer than the 8 MiB niwa reads, with no person's
 turn or permission answer in that part, person activity is unreadable only
 until no turn niwa couldn't reach can be newer than 30 minutes ([the
 rule](#long-transcripts)); after that it counts as read, with nobody there.
@@ -1152,6 +1154,7 @@ session or instance that a program hosting Claude Code holds.
 | `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes, and what a stop's line needs) or the host's act history couldn't be read; the file is left as it is |
 | `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
 | `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn, a human-labelled turn niwa can give to neither a person nor a program, couldn't be read |
+| `turn-in-doubt` | `cant-tell` | the watcher owes the session a wake, and niwa can't tell whether a person was there, because the session's last unattributed turn came within two minutes of a prompt of niwa's, so the wake isn't sent |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
 | `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`) |
 | `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds |
@@ -1558,8 +1561,9 @@ its instance, is refused too, as every command refuses it: the line is
 Just before the stop and again just before the wake, the act reads the
 session's facts once more and refuses with the table's own word when one no
 longer allows it: an unreadable mode, wait record or person activity, an
-unreadable time for the last unattributed turn (`unattributed-unreadable`),
-a session no longer in auto mode, a held session on a question dialog, a
+unreadable time for the last unattributed turn (`unattributed-unreadable`, or
+`turn-in-doubt` where a wake is owed), a session no longer in auto mode, a held
+session on a question dialog, a
 person active within the last 30 minutes, or an unattributed turn or an entry
 niwa can't count within the last 30 minutes (`unattributed-active`). These are
 the facts the pass decides on, read by the same rules. The decision line records the
@@ -2933,30 +2937,50 @@ those turns as the person's: it is held `quiet-period` until 15 minutes after
 that turn, and then goes on. The session's wake count isn't started again, since
 the turn may be niwa's. So such a turn doesn't release `wake-limit` either: a
 person who answers within two minutes of the tenth wake has to type again once
-the two minutes are over. The removal keep and the session watcher don't use
-this rule. The watcher can't tell when a person was last active in such a
-session (`activity-unreadable`), and leaves it alone however much time passes.
+the two minutes are over. The removal keep doesn't use this rule.
 
-When a person answers a permission prompt there, or types again more than two
-minutes after any resume or prompt of niwa's, the watcher knows when they were
-last active. But usually it still can't tell when the last doubtful turn was
-(`unattributed-unreadable`), so it goes on leaving the session alone. To have it
-looked after again, run `niwa retask` too, before or after the person's own turn
-or answer and more than two minutes after any earlier resume or prompt of
-niwa's. niwa then knows its own prompt as the latest doubtful turn, leaves the
-session alone for 30 minutes after it (`unattributed-active`) and 30 minutes
-after the person was last active (`person-active`), and decides as usual from
-then on.
+The session watcher can't tell from such a turn when a person was last active
+(`activity-unreadable`, or `unattributed-unreadable` where niwa's own entries
+claimed every one of those turns), and leaves the session alone however much time
+passes.
+That ends when a person answers a permission prompt there, or types again more
+than two minutes after any resume or prompt of niwa's. It starts again with any
+later turn, niwa's own prompt included, that came within two minutes of a wake no
+resume was recorded with, or that shares those two minutes with another turn,
+since a person may have typed it. Once it has ended, the watcher takes the
+latest of the turns niwa can't tell apart as the last unattributed one. It leaves
+the session alone for 30 minutes after that turn (`unattributed-active`) and 30
+minutes after the person was last active (`person-active`), and then decides as
+usual.
 
-The session stays left alone all the same when, for example, somebody types
-within two minutes after the retask's prompt, or niwa's hook didn't record the
-resume in the session's state file. A session that has gone on under a new id
-stays left alone too when the doubtful turn is in its old transcript: the
-watcher reads both, and nothing written under the new id changes the old one.
+A session whose id has changed can stay left alone after such a turn, whatever is
+typed or answered there later (`activity-unreadable` or
+`unattributed-unreadable`). Its turns are spread over two transcripts, or over
+one that [isn't read any more](#an-id-left), and niwa can't be sure enough there
+that no person was cut off. `niwa retask` still wakes such a session. But if that
+turn was typed under its old id, the watcher goes on leaving it alone afterwards.
+If it stands on a prompt later, answer it or run `niwa retask` again.
 
-When niwa can't read the session's state file, it can't tell its own prompts
-from any typed turn, so the same wait runs from the latest one. The wake is then
-refused for the file ([below](#unusable-state-file)).
+An owed wake isn't sent while niwa can't tell whether a person was there. So
+when the watcher stopped the session and still owes it the wake
+(`pending_wake`), and the last unattributed turn in either transcript is one
+niwa can't tell from another, a person's later turn or answer doesn't get the
+wake sent. The line is `cant-tell` with `turn-in-doubt`, or with
+`activity-unreadable` while niwa can't tell when a person was last active
+either. The session stays stopped, also once the watcher has dropped the wake
+after 24 hours. To get it going again, run `niwa retask`. That wakes the
+session, and the owed wake and any mark it left are gone. In a session that kept
+its id, the watcher then decides as usual once a person has typed or answered a
+prompt there outside the two minutes. That can be before the retask too, as long
+as a resume was recorded with the retask's prompt. Until one does, it's left
+alone.
+
+When niwa can't read the session's state file, no later turn or answer ends the
+doubt, and the watcher leaves the session alone.
+
+The wake pass then can't tell niwa's own prompts from any typed turn, so its 15
+minutes run from the latest one. The wake is then refused for the file
+([below](#unusable-state-file)).
 
 <a id="uncountable-entries"></a>
 **An entry niwa can't count.** The transcript can hold an entry that may be a

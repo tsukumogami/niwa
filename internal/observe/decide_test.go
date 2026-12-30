@@ -70,6 +70,9 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.Facts.LastUnattributedActivity.OK = false
 		}, DecisionCantTell, WhyActivityUnreadable},
 		{"unattributed unreadable", func(in *DecideInput) { in.Facts.LastUnattributedActivity.OK = false }, DecisionCantTell, WhyUnattributedUnreadable},
+		{"an owed wake and a turn in doubt", func(in *DecideInput) {
+			in.Facts.LastUnattributedActivity.OK, in.Facts.TurnInDoubt = false, true
+		}, DecisionCantTell, WhyTurnInDoubt},
 		{"unattributed unreadable on a host that can act", func(in *DecideInput) {
 			in.Facts.LastUnattributedActivity.OK = false
 			in.CanAct = true

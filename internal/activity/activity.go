@@ -549,10 +549,12 @@ const OwnPromptWindow = 30 * time.Second
 // state: a person may have been active as late as then. Zero when nothing says
 // so. Resolve and Unattributed leave it zero; their caller sets it.
 //
-// DoubtAt is what LatestDoubt found beside a person's activity that is an
-// ambiguous claim: when the turn in doubt was. Zero for every other activity.
-// The caller sets it too, and only the wake pass's quiet period reads it. It has
-// nothing to do with Result.Doubts, the lines no label settles.
+// DoubtAt is when the turn in doubt was, beside an activity that is an
+// ambiguous claim: what LatestDoubt found for a person's, and what
+// LatestUnattributedDoubt found for an unattributed one. Zero for every other
+// activity. The caller sets it too, and only the wake pass's quiet period and
+// the observer read it. It has nothing to do with Result.Doubts, the lines no
+// label settles.
 type Activity struct {
 	State   string
 	At      time.Time
@@ -842,6 +844,28 @@ func LatestDoubt(res Result, a Activity, now time.Time, ledger ...Entry) time.Ti
 		i++
 	}
 	return turns[i].at
+}
+
+// LatestUnattributedDoubt is LatestDoubt for u, the latest unattributed turn
+// at now (Unattributed), when that is an ambiguous claim: the time of the last
+// turn from it on that is ambiguous too or that an entry claims. A person may
+// have typed any of them, since an entry whose own prompt never arrived claims
+// what a person types next.
+//
+// ledger has to be the session's own. A caller whose state file can't be read
+// has none, and answers ambiguous-claim for a doubt that no time ends.
+func LatestUnattributedDoubt(res Result, u Activity, now time.Time, ledger ...Entry) time.Time {
+	if u.State != StateUnknown || u.Reason != ReasonAmbiguousClaim {
+		return time.Time{}
+	}
+	turns := candidates(res, now)
+	claimed, ambiguous, _ := claim(turns, ledger)
+	for i := len(turns) - 1; i >= 0; i-- {
+		if claimed[i] || ambiguous[i] {
+			return turns[i].at
+		}
+	}
+	return time.Time{}
 }
 
 // latest is the latest time the entry may have been written, read at now, in a

@@ -309,7 +309,7 @@ func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.T
 	case !f.LastPersonActivity.OK:
 		return refuse(observe.WhyActivityUnreadable)
 	case !f.LastUnattributedActivity.OK:
-		return refuse(observe.WhyUnattributedUnreadable)
+		return refuse(f.UnattributedUnknown())
 	case f.Mode.Value != observe.ModeAuto:
 		return refuse(observe.WhyInteractive)
 	case dialog != nil:
