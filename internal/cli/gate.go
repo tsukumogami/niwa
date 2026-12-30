@@ -1027,8 +1027,9 @@ func (g *gateContext) lineDirLimit() time.Duration {
 }
 
 // takeLimit is the time gate.TakeWrites and then gate.TreeWrites, the last of
-// the readings, may take together: gate.TreeLimit, or less when a tenth of a
-// second wouldn't be left after it for the verdict.
+// the readings with a limit, may take together: gate.TreeLimit, or less when a
+// tenth of a second wouldn't be left after it for gate.SecretReads and the
+// verdict.
 func (g *gateContext) takeLimit() time.Duration {
 	return min(gate.TreeLimit, max(gateWatchdog, gateDeepLimit)-100*time.Millisecond-time.Since(g.started))
 }
@@ -1075,7 +1076,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		looked()
 		// Reads come last, so a line that also writes there keeps the
 		// write's reason.
-		added = append(added, gate.SecretReads(res, env)...)
+		added = append(added, gate.SecretReads(text, opts, res, env)...)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {

@@ -25,7 +25,7 @@ var readers = map[string]readerWords{
 	"dd": {}, "gron": {}, "plutil": {},
 	"jq": {}, "gojq": {}, "jaq": {}, "yq": {},
 	"grep": grepWords, "ggrep": grepWords, "egrep": grepWords, "fgrep": grepWords,
-	"rg": rgWords, "ag": rgWords, "ack": rgWords,
+	"rg": rgWords, "ag": agWords, "ack": ackWords,
 	"sed": sedWords, "gsed": sedWords,
 	"awk": awkWords, "gawk": awkWords, "mawk": awkWords, "nawk": awkWords,
 	ReadRedirect: {},
@@ -37,25 +37,76 @@ type readerWords struct {
 	// program is set for a reader whose first operand is a pattern or a
 	// program, not a file, unless one of the options in given gave it.
 	program bool
-	// given and value are the options that take a value, by their short
-	// letters and long names: given's is the pattern or the program.
-	given, value         string
-	givenLong, valueLong map[string]bool
+	// given, files and value are options that take a value, by their short
+	// letters and long names. given's is the pattern or the program, or a file
+	// that holds it. files' is a file, read like an operand. value's is
+	// neither. The next word is taken as the value for given and value alone.
+	//
+	// An option that takes the next word in only some versions of the program
+	// is left out of value (sed -l, grep --context): the word then stands as
+	// the pattern, and every later one is read as a file.
+	given, files, value             string
+	givenLong, filesLong, valueLong map[string]bool
 }
 
 var (
 	grepWords = readerWords{program: true, given: "ef", givenLong: opts("--regexp", "--file"),
-		value: "ABCDdm", valueLong: opts("--after-context", "--before-context", "--context", "--max-count",
-			"--include", "--exclude", "--exclude-dir", "--exclude-from", "--label", "--binary-files")}
+		files: "f", filesLong: opts("--file"),
+		value: "ABCDdm", valueLong: opts("--after-context", "--before-context", "--max-count",
+			"--include", "--include-dir", "--exclude", "--exclude-dir", "--exclude-from", "--label",
+			"--binary-files", "--devices", "--directories")}
 	rgWords = readerWords{program: true, given: "ef", givenLong: opts("--regexp", "--file"),
-		value: "ABCEMTdgjmrt", valueLong: opts("--after-context", "--before-context", "--context", "--max-count",
-			"--glob", "--iglob", "--type", "--type-not", "--replace", "--max-depth", "--max-columns",
-			"--threads", "--encoding", "--sort", "--sortr", "--ignore-file")}
+		files: "f", filesLong: opts("--file"),
+		value: "ABCEMTdgjmrt", valueLong: opts("--after-context", "--before-context", "--color", "--colors",
+			"--context", "--context-separator", "--dfa-size-limit", "--encoding", "--engine",
+			"--field-context-separator", "--field-match-separator", "--generate", "--glob", "--hostname-bin",
+			"--hyperlink-format", "--iglob", "--ignore-file", "--max-columns", "--max-count", "--max-depth",
+			"--max-filesize", "--path-separator", "--pre", "--pre-glob", "--regex-size-limit", "--replace",
+			"--sort", "--sortr", "--threads", "--type", "--type-add", "--type-clear", "--type-not")}
+	agWords = readerWords{program: true,
+		value: "ABCGWmp", valueLong: opts("--depth", "--file-search-regex", "--ignore", "--ignore-dir",
+			"--max-count", "--workers")}
+	ackWords = readerWords{program: true, givenLong: opts("--match"),
+		value: "ABm", valueLong: opts("--after-context", "--before-context", "--ignore-dir", "--ignore-file",
+			"--max-count", "--output", "--type")}
 	sedWords = readerWords{program: true, given: "ef", givenLong: opts("--expression", "--file"),
-		value: "l", valueLong: opts("--line-length")}
+		files: "f", filesLong: opts("--file")}
 	awkWords = readerWords{program: true, given: "ef", givenLong: opts("--source", "--file"),
-		value: "Fv", valueLong: opts("--field-separator", "--assign")}
+		files: "fEi", filesLong: opts("--file", "--exec", "--include"),
+		value: "Fv"}
 )
+
+// textLong and textShort are options of the other readers whose attached value
+// is a name or a pattern the program doesn't open to print.
+var textLong = opts("--exclude", "--exclude-from", "--file-name", "--header", "--ignore-matching-lines", "--label")
+
+const textShort = "FILXx"
+
+// attached returns the value attached to an option of a reader whose every
+// word may name a file (diff --from-file=<file>, base64 -i<file>), and "" for
+// a word that has none.
+func attached(w string) string {
+	switch {
+	case strings.HasPrefix(w, "--"):
+		if name, value, _ := strings.Cut(w, "="); !textLong[name] {
+			return value
+		}
+	case len(w) > 2 && w[0] == '-' && strings.IndexByte(textShort, w[1]) < 0:
+		return w[2:]
+	}
+	return ""
+}
+
+// longIn reports whether name is one of the long options in set, or the start
+// of one, as a program that lets a long name be cut short takes it.
+func longIn(set map[string]bool, name string) bool {
+	for o := range set {
+		if strings.HasPrefix(o, name) {
+			return true
+		}
+	}
+	return false
+}
 
 // ReadWord is a word of a command that names a file the command prints.
 type ReadWord struct {
@@ -89,9 +140,15 @@ func ReadWords(cmd Command) []ReadWord {
 			out = append(out, ReadWord{Path: cmd.Patterns[i], Glob: true})
 		}
 	}
+	addValue := func(v string) {
+		if v != "" {
+			out = append(out, ReadWord{Path: v})
+		}
+	}
 	if !r.program {
 		for i := 1; i < len(cmd.Argv); i++ {
 			add(i)
+			addValue(attached(cmd.Argv[i]))
 		}
 		return out
 	}
@@ -105,19 +162,39 @@ func ReadWords(cmd Command) []ReadWord {
 		case w == "--":
 			ended = true
 		case strings.HasPrefix(w, "--"):
-			name, _, attached := strings.Cut(w, "=")
-			given = given || r.givenLong[name]
-			if !attached && (r.givenLong[name] || r.valueLong[name]) {
-				i++
+			name, value, isAttached := strings.Cut(w, "=")
+			gives, isFile := longIn(r.givenLong, name), longIn(r.filesLong, name)
+			given = given || gives
+			switch {
+			case isAttached && isFile:
+				addValue(value)
+			case !isAttached:
+				if isFile && i+1 < len(cmd.Argv) {
+					add(i + 1)
+				}
+				if gives || r.valueLong[name] {
+					i++
+				}
 			}
 		default:
-			at := strings.IndexAny(w[1:], r.given+r.value)
+			at := strings.IndexAny(w[1:], r.given+r.files+r.value)
 			if at < 0 {
 				continue
 			}
-			given = given || strings.IndexByte(r.given, w[1+at]) >= 0
-			if at == len(w)-2 {
-				i++ // the value is the next word
+			has := func(set string) bool { return strings.IndexByte(set, w[1+at]) >= 0 }
+			given = given || has(r.given)
+			if value := w[2+at:]; value != "" {
+				if has(r.files) {
+					addValue(value)
+				}
+				continue
+			}
+			// The value is the next word.
+			if has(r.files) && i+1 < len(cmd.Argv) {
+				add(i + 1)
+			}
+			if has(r.given + r.value) {
+				i++
 			}
 		}
 	}

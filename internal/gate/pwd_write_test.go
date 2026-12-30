@@ -27,7 +27,7 @@ func decideHookLine(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
 	ops = append(ops, ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, e)...)
 	ops = append(ops, ResolveRefs(r.Refs)...)
 	ops = append(ops, UnknownNameWrites(cmd, o, r, e, time.Minute)...)
-	ops = append(ops, SecretReads(r, e)...)
+	ops = append(ops, SecretReads(cmd, o, r, e)...)
 	return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
 }
 

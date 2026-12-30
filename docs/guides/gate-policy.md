@@ -1598,7 +1598,7 @@ either, as for every protected path.
 For one of Claude Code's settings files or niwa's
 `.niwa/launch-settings.json`, the reason names a read that leaves out `env`,
 which can hold secrets: `jq keys <file>` lists the keys, and
-`jq '.<key>' <file>` prints one of them. For an `.mcp.json` it names the two
+`jq '.<key>' <file>` prints one plain key. For an `.mcp.json` it names the two
 reads that print names only. The gate refuses every other read of these files
 (see [Reads of files that can hold a
 secret](#reads-of-files-that-can-hold-a-secret)). Some other protected files
@@ -1606,10 +1606,9 @@ can hold a secret too, and for those the reason says to read only the key you
 need: `config.toml` and `provider-auth.toml` in niwa's config directory,
 Claude Code's `.claude.json`, and gh's configuration directory
 `~/.config/gh`. For a glob the reason follows the one match it names, whatever
-else matches. One case keeps the general reason: interpreter code that names
-the `launch-settings.json` in a repository's own `.niwa/`, a file a role's
-entry could let the edit tools write. `niwa gate explain` shows the
-operation's reason as `settings-file`, `servers-file` or `secrets-file`.
+else matches. Interpreter code that names one of these files gets the same
+advice. `niwa gate explain` shows the operation's reason as `settings-file`,
+`servers-file` or `secrets-file`.
 
 Removing, renaming or replacing a directory that holds any protected path
 counts as a write to that path. Removing a name with `rm`, `rmdir` or `unlink` takes the
@@ -2730,8 +2729,9 @@ files, and some of them are secrets. A command that prints such a file puts
 them into the session's transcript. So the gate refuses a read of three kinds
 of file, as `secret-read`, in every session, dispatched or not:
 
-- Claude Code's settings files, the `settings*.json` listed under [Protected
-  paths](#protected-paths);
+- Claude Code's settings files: a `settings*.json` or `remote-settings.json`
+  in any `.claude` folder or in `CLAUDE_CONFIG_DIR` (see [Protected
+  paths](#protected-paths));
 - `.niwa/launch-settings.json`;
 - any `.mcp.json`, where a server's `env`, headers, arguments and address can
   each hold a secret.
@@ -2762,7 +2762,9 @@ Any other program the gate knows to print a file is refused when it's given
 one of these: `cat`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `cut`,
 `sort`, `sed`, `awk`, `grep`, `rg`, `strings`, `od`, `xxd`, `base64`, `diff`,
 `dd if=`, `yq` and others like them, and so is an input redirect
-(`< <file>`), whatever command reads it. A command that only says something
+(`< <file>`), whatever command reads it. A file attached to an option
+(`diff --from-file=<file>`) or given with `-f` to `grep`, `sed` or `awk` counts
+as read. A command that only says something
 about the file (`ls`, `test`, `wc`, `stat`) isn't. The reason names the reads
 that pass for that kind of file. `niwa gate explain` shows it as
 `settings-read` or `servers-read`.
@@ -2791,6 +2793,9 @@ catch:
 - a program the gate doesn't know as a reader, which isn't judged;
 - a copy of the file under another name;
 - a search or a print of a whole folder (`grep -r <word> .`);
+- a reader that another program starts on files it finds itself, such as `find`
+  or `xargs`;
+- a tool other than Read that prints lines of a file, such as Grep;
 - a Codex worker, which runs no gate;
 - a workspace that doesn't run the gate's hook.
 

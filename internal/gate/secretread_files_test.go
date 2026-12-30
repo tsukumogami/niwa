@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -46,8 +47,8 @@ func secretFixture(t *testing.T) (env PathEnv, inst, clone, worktree string) {
 // or "".
 func readReason(line, dir string, env PathEnv) string {
 	env.Cwd = dir
-	res := ClassifyLine(line, shellops.Options{Shell: "/bin/bash", Home: env.Home, HomeOf: LookupHome, Cwd: dir})
-	for _, op := range SecretReads(res, env) {
+	opts := shellops.Options{Shell: "/bin/bash", Home: env.Home, HomeOf: LookupHome, Cwd: dir}
+	for _, op := range SecretReads(line, opts, ClassifyLine(line, opts), env) {
 		return op.Reason
 	}
 	return ""
@@ -260,5 +261,74 @@ func TestSecretReadDecision(t *testing.T) {
 	v := decideHookLine("echo x > .mcp.json; cat ../.claude/settings.json", "/bin/bash", clone, env, b)
 	if v.Rule != RuleGateWrite {
 		t.Errorf("a line that writes too: rule %q, want the write's", v.Rule)
+	}
+}
+
+// A call that gives no folder is judged by the names on the line, the folder
+// the line itself changes to among them.
+func TestSecretReadWithoutAWorkingFolder(t *testing.T) {
+	env, _, _, _ := secretFixture(t)
+	for line, want := range map[string]string{
+		"cd .claude && cat settings.json":           ReasonReadSettings,
+		"cd repo/.claude && cat settings*.json":     ReasonReadSettings,
+		"cd .niwa && cat launch-settings.json":      ReasonReadSettings,
+		"cd repo && cat .mcp.json":                  ReasonReadServers,
+		"cd .. && cat .claude/settings.json":        ReasonReadSettings,
+		"cd .. && cat .niwa/launch-settings.json":   ReasonReadSettings,
+		"cd ../x && cat .niwa/launch-settings.json": ReasonReadSettings,
+		"cat .claude/settings.json":                 ReasonReadSettings,
+		"cd .claude && jq keys settings.json":       "",
+		"cd docs && cat settings.json":              "",
+		"cd docs && cat *.json":                     "",
+		"cd .claude && cat notes.md":                "",
+		"cd .claude && cat skills/x.json":           "",
+		"cd .claude && cat /tmp/settings.json":      "",
+		"cat settings.json":                         "",
+	} {
+		if got := readReason(line, "", env); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}
+
+// A for loop's reads are judged whatever its length, and whatever it writes.
+func TestSecretReadInALongLoop(t *testing.T) {
+	env, inst, _, _ := secretFixture(t)
+	var names strings.Builder
+	for i := range shellops.MaxLoopNames + 50 {
+		fmt.Fprintf(&names, " docs/f%d.md", i)
+	}
+	for _, body := range []string{`cat "$f"`, `cat "$f"; cp "$f" "/tmp/out/$f"`, `cat "$f" > "/tmp/out/$f"`} {
+		for items, want := range map[string]string{
+			names.String():                             "",
+			names.String() + " .mcp.json":              ReasonReadServers,
+			" .claude/settings.json" + names.String():  ReasonReadSettings,
+			names.String() + " settings.json mcp.json": "",
+		} {
+			line := "for f in" + items + "; do " + body + "; done"
+			if got := readReason(line, inst, env); got != want {
+				t.Errorf("%s, items ending %q: %q, want %q", body, items[len(items)-30:], got, want)
+			}
+		}
+	}
+}
+
+// A file attached to an option is judged, and so is one given as a program's
+// patterns; a value that only names a file to leave out isn't.
+func TestSecretReadThroughOptions(t *testing.T) {
+	env, inst, _, _ := secretFixture(t)
+	for line, want := range map[string]string{
+		"diff --from-file=.mcp.json README.md":       ReasonReadServers,
+		"base64 --input=.claude/settings.json":       ReasonReadSettings,
+		"grep -f .mcp.json README.md":                ReasonReadServers,
+		"sed -l p .mcp.json":                         ReasonReadServers,
+		"grep --regex=x .mcp.json":                   ReasonReadServers,
+		"rg --color never .mcp.json docs/":           "",
+		"grep -r x --exclude=.mcp.json docs/":        "",
+		"diff -r --exclude=.mcp.json docs repo/docs": "",
+	} {
+		if got := readReason(line, inst, env); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
 	}
 }

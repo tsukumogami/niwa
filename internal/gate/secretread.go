@@ -37,7 +37,8 @@ type secretFileOf func(word shellops.ReadWord, dir string, env PathEnv) secretKi
 
 // secretReadFile is the secretFileOf the gate uses. A relative word resolves
 // against dir, itself relative to env.Cwd when not absolute, and one whose
-// directory isn't known is matched by its names alone. A glob counts when a
+// directory isn't known is matched by its names alone, with dir's in front
+// when only env.Cwd isn't known. A glob counts when a
 // path a shell would expand it to is one of these files, and past the
 // expansion bounds, or in a directory that isn't known, when its names could
 // be one's.
@@ -52,6 +53,13 @@ func secretReadFile(word shellops.ReadWord, dir string, env PathEnv) secretKind 
 		env.Cwd = dir
 	case env.Cwd != "":
 		env.Cwd = joinRaw(env.Cwd, dir)
+	case !filepath.IsAbs(word.Path):
+		// The call gave no folder: the line's own cd still says what the file
+		// is under.
+		if word.Glob {
+			dir = escapeGlob(dir)
+		}
+		word.Path = joinRaw(dir, word.Path)
 	}
 	if !word.Glob {
 		return secretPath(word.Path, env)
@@ -232,9 +240,32 @@ func allowedRead(cmd shellops.Command, k secretKind) bool {
 
 // SecretReads returns a secret-read operation when a command of the line
 // prints a file that can hold a secret in a way allowedRead doesn't take. The
-// first one found is enough, since nothing lifts it.
-func SecretReads(res shellops.Result, env PathEnv) []shellops.Operation {
+// first one found is enough, since nothing lifts it. res is what ClassifyLine
+// made of text with opts.
+func SecretReads(text string, opts shellops.Options, res shellops.Result, env PathEnv) []shellops.Operation {
+	if opts.Cwd == "" {
+		res = withoutFolder(text, opts)
+	}
 	return secretReads(res, env, secretReadFile)
+}
+
+// startMark stands for the folder of a call that gave none.
+const startMark = "/niwa-gate-start"
+
+// withoutFolder reads text again for a call that gave no folder. The walker
+// follows a relative cd only from a folder it knows, so it gets startMark, and
+// each command's Dir comes back relative to it: ./.claude after cd .claude.
+func withoutFolder(text string, opts shellops.Options) shellops.Result {
+	opts.Cwd = startMark
+	res := ClassifyLine(text, opts)
+	for _, cmds := range [][]shellops.Command{res.Commands, res.Reads} {
+		for i := range cmds {
+			if rest, ok := strings.CutPrefix(cmds[i].Dir, startMark); ok && (rest == "" || rest[0] == '/') {
+				cmds[i].Dir = "." + rest
+			}
+		}
+	}
+	return res
 }
 
 func secretReads(res shellops.Result, env PathEnv, fileOf secretFileOf) []shellops.Operation {

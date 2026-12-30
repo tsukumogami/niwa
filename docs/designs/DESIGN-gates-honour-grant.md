@@ -778,6 +778,7 @@ Claude Code PreToolUse (Bash, Monitor, Edit, Write, MultiEdit, NotebookEdit, ^mc
        niwa gate hook -C dirname($0) < payload            (3 s kill)
          Bash, Monitor: shellops.Classify(command)
          Edit, Write...: protected-path check on file_path
+         Read: secret-read check on file_path, where the hook runs for it
          mcp__*: [gate.tools] lookup
            -> operations [{kind, resolved, could_be, via, argv}]
          gate policy ([gate], overlay, machine)            (in process)
@@ -1081,6 +1082,9 @@ workflows' own tag filters; `protected-push` is an explicit destination naming a
 `protected` branch; `force-push` is `--force`, `-f`, `--force-with-lease` or
 a `+` refspec; `repo-delete` is `gh repo delete` and a `gh api` DELETE on
 `repos/<o>/<r>`; `gate-write` is a write to a protected path (below);
+`secret-read` is a command or a `Read` call that prints a Claude Code settings
+file, an `.mcp.json` or `.niwa/launch-settings.json`, but for the `jq` forms
+that leave the secrets out;
 `script` is a command word, or the script operand of a shell, `source` or
 `.`, whose file name is a `[gate.scripts]` entry (matching rules above).
 `niwa dispatch` whose harness isn't literally `claude` (from `--harness`,
@@ -1122,7 +1126,8 @@ command word in a script position (a path ending in `.sh`, or a shell's
 operand), since the workspace's list is what failed to load. A tool-server
 call (`mcp__*`) always could be gated when policy can't load, and an
 edit-tool call could be when its path matches the built-in protected
-patterns.
+patterns. A `secret-read`, by a command or by `Read`, needs no policy to be
+known, so it fails too.
 
 `niwa reap`'s scratch-workspace allowance stays a niwa built-in refinement of
 the `niwa reap` rule, as it is niwa's own command.
@@ -1394,6 +1399,12 @@ classify any.
 | `gh api` or the REST API called from inside a script or program | out of reach | forge rules, then a per-session identity |
 | An undeclared or agent-written script, a `gh` or git alias, git config push settings, a snapshot function shadowing `gh` | out of reach | forge rules, then a per-session identity |
 
+`secret-read` reverses an earlier choice, that the gate judges writes and keeps
+no list of reads. niwa writes the values a session gets, secrets among them,
+into these files, and a command that prints one puts them into the transcript.
+The list stays at three kinds of file. It stops a read that prints a secret by
+accident, not one set on getting it: the guide lists what it doesn't catch.
+
 ### Latency
 
 Targets cover the whole hook, shim plus niwa, on a warm host:
@@ -1418,7 +1429,8 @@ shim's fallback.
    <its own directory>` with the payload on stdin.
 2. niwa finds the instance from `-C`, loads policy, and classifies: a Bash
    or `Monitor` command through `shellops.Classify`, an edit tool's path
-   against the protected paths, a tool-server call through `[gate.tools]`.
+   against the protected paths, a `Read` call's path against the files that
+   can hold a secret, a tool-server call through `[gate.tools]`.
 3. Operations with no authority are decided by policy alone. If any needs an
    authority or is unresolved, or the verdict so far would be ask, niwa binds
    the session (`check` with a point per authority), applies the dispatch

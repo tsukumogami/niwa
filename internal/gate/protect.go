@@ -573,9 +573,12 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				// that one, and keeps the general reason otherwise.
 				op.Reason = sessionReason
 			}
-			if op.Reason == "" && !encloses && !globOver && stop == "" && lifts == nil && full == nil {
+			// No role lifts interpreter code, so what one could lift another
+			// way doesn't change that reason.
+			noLift := stop == "" && lifts == nil && full == nil
+			if op.Reason == "" && !encloses && !globOver && (noLift || shellops.IsInterpreterVia(w.Via)) {
 				// Of a glob, target is the one match the reason shows.
-				if op.Reason = SecretFileWrite(target, e); op.Reason == "" && LinkUnread(target, e) {
+				if op.Reason = SecretFileWrite(target, e); op.Reason == "" && noLift && LinkUnread(target, e) {
 					op.Reason = ReasonLinkUnread
 				}
 			}

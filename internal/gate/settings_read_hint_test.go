@@ -45,7 +45,7 @@ func TestSettingsWriteReasonNamesAReadByKey(t *testing.T) {
 	check := func(cmd, dir string) {
 		t.Helper()
 		v := decideHookLine(cmd, "/bin/bash", dir, env, b)
-		wantVerdict(t, cmd, v, VerdictDeny, "jq keys <file>", "jq '.<key>' <file>", "not env", "ask a person")
+		wantVerdict(t, cmd, v, VerdictDeny, "jq keys <file>", "jq '.<key>' <file>", "plain key", "not env", "ask a person")
 		if v.Rule != RuleGateWrite {
 			t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
 		}
@@ -76,6 +76,28 @@ func TestSettingsWriteReasonNamesAReadByKey(t *testing.T) {
 	check("rm -f .claude/*.json", inst)
 	// A folder nobody knows: the file counts by its name alone.
 	check(`cd "$D" && echo x > .claude/settings.json`, inst)
+}
+
+// Interpreter code naming a repository's own launch settings gets that reason
+// too, though a role's entry could let the edit tools write the file. Another
+// file there keeps the reason that says so.
+func TestLaunchSettingsInARepositoryKeepTheReadByKey(t *testing.T) {
+	env, inst := protectFixture(t)
+	dir := filepath.Join(inst, "repo", ".niwa")
+	b := holding("upkeep", []string{"repo/.niwa/**"})
+	for name, wants := range map[string][]string{
+		"launch-settings.json": {"jq keys <file>", "jq '.<key>' <file>", "plain key", "not env"},
+		"notes.txt":            {"a role may let the edit tools write it"},
+	} {
+		f := filepath.Join(dir, name)
+		writeFile(t, f, "{}\n")
+		cmd := `python3 -c "print(open('` + f + `').read())"`
+		v := decideHookLine(cmd, "/bin/bash", inst, env, b)
+		wantVerdict(t, cmd, v, VerdictDeny, wants...)
+		if name == "launch-settings.json" && catWord.MatchString(v.Reason) {
+			t.Errorf("%s: the reason suggests cat: %s", cmd, v.Reason)
+		}
+	}
 }
 
 // A refused write to an .mcp.json names the reads that print names only.

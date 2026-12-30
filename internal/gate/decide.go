@@ -625,7 +625,9 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			case ReasonServersFile:
 				it.why = reasonServersInterpreter
 			}
-			if op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0 {
+			// A file that can hold a secret keeps its own reason, which names
+			// how to read it.
+			if it.why == reasonGateWriteInterpreter && (op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0) {
 				it.why = reasonGateWriteInterpreterRole
 			}
 			if op.Via == shellops.ViaInterpreterRemoval {
