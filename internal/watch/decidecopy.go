@@ -343,7 +343,7 @@ func aimedEntry(rel string) bool {
 // last and stops part way through its first. Every other byte of the log stays
 // as it was.
 func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
-	files, err := filepath.Glob(filepath.Join(copyDir, "sessions", "*", "koto-*.state.jsonl"))
+	files, err := storeLogs(copyDir)
 	if err != nil {
 		return err
 	}
@@ -355,6 +355,32 @@ func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
 		}
 	}
 	return nil
+}
+
+// storeLogs lists the koto logs in the store at dir. A store with no sessions/
+// has none; a folder that can't be read is ErrTampered.
+func storeLogs(dir string) ([]string, error) {
+	sessions := filepath.Join(dir, "sessions")
+	entries, err := os.ReadDir(sessions)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %v", ErrTampered, err)
+	}
+	var logs []string
+	for _, s := range entries {
+		if !s.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(sessions, s.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTampered, err)
+		}
+		for _, f := range files {
+			if strings.HasPrefix(f.Name(), "koto-") && strings.HasSuffix(f.Name(), ".state.jsonl") {
+				logs = append(logs, filepath.Join(sessions, s.Name(), f.Name()))
+			}
+		}
+	}
+	return logs, nil
 }
 
 func rewriteTemplatePath(file, from, to string) error {

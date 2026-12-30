@@ -317,6 +317,49 @@ func TestRewriteTemplatePaths(t *testing.T) {
 	}
 }
 
+// A koto store's logs are found whatever its path holds.
+func TestRewriteTemplatePathsFindsLogsWhateverThePathHolds(t *testing.T) {
+	for _, name := range []string{"a[b]", "a[b"} {
+		base := filepath.Join(t.TempDir(), name)
+		live, cp := filepath.Join(base, "live"), filepath.Join(base, "copy")
+		state := filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl")
+		written := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", live)
+		writeTestFile(t, state, written)
+		if err := RewriteTemplatePaths(cp, live, cp); err != nil {
+			t.Errorf("%s: RewriteTemplatePaths: %v", name, err)
+			continue
+		}
+		got, err := os.ReadFile(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(written, live+"/cache/", cp+"/cache/", 1); string(got) != want {
+			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+}
+
+func TestRewriteTemplatePathsRefusesAFolderItCantRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	for _, folder := range []string{"sessions", "sessions/s1"} {
+		cp := t.TempDir()
+		writeTestFile(t, filepath.Join(cp, "sessions", "s1", "koto-s1.state.jsonl"), kotoAnchorLog)
+		locked := filepath.Join(cp, folder)
+		if err := os.Chmod(locked, 0o100); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(locked, 0o700) })
+		if err := RewriteTemplatePaths(cp, "/live", cp); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s: err = %v, want ErrTampered", folder, err)
+		}
+	}
+	if err := RewriteTemplatePaths(t.TempDir(), "/live", "/used"); err != nil {
+		t.Errorf("a store with no sessions: %v", err)
+	}
+}
+
 func TestRewriteTemplatePathsLeavesOrRefuses(t *testing.T) {
 	const header = `{"schema_version":1,"workflow":"s1"}` + "\n"
 	event := func(path string) string {

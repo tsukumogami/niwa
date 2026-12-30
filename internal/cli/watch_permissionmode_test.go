@@ -378,13 +378,17 @@ func TestDocumentStagedEarlier(t *testing.T) {
 		}
 		return f
 	}
+	advice := func(f *watchDecideFixture) string {
+		return "Read the draft in " + f.inst + ". Move it out of the instance if you want to keep it, or delete it. " +
+			"Then have a person run niwa watch discard " + decideTestHandle + " from a terminal."
+	}
 	t.Run("decide", func(t *testing.T) {
 		f := stagedEarlier(t)
 		_, _, err := runDecide(t, false, decideTestHandle, "accept")
 		if decideWord(err) != decideStagedEarlier {
 			t.Fatalf("err = %v, want %s", err, decideStagedEarlier)
 		}
-		for _, want := range []string{"older niwa", f.inst, discardDocumentAdvice(f.rec)} {
+		for _, want := range []string{"older niwa", advice(f)} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the refusal doesn't say %q: %v", want, err)
 			}
@@ -398,7 +402,7 @@ func TestDocumentStagedEarlier(t *testing.T) {
 	t.Run("open", func(t *testing.T) {
 		f := stagedEarlier(t)
 		_, attached, err := f.openDocument(t)
-		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), discardDocumentAdvice(f.rec)) {
+		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), advice(f)) {
 			t.Fatalf("attached %v, err %v; want a refusal giving the discard advice", attached, err)
 		}
 		if strings.Contains(err.Error(), "watch decide") {

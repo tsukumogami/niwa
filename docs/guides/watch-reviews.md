@@ -2344,12 +2344,14 @@ of their clones as well, or finish those sessions before you upgrade.
 
 **The release that denies `home-id.json` in a document session's koto store.**
 Decide the waiting document sessions before you upgrade to it; `niwa watch
-staged` lists them. `niwa watch decide` refuses one an older niwa staged as
+staged` lists them. It lists a decided one too: a discarded one until a pass
+clears it, an accepted one until you've removed its instance and a pass has run.
+`niwa watch decide` refuses a waiting one that an older niwa staged as
 `staged-earlier`, because its settings have no deny for that file, and leaves its
-session running. Read the draft, move it out of the instance if you want to keep
-it, and run `niwa watch discard <handle>` from a terminal. The document is staged
-again only if it leaves Accepted and is accepted again in a new commit. Reviews
-aren't affected.
+session running. `niwa watch open` refuses it too. Read the draft, move it out of
+the instance if you want to keep it, and run `niwa watch discard <handle>` from a
+terminal. The document is staged again only if it leaves Accepted and is accepted
+again in a new commit. Reviews aren't affected.
 
 The notes below are for older releases.
 
