@@ -71,6 +71,10 @@ func TestASessionWithoutNiwasHooksIsEnded(t *testing.T) {
 			if says := strings.Contains(out.stderr, `The session's process ended by itself and printed "stand-in agent: `); says != c.ends {
 				t.Errorf("the session's process ended by itself: %v, and the program says %s", c.ends, out.stderr)
 			}
+			// The stand-in names the file only once its hooks are over.
+			if c.ends && !strings.Contains(out.stderr, filepath.Join(w.bin, "context")) {
+				t.Errorf("the session's process ended before its start hooks were over, and the program says %s", out.stderr)
+			}
 			for _, place := range []string{inFolder, inLaunch} {
 				if strings.Contains(out.stderr, place) != slices.Contains(c.missing, place) {
 					t.Errorf("the hooks that didn't run are in the %q, and the program says %s", c.missing, out.stderr)

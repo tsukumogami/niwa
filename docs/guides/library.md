@@ -836,7 +836,8 @@ each message; that documentation says how a result names the messages it answers
 Claude Code 2.1.358 accepted a line of this form as a first message.
 
 Read what the session prints all the while, or it can come to a stop with its output
-full.
+full. If you read it through a pipe from `StdoutPipe` or `StderrPipe`, call `Wait`
+only once you've read it to its end, or the last output can be lost.
 
 Put no secret in a launch's arguments.
 
@@ -898,7 +899,9 @@ On any error, end the process and show the person the message. It says what is
 wrong and what to look at. When the process ends by itself before the call
 returns, cancel the call's context, as the example in
 [Starting the session](#starting-the-session) does, and show what the process
-printed, since the hooks may not be at fault.
+printed, since the hooks may not be at fault. That output can hold a value that
+should stay private, such as one a start hook printed: show it to the person who
+started the session, and don't put it in a log or a report.
 
 Neither a failed start nor an error from `ConfirmHooks` ends the hold. If your program
 won't start the session again, end the process and then call `EndHold`. Until the hold

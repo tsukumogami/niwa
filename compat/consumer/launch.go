@@ -40,6 +40,9 @@ func userMessage(text string) any {
 }
 
 // shown is how much of what the session's process printed an error holds, in bytes.
+// A session can print a lot, and the reason it ended comes last. The text can hold a
+// value that should stay private: this program prints the error to the person who ran
+// it and stores it nowhere.
 const shown = 1000
 
 // start starts the registered session, sends its first message once niwa's hooks
@@ -92,7 +95,7 @@ func start(ctx context.Context, reg *niwa.Registration, ready string) (*started,
 		stop()               // a process that ended reports nothing more
 	}()
 	if err := niwa.ConfirmHooks(waiting, l); err != nil {
-		ended := len(said) > 0
+		ended := len(said) > 0 // read before Kill, which ends the process too
 		_ = cmd.Process.Kill()
 		printed := <-said
 		_ = cmd.Wait() // complaints is whole after it
