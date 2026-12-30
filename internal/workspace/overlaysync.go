@@ -196,8 +196,9 @@ func HeadSHA(ctx context.Context, dir string) (string, error) {
 
 // SyncOverlay brings the overlay provisioning would use for a new instance of
 // the workspace at workspaceRoot up to date, picking it as runPipeline's
-// overlay step does. An overlay found by convention that was never cloned and
-// can't be is no overlay, there and here.
+// overlay step does. A workspace with no recorded overlay may have one at the
+// address its source's name gives. When nothing can be cloned from there, the
+// workspace has no overlay, and that isn't an error.
 func SyncOverlay(ctx context.Context, workspaceRoot, configSourceURL string, fetcher FetchClient, reporter *Reporter) error {
 	state, err := LoadState(workspaceRoot)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

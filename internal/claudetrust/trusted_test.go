@@ -72,6 +72,25 @@ func TestIsTrusted(t *testing.T) {
 	}
 }
 
+// TestConfigMissing_LegacyFile: the legacy file, which Claude Code reads
+// instead whenever it exists, is a configuration too.
+func TestConfigMissing_LegacyFile(t *testing.T) {
+	env := Env{Home: t.TempDir()}
+	legacy, err := legacyConfigFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ConfigMissing(env) {
+		t.Error("ConfigMissing = true with a legacy config file")
+	}
+}
+
 // TestIsTrustedItself: only a directory's own entry counts, any one of the
 // directories asked about is enough, and what can't be read stays unknown.
 func TestIsTrustedItself(t *testing.T) {

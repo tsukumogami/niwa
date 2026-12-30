@@ -43,29 +43,45 @@ repository directories (see [Review instances](#review-instances)).
 
 ## When dispatch refuses an untrusted workspace
 
+This section is about whether a dispatched worker starts at all, where trust on
+a parent directory does count. The top of this page is about whether Claude Code
+reads an instance's own settings without asking, where it doesn't.
+
 Claude Code won't start a background session in a directory it doesn't trust,
-and `bypassPermissions` mode doesn't change that. So before `niwa dispatch` asks for a prompt or creates anything, it reads Claude Code's user config and
+and `bypassPermissions` mode doesn't change that. So before `niwa dispatch` asks
+for a prompt or creates an instance, it reads Claude Code's user config. It
 refuses, with the reason word `workspace-untrusted`, when both of these hold:
 
 - `trust_instances` isn't on in the workspace config or its overlay. niwa
   fetches both again before it refuses, so a setting you've just merged counts
-  without a `niwa apply`.
+  without a `niwa apply`. If that fetch fails, dispatch goes on, and creating
+  the instance reports the failure.
 - Neither the workspace root nor any directory above it is trusted.
 
 Either of these lets the dispatch through:
 
 - Trust the workspace root once. Run `claude` there, accept the trust prompt
   and leave. That covers every instance niwa makes under it, on this machine.
-- Set `trust_instances = true`. It works with the root still untrusted, on
-  every machine, and allows what [trust lets Claude Code do](#what-trust-lets-claude-code-do)
-  in each instance and repository.
+- Set `trust_instances = true`, in the config's own repository if it comes from
+  one. It works with the root still untrusted, on every machine, and allows what
+  [trust lets Claude Code do](#what-trust-lets-claude-code-do) in each instance
+  and repository.
 
 `niwa init` prints the first of the two when a dispatch from the new workspace
-wouldn't start. The check is for Claude Code workers only, and only reads. When
-the user config doesn't exist yet, dispatch goes on without a word, and when it
-can't be read, dispatch says so and goes on. Claude Code then decides at the
-launch, and if it refuses, the error names the workspace root as the directory
-to trust, not the instance, which the rollback removes.
+wouldn't start. The check is for Claude Code workers only. It never writes to
+Claude Code's user config; the one thing it changes is niwa's own copy of the
+workspace config and overlay, which it refreshes.
+
+When the user config doesn't exist yet, the check lets the dispatch go on, and
+when it can't be read, dispatch says so and goes on. Claude Code then decides at
+the launch. If it refuses, the error names the workspace root as the directory to
+trust, not the instance, which niwa removes.
+
+A workspace root inside a git repository is less certain. When only a directory
+above that repository is trusted, dispatch goes on, but Claude Code may refuse
+the launch. In a linked git worktree with nothing trusted from the root up,
+dispatch goes on too, because trust on the clone the worktree belongs to may be
+enough.
 
 ## What niwa writes
 

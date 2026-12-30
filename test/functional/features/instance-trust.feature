@@ -183,7 +183,7 @@ Feature: niwa trusts the instances it creates in Claude Code
     When I run "niwa dispatch trust-task --detach --json" from the workspace root
     Then the exit code is 1
     And the output contains "workspace-untrusted"
-    And the error output contains "so it would refuse to start a worker there; nothing was created"
+    And the error output contains "so it would refuse to start a worker there; no instance was created"
     And no dispatch instance remains
     When the config repo "trustws" is force-pushed to:
       """

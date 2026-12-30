@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/source"
@@ -29,8 +31,13 @@ const (
 	rootTrustUnknown rootTrust = iota
 	// rootTrustNoConfig: there is no configuration yet.
 	rootTrustNoConfig
-	// rootTrusted: the root or a directory above it is trusted, which covers
-	// an instance root beneath it, since that is in no git repository.
+	// rootTrustElsewhere: none of them is trusted, but the root is inside a
+	// linked git worktree, where trust on the clone it belongs to may count.
+	rootTrustElsewhere
+	// rootTrusted: the root or a directory above it is trusted. That covers an
+	// instance beneath it, except perhaps where the root is itself inside a git
+	// repository and only a directory above the repository is trusted. Claude
+	// Code may then still refuse the launch.
 	rootTrusted
 	// rootUntrusted: the configuration trusts none of them.
 	rootUntrusted
@@ -40,6 +47,9 @@ const (
 // root. It is a variable so a test's dispatch never reads the developer's own.
 var workspaceRootTrust = func(root string) rootTrust {
 	env := claudetrust.EnvFor(enginebase.HomeDir())
+	// Claude Code records the path the file system gives, which on macOS can
+	// differ in letter case from the one that was typed.
+	root = workspace.CanonicalPath(root)
 	trusted, known := claudetrust.IsTrusted(env, root)
 	switch {
 	case !known:
@@ -48,8 +58,27 @@ var workspaceRootTrust = func(root string) rootTrust {
 		return rootTrusted
 	case claudetrust.ConfigMissing(env):
 		return rootTrustNoConfig
+	case insideLinkedWorktree(root):
+		return rootTrustElsewhere
 	}
 	return rootUntrusted
+}
+
+// insideLinkedWorktree reports whether dir is in a git worktree added to a
+// clone that is somewhere else.
+func insideLinkedWorktree(dir string) bool {
+	for {
+		git := filepath.Join(dir, ".git")
+		if _, err := os.Lstat(git); err == nil {
+			data, err := launchplan.ReadRegularFile(git, 64<<10)
+			return err == nil && strings.Contains(filepath.ToSlash(string(data)), "/worktrees/")
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // checkWorkspaceTrust refuses a dispatch Claude Code would refuse at the
@@ -73,17 +102,28 @@ func checkWorkspaceTrust(ctx context.Context, warn io.Writer, a agent.Agent, wor
 	default:
 		return nil
 	}
-	layers, err := refreshedTrustLayers(contextOrBackground(ctx), warn, workspaceRoot, cfg, gc)
+	// As in provisioning, git can't stop at a prompt here, and a signal ends it
+	// with its children.
+	refreshCtx, release := interruptOnSignal(contextOrBackground(ctx))
+	layers, err := refreshTrustLayers(workspace.WithDisposableGit(refreshCtx), warn, workspaceRoot, cfg, gc)
+	release()
+	if dispatchInterrupted(refreshCtx) {
+		return interruptedDispatchError(refreshCtx, "while refreshing the workspace's configuration; no instance was created")
+	}
 	// Provisioning runs into the same failure and reports it in full.
 	if err != nil || trustsInstances(layers.Config, layers.Overlay) {
 		return nil
 	}
-	text := fmt.Sprintf("Claude Code doesn't trust %s, so it would refuse to start a worker there; nothing was created. %s", workspaceRoot, trustRootRemedy(workspaceRoot))
+	text := fmt.Sprintf("Claude Code doesn't trust %s, so it would refuse to start a worker there; no instance was created. %s, then dispatch again", workspaceRoot, trustRootRemedy(workspaceRoot))
 	if !leavesUserConfig(layers.Config, layers.Overlay) {
-		text += ". Or set trust_instances = true under [claude] in the workspace's configuration, and niwa trusts each instance it makes"
+		text += ". Or set trust_instances = true under [claude] in the workspace's configuration (in the repository it comes from, if it comes from one), and niwa trusts each instance it makes"
 	}
 	return &dispatchRefusal{err: fmt.Errorf("niwa: error: %s", text), reason: clidoc.ReasonWorkspaceUntrusted}
 }
+
+// refreshTrustLayers is the refresh before a refusal. It is a variable so a
+// test can have a signal arrive in the middle of it.
+var refreshTrustLayers = refreshedTrustLayers
 
 // refreshedTrustLayers brings the workspace's configuration and overlay up to
 // date the way provisioning is about to, and loads them.
@@ -129,7 +169,7 @@ func leavesUserConfig(base *config.WorkspaceConfig, overlay *config.WorkspaceOve
 // trustRootRemedy is what a person does so Claude Code trusts root, and with
 // it every instance beneath it.
 func trustRootRemedy(root string) string {
-	return "A person has to trust it once: run `cd " + shellword.Token(root) + " && claude`, accept the trust prompt, leave Claude Code, and dispatch again"
+	return "A person has to trust the workspace root once: run `cd " + shellword.Token(root) + " && claude`, accept the trust prompt and leave Claude Code"
 }
 
 // withTrustRemedy adds to err, a failed launch, what to trust when Claude Code
@@ -140,7 +180,7 @@ func withTrustRemedy(err error, workspaceRoot string) error {
 	if !strings.Contains(childoutput.Text(err), claudeNotTrusted) || workspaceRootTrust(workspaceRoot) == rootTrusted {
 		return err
 	}
-	return fmt.Errorf("%w\nEach dispatch gets a new instance, so what needs trust is the workspace root, %s. %s", err, workspaceRoot, trustRootRemedy(workspaceRoot))
+	return fmt.Errorf("%w\nEach dispatch gets a new instance, so what needs trust is the workspace root, %s. %s, then dispatch again", err, workspaceRoot, trustRootRemedy(workspaceRoot))
 }
 
 // initTrustNote is init's line for a workspace whose first dispatch Claude

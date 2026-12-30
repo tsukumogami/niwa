@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -159,6 +160,48 @@ func TestSyncOverlay(t *testing.T) {
 		save(t, root, &InstanceState{OverlayURL: remote + "-gone"})
 		if err := SyncOverlay(context.Background(), root, "", nil, nil); err == nil {
 			t.Error("no error")
+		}
+	})
+
+	t.Run("an overlay found by convention", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "xdg"))
+		root, source := filepath.Join(tmp, "root"), "file://"+filepath.Join(tmp, "ws.git")
+		if err := SyncOverlay(context.Background(), root, source, nil, nil); err != nil {
+			t.Errorf("with nothing at the address: %v", err)
+		}
+		url, ok := config.DeriveOverlayURL(source)
+		if !ok {
+			t.Fatalf("no convention overlay for %s", source)
+		}
+		remote := strings.TrimPrefix(url, "file://")
+		overlaysyncMakeBareRepo(t, remote, "workspace-overlay.toml", "old")
+		dir, err := config.OverlayDir(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := filepath.Join(tmp, "work-"+filepath.Base(remote))
+		for i, want := range []string{"old", "new"} {
+			if i > 0 {
+				if err := os.WriteFile(filepath.Join(work, "workspace-overlay.toml"), []byte(want), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				overlaysyncGitRun(t, work, "commit", "-am", "change")
+				overlaysyncGitRun(t, work, "push", "origin", "main")
+			}
+			if err := SyncOverlay(context.Background(), root, source, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "workspace-overlay.toml"))
+			if err != nil || string(got) != want {
+				t.Errorf("sync %d: snapshot holds %q (err %v), want %q", i, got, err, want)
+			}
+		}
+		if err := os.Rename(remote, remote+"-gone"); err != nil {
+			t.Fatal(err)
+		}
+		if err := SyncOverlay(context.Background(), root, source, nil, nil); err == nil {
+			t.Error("no error for an overlay that was cloned before and is gone now")
 		}
 	})
 
