@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -78,6 +79,8 @@ const goldenCheckBound = `{
   "mcp_servers": [],
   "mcp_servers_source": "root-share",
   "permission_mode_source": "unrecorded",
+  "untold_changes_state": "counted",
+  "untold_changes": 0,
   "points": [
     {
       "point": "merge-pr",
@@ -155,7 +158,8 @@ func TestCheckNotDispatched(t *testing.T) {
   "schema": "niwa.authority.check/v1",
   "state": "not-dispatched",
   "reason": "%s",
-` + checkSessionB + `  "grant": []
+` + checkSessionB + `  "grant": [],
+  "untold_changes_state": "unknown"
 }
 `
 	// checkPolicy sets no level and ws-1's record is autonomous, so the
@@ -165,6 +169,7 @@ func TestCheckNotDispatched(t *testing.T) {
   "state": "not-dispatched",
   "reason": "%s",
 ` + checkSessionB + `  "grant": [],
+  "untold_changes_state": "unknown",
   "points": [
     {
       "point": "merge-pr",
@@ -228,12 +233,15 @@ func TestCheckRecordUnusable(t *testing.T) {
     "instance": "ws-1"
   },
 `
-	// Asked no --point, the answer is today's with only the session added.
-	const noPoints = head + `  "grant": []
+	// Asked no --point, the answer has the session and whether niwa knows the
+	// untold changes, and no points.
+	const noPoints = head + `  "grant": [],
+  "untold_changes_state": "unknown"
 }
 `
 	// Every point is person with author exclusion on, read from no policy.
 	const withPoints = head + `  "grant": [],
+  "untold_changes_state": "unknown",
   "points": [
     {
       "point": "merge-pr",
@@ -365,7 +373,7 @@ func TestCheckPlainText(t *testing.T) {
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
-	// Asked no --point, the plain answer is today's bytes in every state:
+	// Asked no --point, the plain answer has no point line in any state, and
 	// the session member is JSON only.
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if r.stdout != boundHead {
@@ -390,13 +398,43 @@ func TestCheckPlainText(t *testing.T) {
 
 	removeRecord(t, inst)
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
-	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n"; r.stdout != want {
+	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\nuntold changes: unknown\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "teardown").mustSucceed(t)
-	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n" +
+	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\nuntold changes: unknown\n" +
 		"point teardown: decider person, author exclusion on (record-unusable)\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+}
+
+// The plain answer has a line for changes the session hasn't been told about
+// only when there are some, or when niwa doesn't know.
+func TestCheckPlainTextOfUntoldChanges(t *testing.T) {
+	_, inst := boundWorkspace(t)
+	plain := func() string {
+		return runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t).stdout
+	}
+	rec := showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR)
+	for _, add := range []authority.Authority{authority.CloseIssue, authority.CutRelease} {
+		if _, err := authority.Apply(&rec, authority.ChangeRequest{Add: []authority.Authority{add}}, time.Now(), authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec.Change.Noticed = 2
+	writeShowRecord(t, inst, rec)
+	told := plain()
+	if strings.Contains(told, "untold") {
+		t.Errorf("once told, stdout =\n%s", told)
+	}
+	rec.Change.Noticed = 0
+	writeShowRecord(t, inst, rec)
+	if got := plain(); got != told+"untold changes: 2\n" {
+		t.Errorf("with two untold, stdout =\n%s\nand once told\n%s", got, told)
+	}
+	writeRawRecord(t, inst, `{"schema": "niwa.authority.record/v2", "dispatch_id": "`+showDispatchA+`"}`)
+	if got := plain(); !hasLine(got, "untold changes: unknown") {
+		t.Errorf("of a later niwa's record, stdout =\n%s", got)
 	}
 }
 

@@ -3,6 +3,7 @@ package niwa
 import (
 	"context"
 	"io/fs"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/envtext"
@@ -23,6 +24,16 @@ func StubOwner(uid int, paths ...string) (restore func()) {
 	}
 	return func() { ownerOf = realOwner }
 }
+
+// SetConfirmWithin has ConfirmHooks wait for d until restore is called.
+func SetConfirmWithin(d time.Duration) (restore func()) {
+	was := confirmWithin
+	confirmWithin = d
+	return func() { confirmWithin = was }
+}
+
+// ConfirmWithin is how long ConfirmHooks waits.
+func ConfirmWithin() time.Duration { return confirmWithin }
 
 // GuardOff has PrepareInstance take no variable's value out of what it returns
 // until restore is called, so that a test sees what its sources say.

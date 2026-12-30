@@ -75,7 +75,8 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 //
 // attach/logs exit 0 (dispatch only calls attach without --detach; the scenarios
 // pass --detach, so attach is never reached, but the fake handles it for
-// completeness). stop rewrites the job state to a terminal "done" (the shape a
+// completeness). stop rewrites the job state to a terminal "done" under the
+// session id the entry already had, whichever id it was asked with (the shape a
 // real `claude stop` produces); note that under delete-only teardown a terminal
 // state keeps the instance -- only deleting the session (its job entry gone)
 // makes a later reap reclaim it. A launch also leaves a `running` marker in the
@@ -109,7 +110,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
 	bg := pickSession + `
   short=$(printf '%s' "$sid" | cut -c1-8)
   jobdir="$jobs/$short"
-  mkdir -p "$jobdir"
+  mkdir -p "$jobdir" "${jobs%/jobs}/sessions"
   printf '%s\n' "$*" > "$HOME/dispatch-launch-argv"
   printf '%s\0' "$@" > "$HOME/dispatch-launch-argv-elements"
   rm -f "$HOME/dispatch-launch-otel"; [ "${OTEL_RESOURCE_ATTRIBUTES+set}" = set ] && printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" > "$HOME/dispatch-launch-otel"
@@ -155,10 +156,11 @@ case "$1" in
     exit 0
     ;;
   stop)
-    sid="$2"
-    short=$(printf '%%s' "$sid" | cut -c1-8)
+    # niwa stops a session by its short id; the entry keeps the full one.
+    short=$(printf '%%s' "$2" | cut -c1-8)
     jobdir="$jobs/$short"
     if [ -f "$jobdir/state.json" ]; then
+      sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$jobdir/state.json")
       printf '{"sessionId":"%%s","template":"bg","state":"done","cwd":""}\n' "$sid" > "$jobdir/state.json"
       rm -f "$jobdir/running"
     fi
@@ -479,6 +481,21 @@ func noDispatchOriginMappingRemains(ctx context.Context) error {
 	return nil
 }
 
+// makeJobDir makes the folder of the job entry name and returns it. An empty
+// name makes the jobs folder alone, for a session with no entry. Claude Code
+// keeps its process records in a sessions folder beside its jobs, so that one is
+// made too: without it niwa can't tell whether a session is open.
+func makeJobDir(s *testState, name string) (string, error) {
+	claude := filepath.Join(s.homeDir, ".claude")
+	dir := filepath.Join(claude, "jobs", name)
+	for _, d := range []string{dir, filepath.Join(claude, "sessions")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return "", fmt.Errorf("making Claude Code's folder %q: %w", d, err)
+		}
+	}
+	return dir, nil
+}
+
 // theDispatchSessionIsDeleted removes the session's Claude Code job entry under
 // $HOME/.claude/jobs/<short>/, the shape produced when the developer deletes the
 // session from the Agent View. A gone job entry is the reaper's liveness signal
@@ -538,8 +555,8 @@ func theDispatchSessionIsResumedAs(ctx context.Context, oldID, newID string) (co
 	if !strings.Contains(string(state), oldID) {
 		return ctx, fmt.Errorf("the job state of %s doesn't name it: %s", oldID, state)
 	}
-	job := filepath.Join(jobs, newID[:8])
-	if err := os.MkdirAll(job, 0o755); err != nil {
+	job, err := makeJobDir(s, newID[:8])
+	if err != nil {
 		return ctx, err
 	}
 	if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(strings.ReplaceAll(string(state), oldID, newID)), 0o644); err != nil {

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -45,6 +44,7 @@ func nothingUnder(t *testing.T, root, id string) {
 		filepath.Join(workspace.SessionStateDir(root), id+".json"),
 		filepath.Join(workspace.SessionStateDir(root), id+".lock"),
 		filepath.Join(workspace.HoldDir(root), id+".json"),
+		filepath.Join(workspace.RunningModeDir(root), id+".json"),
 	} {
 		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s is still there: %v", p, err)
@@ -55,11 +55,11 @@ func nothingUnder(t *testing.T, root, id string) {
 // captureAs makes resume's capture report id for the rest of the test.
 func captureAs(t *testing.T, id string) {
 	t.Helper()
-	prev := dispatchCapture
-	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+	prev := resumeCapture
+	resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 		return id, id[:8], nil
 	}
-	t.Cleanup(func() { dispatchCapture = prev })
+	t.Cleanup(func() { resumeCapture = prev })
 }
 
 func newLifecycleResumeFixture(t *testing.T) *resumeFixture {
@@ -196,17 +196,20 @@ func TestStopAndResumeKeepStateAndHold(t *testing.T) {
 }
 
 // Reap and destroy end a session through deleteMapping, which removes its
-// state file and lock file with the hold and the stop note. A mode change
-// naming it is then refused with not-dispatched: the launch record outlives
-// the removal (it is the way back in for resume), so the target still
-// resolves, but no session record says dispatch started it, and nothing is
-// written.
+// state file and lock file with the hold, the stop note and the running mode.
+// A mode change naming it is then refused with not-dispatched: the launch
+// record outlives the removal (it is the way back in for resume), so the
+// target still resolves, but no session record says dispatch started it, and
+// nothing is written.
 func TestReapRemovesTheSessionState(t *testing.T) {
 	f := newModeFixture(t, "interactive")
 	if out, err := f.set(t, "auto", "--session", modeTestSession, "--json"); err != nil {
 		t.Fatalf("mode set: %v %s", err, out)
 	}
 	if _, err := workspace.WriteHold(f.root, modeTestSession, "waiting"); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.RecordRunningMode(f.root, modeTestSession, "default", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

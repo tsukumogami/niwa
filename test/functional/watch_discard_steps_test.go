@@ -14,6 +14,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/testutil/holderstub"
 )
 
 // Steps for niwa watch discard given one staged review.
@@ -30,6 +31,35 @@ func registerWatchDiscardSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the noted review's session was removed in claude agents$`, theNotedReviewsSessionWasRemoved)
 	ctx.Step(`^the staged record of "([^"]*)" names an instance outside the workspace$`, theStagedRecordNamesAnInstanceElsewhere)
 	ctx.Step(`^the discard document lists:$`, theDiscardDocumentLists)
+	ctx.Step(`^Claude Code keeps no process records$`, claudeCodeKeepsNoProcessRecords)
+	ctx.Step(`^I run niwa (stop|destroy) on the noted review's instance$`, iRunOnTheNotedReviewsInstance)
+
+	var other *holderstub.Process
+	quit := func() {
+		if other != nil {
+			other.End()
+			other = nil
+		}
+	}
+	ctx.Step(`^another program has the noted review's session open$`, func(ctx context.Context) error {
+		s, n, err := noted(ctx)
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(s.homeDir, ".claude", "sessions")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		other, err = holderstub.Start(holderstub.Holder{
+			SessionsDir: dir, Session: n.session, Kind: "interactive", Entrypoint: "sdk-ts", Dir: s.homeDir,
+		})
+		return err
+	})
+	ctx.Step(`^the other program quits$`, func() { quit() })
+	ctx.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		quit()
+		return ctx, nil
+	})
 }
 
 // iDiscardTheStagedReview runs niwa watch discard <flags> -- <name>.
@@ -91,6 +121,27 @@ func iRunOnTheNotedReview(ctx context.Context, what string) error {
 		args = []string{"cleanup", n.handle}
 	}
 	return runNiwaElements(s, s.workspaceRoot, args)
+}
+
+func iRunOnTheNotedReviewsInstance(ctx context.Context, command string) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	return runNiwaElements(s, s.workspaceRoot, []string{command, filepath.Base(n.instance)})
+}
+
+// claudeCodeKeepsNoProcessRecords removes the scenario's own folder of them,
+// and has the stub leave it out from here on.
+func claudeCodeKeepsNoProcessRecords(ctx context.Context) error {
+	s, _, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(s.retask.stub.State, "no-process-records"), nil, 0o600); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(s.homeDir, ".claude", "sessions"))
 }
 
 // notedReviewParts says which of the noted review's parts are on disk.

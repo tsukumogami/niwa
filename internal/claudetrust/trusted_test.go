@@ -35,6 +35,9 @@ func TestIsTrusted(t *testing.T) {
 	if trusted, known := IsTrusted(env, instance); trusted || !known {
 		t.Errorf("no config file: got trusted=%v known=%v, want untrusted and known", trusted, known)
 	}
+	if !ConfigMissing(env) {
+		t.Error("ConfigMissing = false with no config file")
+	}
 
 	writeConfig(t, home, `{"projects":{"`+instanceKey+`":{"hasTrustDialogAccepted":true}}}`)
 	if trusted, known := IsTrusted(env, instance); !trusted || !known {
@@ -47,6 +50,9 @@ func TestIsTrusted(t *testing.T) {
 	}
 
 	writeConfig(t, home, `{"projects":{"`+instanceKey+`":{"hasTrustDialogAccepted":false}}}`)
+	if ConfigMissing(env) {
+		t.Error("ConfigMissing = true with a config file")
+	}
 	if trusted, known := IsTrusted(env, instance); trusted || !known {
 		t.Errorf("explicitly untrusted: got trusted=%v known=%v", trusted, known)
 	}
@@ -63,6 +69,25 @@ func TestIsTrusted(t *testing.T) {
 
 	if _, known := IsTrusted(Env{}, instance); known {
 		t.Error("no home must report unknown")
+	}
+}
+
+// TestConfigMissing_LegacyFile: the legacy file, which Claude Code reads
+// instead whenever it exists, is a configuration too.
+func TestConfigMissing_LegacyFile(t *testing.T) {
+	env := Env{Home: t.TempDir()}
+	legacy, err := legacyConfigFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ConfigMissing(env) {
+		t.Error("ConfigMissing = true with a legacy config file")
 	}
 }
 

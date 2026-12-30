@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,6 +75,16 @@ func keptUnitsByRule(workspaceRoot string, u rollbackUnit) []removalpass.KeptUni
 	return removalpass.KeptUnitLines(name, verdict)
 }
 
+// keptForOpenSession reports whether one of kept is what removalpass.OpenHold
+// answered. The rule's own hold checks, such as a wait record's, share its name,
+// and each of those gives a path, a date to look again, or that it is due.
+func keptForOpenSession(kept []removalpass.KeptUnit) bool {
+	return slices.ContainsFunc(kept, func(k removalpass.KeptUnit) bool {
+		c := k.Check
+		return c.Name == removal.CheckHold && len(c.Paths) == 0 && c.Review.IsZero() && !c.Due
+	})
+}
+
 // keptWhys is what kept an instance, each reason cleaned as reportKeptUnit
 // prints it, for a caller's own line.
 func keptWhys(kept []removalpass.KeptUnit) string {
@@ -115,11 +126,12 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 }
 
 // withdrawKeptReviewTrust withdraws the Claude trust grants a review
-// instance's state records once the removal rule has kept the instance the
-// watch would have destroyed. The destroy would have withdrawn them; a kept
-// review instance holds the PR's content and must not stay trusted while it
-// waits for a later reap. The warnings pass removal.ScrubEvidence on their
-// way to stderr, as a destroy's do (realDestroyInstance).
+// instance's state records once the removal rule, or discard's wait right
+// before the destroy, has kept the instance the watch would have destroyed. The
+// destroy would have withdrawn them; a kept review instance holds the PR's
+// content and must not stay trusted while it waits for a later reap. The
+// warnings pass removal.ScrubEvidence on their way to stderr, as a destroy's do
+// (realDestroyInstance).
 func withdrawKeptReviewTrust(instancePath string) {
 	w := removalpass.NewScrubLineWriter(os.Stderr, 400)
 	defer w.Flush()

@@ -805,13 +805,14 @@ func TestNameThatIsntAProcessID(t *testing.T) {
 			path := filepath.Join(f.c.SessionsDir, name)
 			f.write(path, mine(t, sid, "bg"))
 			s := f.read()
-			both(t, s, []string{sid}, f.one, unusable(0))
+			want := Answer{Cause: CauseRecordUnusable, RecordFile: name}
+			both(t, s, []string{sid}, f.one, want)
 			both(t, s, []string{other}, f.one, notHeld)
 			if s.NotOurs(0, nil) {
 				t.Error("process 0 is said to have a record")
 			}
 			f.write(path, "{}")
-			both(t, f.read(), []string{other}, f.two, unusable(0))
+			both(t, f.read(), []string{other}, f.two, want)
 		})
 	}
 }
@@ -859,4 +860,36 @@ func BenchmarkRead(b *testing.B) {
 	}
 	sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
 	b.ReportMetric(float64(took[len(took)/2].Microseconds())/1000, "median-ms")
+}
+
+func TestIDs(t *testing.T) {
+	entry := func(id, next string) map[string]any { return map[string]any{"sessionId": id, "resumeSessionId": next} }
+	for name, tc := range map[string]struct {
+		jobs     map[string]any
+		want     []string
+		disputed string
+	}{
+		"its own id alone":                {nil, []string{sid}, ""},
+		"the chain of second ids":         {map[string]any{sid[:8]: entry(sid, second), second[:8]: entry(second, third)}, []string{sid, second, third}, ""},
+		"two entries that agree":          {map[string]any{sid[:8]: entry(sid, second), sid: entry(sid, second)}, []string{sid, second}, ""},
+		"two entries that disagree":       {map[string]any{sid[:8]: entry(sid, second), sid: entry(sid, third)}, []string{sid}, sid},
+		"a second id that can't be used":  {map[string]any{sid[:8]: entry(sid, "../x")}, []string{sid}, sid[:8]},
+		"another session's bad second id": {map[string]any{other[:8]: entry(other, "../x")}, []string{sid}, ""},
+		"an entry of no session":          {map[string]any{"odd": map[string]any{}}, []string{sid}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			for folder, v := range tc.jobs {
+				f.job(folder, v)
+			}
+			got, disputed := f.read().IDs([]string{sid, "not an id", ""})
+			if !reflect.DeepEqual(got, tc.want) || disputed != tc.disputed {
+				t.Errorf("IDs = %v, %q, want %v, %q", got, disputed, tc.want, tc.disputed)
+			}
+		})
+	}
+	var none *Snapshot
+	if got, disputed := none.IDs([]string{sid}); !reflect.DeepEqual(got, []string{sid}) || disputed != "" {
+		t.Errorf("with no read, IDs = %v, %q", got, disputed)
+	}
 }

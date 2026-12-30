@@ -67,7 +67,8 @@
 // state working, one session_cron task in flight), PROCESS ("real" gives each
 // new session, and each session a wake continues in place, a real worker
 // process whose pid the listing shows; it runs for at most a minute) and
-// LINGER (the seconds a real worker process outlives its stop).
+// LINGER (the seconds a real worker process outlives its stop). A file
+// no-process-records there stands for a Claude Code that keeps none.
 //
 // Beside it the stub installs `koto` (koto.sh), which answers the open-question
 // read niwa retask makes before a wake: `session list` names an anchor,
@@ -290,8 +291,11 @@ func (s *Stub) WriteJobState(short string, doc map[string]any) error {
 	// tests that use it run with CLAUDE_CONFIG_DIR unset, so the jobs sit at
 	// the default spot under that home.
 	dir := filepath.Join(s.Home, ".claude", "jobs", short)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	// Claude Code keeps its process records in a sessions folder beside its jobs.
+	for _, d := range []string{dir, filepath.Join(s.Home, ".claude", "sessions")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -49,6 +50,7 @@ func newRBFixture(t *testing.T) rbFixture {
 	if err := os.MkdirAll(jobsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	makeSessionsDir(t, jobsDir)
 	return rbFixture{root: root, inst: inst, jobsDir: jobsDir}
 }
 
@@ -595,6 +597,8 @@ func TestCleanupRule_AFactsReadCutShortKeeps(t *testing.T) {
 
 // With no session named, a jobs root that can't be resolved doesn't stop
 // the facts read: it reads no session as deleted, so the wait still keeps.
+// Without the wait the unit stays too, since whether its recorded session is
+// open can't be told with no jobs root.
 func TestCleanupRule_AnUnresolvedJobsRootStillReadsTheFacts(t *testing.T) {
 	f := newRBFixture(t)
 	f.mapDispatched(t, rbSessionA)
@@ -610,12 +614,11 @@ func TestCleanupRule_AnUnresolvedJobsRootStillReadsTheFacts(t *testing.T) {
 		t.Fatalf("want the wait to keep with the jobs root unresolved:\n%s", out)
 	}
 
-	// With no fact to keep it, the unit goes as before.
 	if _, err := workspace.RemoveHold(f.root, rbSessionA); err != nil {
 		t.Fatal(err)
 	}
-	if kept, out := f.judge(t); kept {
-		t.Fatalf("kept with the jobs root unresolved and no fact:\n%s", out)
+	if kept, out := f.judge(t); !kept || !strings.Contains(out, "hold check: "+sessionhold.ReasonOpenElsewhereUnknown+": ") {
+		t.Fatalf("kept %v with the jobs root unresolved and no wait, want it kept since its session may be open:\n%s", kept, out)
 	}
 
 	// A cleanup that names a session still refuses as before: the unit

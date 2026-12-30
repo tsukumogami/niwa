@@ -31,10 +31,11 @@ func TestTheWatchersOwnMarkKeepsTheInstance(t *testing.T) {
 		row  bool
 		lost bool
 		why  string
+		want string
 	}{
-		"gone":                          {false, false, observe.DropEntryGone},
-		"stopped, and a day has passed": {true, false, observe.DropTooOld},
-		"stopped by an act nobody saw":  {true, true, observe.DropTurnUnproven},
+		"gone":                          {false, false, observe.DropEntryGone, gaveUp},
+		"stopped, and a day has passed": {true, false, observe.DropTooOld, gaveUp},
+		"stopped by an act nobody saw":  {true, true, observe.DropTurnUnproven, noTurn},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ws := fixturews.New(t)
@@ -79,8 +80,8 @@ func TestTheWatchersOwnMarkKeepsTheInstance(t *testing.T) {
 			if d := st.DroppedWake; d == nil || d.Why != k.why || d.TurnID != "call-1" || !st.InFlight.IsZero() || st.PendingWake != nil {
 				t.Fatalf("state = %+v, want only a mark on call-1 with %s", st, k.why)
 			}
-			if keeps := c.keeps(t); len(keeps) != 1 || !strings.Contains(keeps[0].Evidence, gaveUp) {
-				t.Fatalf("keeps = %+v, want one: %s", keeps, gaveUp)
+			if keeps := c.keeps(t); len(keeps) != 1 || !strings.Contains(keeps[0].Evidence, k.want) {
+				t.Fatalf("keeps = %+v, want one: %s", keeps, k.want)
 			}
 
 			c.transcript(t, id, c.laterTurn(t))

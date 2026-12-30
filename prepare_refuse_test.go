@@ -130,6 +130,8 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 			[2]string{"loop/niwa", "other"}, [2]string{"loop/other", "niwa"}), "can't be read"},
 		{"a root with a quote", "request-invalid", rootAt("root's"), "quote"},
 		{"a root with a control character", "request-invalid", rootAt("a\tb"), "control character"},
+		{"a relative shell", "request-invalid", func(o *niwa.PrepareOptions) { o.Shell = "bin/sh" }, "Shell"},
+		{"a shell with a control character", "request-invalid", func(o *niwa.PrepareOptions) { o.Shell = "/bin/s\nh" }, "Shell"},
 		{"a relative root", "request-invalid", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = "work" }, "absolute"},
 		{"a root that isn't there", "folder-missing", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = filepath.Join(w.base, "nothing") }, "WorkspaceRoot (below " + strconv.Quote(w.base) + ") doesn't exist"},
 		{"a folder with no configuration", "not-workspace-root", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = w.home }, "home"},
@@ -289,8 +291,11 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 }
 
 // guideReasons is the reasons in the guide's table for PrepareInstance, sorted.
-func guideReasons(page string) []string {
-	_, section, _ := strings.Cut(page, "\n### Why PrepareInstance refuses\n")
+func guideReasons(page string) []string { return listedReasons(page, "PrepareInstance") }
+
+// listedReasons is the reasons in the guide's table for call, sorted.
+func listedReasons(page, call string) []string {
+	_, section, _ := strings.Cut(page, "\n### Why "+call+" refuses\n")
 	section, _, _ = strings.Cut(section, "\n## ")
 	section, _, _ = strings.Cut(section, "\n### ")
 	var listed []string

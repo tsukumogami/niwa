@@ -4,14 +4,18 @@
 // does. It talks to no model and needs no login.
 //
 // Each start is one JSON line in the file runs.jsonl beside the program: its
-// arguments, its environment and its working directory.
+// arguments, its environment and its working directory. The first message of a
+// session its caller holds is in the file first-message there, and what its start
+// hooks printed in the file context.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -86,6 +90,44 @@ func newSession(beside string) (string, error) {
 
 func claude(args []string, beside, dir string) error {
 	jobs := filepath.Join(os.Getenv("HOME"), ".claude", "jobs")
+	// A session its caller holds runs its start hooks, says so, gets its first
+	// message on standard input, as a line of JSON, and leaves no job.
+	if i := slices.Index(args, "--session-id"); i >= 0 && i+1 < len(args) {
+		if err := startHooks(args, beside, dir, args[i+1]); err != nil {
+			return err
+		}
+		fmt.Println("waiting for a message")
+		if j := slices.Index(args, "--input-format"); j < 0 || j+1 >= len(args) || args[j+1] != "stream-json" {
+			return fmt.Errorf("no streamed input: %q", args)
+		}
+		var line struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		input, err := io.ReadAll(os.Stdin) // the caller has to close it
+		if err != nil {
+			return err
+		}
+		if len(input) > 0 {
+			if strings.Index(string(input), "\n") != len(input)-1 {
+				return fmt.Errorf("the input is not one line: %q", input)
+			}
+			if err := json.Unmarshal(input, &line); err != nil {
+				return err
+			}
+			if line.Type != "user" || line.Message.Role != "user" {
+				return fmt.Errorf("the input is no user message: %q", input)
+			}
+			if err := os.WriteFile(filepath.Join(beside, "first-message"), []byte(line.Message.Content), 0o600); err != nil {
+				return err
+			}
+		}
+		fmt.Println("started " + args[i+1])
+		return nil
+	}
 	switch args[0] {
 	case "--version":
 		fmt.Println("2.1.332 (Claude Code)")

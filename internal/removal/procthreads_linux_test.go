@@ -192,8 +192,8 @@ func TestListProcesses_AProcessThatRefusesToBeReadIsLeftOut(t *testing.T) {
 	}
 }
 
-// Discard's hook wait asks this of each listed process. A gone answer for one
-// that still runs would make it wait its full time for nothing.
+// The wait before a delete asks this of each listed process. A gone answer for
+// one that still runs would let the delete go ahead under it.
 func TestSessionOwnsProcess_AProcessWhoseFirstThreadEndedIsRead(t *testing.T) {
 	_, cmd := threadChild(t, firstThreadEnds, SessionEnvVar+"=sess-a")
 	start, err := processStart(cmd.Process.Pid)

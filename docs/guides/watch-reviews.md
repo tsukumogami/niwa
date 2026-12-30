@@ -951,29 +951,33 @@ For each review, discard:
 
 1. takes the review instance's lock, so it never races a resume, destroy or
    reap acting on the instance;
-2. runs the workspace's pre-removal command (`[session.before_remove]`);
-3. asks niwa's removal rule about the instance and the session's job
+2. asks whether another program has the review's session open, as the [passes
+   do](held-sessions.md);
+3. runs the workspace's pre-removal command (`[session.before_remove]`);
+4. asks niwa's removal rule about the instance and the session's job
    directory, which `claude rm` deletes. Only the check for live processes
    is left out, since the session may still be running;
-4. records the pull request as handled at the head the last pass saw, so the
+5. records the pull request as handled at the head the last pass saw, so the
    next pass doesn't stage it again. If this review has ended and a later one
    was given another commit, the pull request stays recorded at that commit;
-5. stops the review's Claude Code session if it's running and asks the rule
-   again, in case the session wrote something before it stopped;
-6. removes the session from the agent view with `claude rm`, never with the
+6. stops the review's Claude Code session if it's running;
+7. waits for the session's own processes to leave the instance and the job
+   directory (see below), then asks the rule again, in case the session or one
+   of them wrote something, and last asks again who has the session open;
+8. removes the session from the agent view with `claude rm`, never with the
    option that throws away unpushed work;
-7. waits, for at most 10 seconds, for the stopped session's own processes
-   to leave the instance (see below);
-8. asks the whole rule once more, about the instance alone now that the job
-   directory is gone, and destroys the instance;
-9. deletes the session mapping, then the staged record.
+9. does step 7 once more for the instance alone, now that the job directory is
+   gone, and destroys the instance. This also happens when there was no session
+   left to stop or remove. The two waits together take at most 10 seconds;
+10. deletes the session mapping, then the staged record. If the instance was gone
+    from the start, it first asks once more who has the session open.
 
 Nothing is forced. A review is kept, with its record, and reported with the
 reason when another command or program holds its instance, the pre-removal command
 refuses it, the removal rule keeps it or can't be asked, or Claude Code won't
 stop or remove its session; discard goes on to the rest and exits 1 at the
 end. So a commit nobody pushed, in the instance or in the session's job
-directory, keeps the whole review. One kept at steps 1 to 3 hasn't been
+directory, keeps the whole review. One kept at steps 1 to 4 hasn't been
 touched, its session included. If another command removed the instance in the
 meantime and the job directory is still there, discard keeps the review too.
 It names the directory and says whether it found unpushed work there, found
@@ -992,11 +996,40 @@ parse when no readable record names the review's instance. Discard looks before
 it touches anything and again once the review's own session is gone.
 
 A review whose session another program has open is kept too, with its
-instance, and the reason begins `open-elsewhere`. Close the session in that
-program, then run discard again. If discard had already stopped the review's
-own job when it saw this, the reason says so. While the review's own job still
-runs, the reason can instead be that Claude Code lists the session under
-another id; the review is kept either way.
+instance, and the reason begins `open-elsewhere`. It names the process to quit.
+Close the session in that program, then run discard again. When niwa can't
+tell, the reason begins `open-elsewhere-unknown` and says what to clear first
+(see [Clearing a record niwa can't
+use](held-sessions.md#clearing-a-record-niwa-cant-use)). A terminal that shows
+the review's session through `claude attach` isn't another program. Another
+session recorded for the same instance keeps the review in the same way while a
+program has that one open.
+
+What a refusal has already done depends on when it comes:
+
+- **Before the stop**, nothing. The session keeps running, and the review is as
+  it was.
+- **After the stop**, before `claude rm`: the review's open needs are withdrawn,
+  its koto wait is ended, the pull request is recorded as handled and the session
+  is stopped. The session is still in the agent view, and its job directory, the
+  instance and the record are there. For a process or an open
+  session, the reason ends `(discard has already stopped its session)` when
+  discard was the one that stopped it.
+- **After `claude rm`**: the session and its job directory are gone. The
+  instance, the session mapping and the record stay, and the reason says so.
+
+In each case the same command finishes the discard once the cause is gone. It
+doesn't repeat what is done. After `claude rm`, quit the program the reason names
+before you run it again. The next run may not see that the session is still open
+there, and then removes the instance.
+
+While the review's own job still runs, the reason can instead be that Claude
+Code lists the session under another id; the review is kept either way.
+
+Where Claude Code has no `sessions` folder, niwa can never tell who has a
+session open. [Clearing a record niwa can't
+use](held-sessions.md#clearing-a-record-niwa-cant-use) gives the steps for such a
+review.
 
 The staged record goes last, so a review keeps its handle until nothing else
 is left of it. When a later step fails, say because the instance can't be
@@ -1019,8 +1052,10 @@ below it:
   agents`, then run the same command again. Removing a session deletes its
   job directory, so when discard found work or couldn't tell, save what you
   want to keep before you remove it.
-- **With none listed**, discard goes on as for any review, with every check
-  in the list above and the one for live processes from the start. A job
+- **With none listed**, discard first warns on standard error that it can't ask
+  whether another program has that session open. Then it goes on as for any
+  review, with every check in the list above and the one for live processes from
+  the start. A job
   directory left by a session that ran in the instance doesn't keep the
   review. Discard leaves it where it is, unchecked, and names it in the
   result; delete it yourself once you've looked at it.
@@ -1121,39 +1156,57 @@ counts this way, and only in discard: a link or a directory there keeps the
 instance, and a pass that retires a review, or a reap, still keeps an
 instance on its draft.
 
+The session's [Go build cache](#what-a-session-can-read), `go-build-cache` at
+the instance root, goes with the instance too, with everything in it, whoever
+wrote it. It goes the same way when a pass or `niwa watch open` clears away a
+session that has ended, and with a document session. Only a real folder at
+that exact path counts: a link or a file there keeps the instance. So does a
+repository in the folder with work that's nowhere else, a process still
+running in it, or a workspace pattern that matches the folder and [counts it
+as unique work](ephemeral-session-instances.md#counting-paths-as-unique-work).
+`niwa destroy`, `niwa reset` and a reap count the folder like any other file.
+When it's all that keeps an instance, `niwa destroy --force <name>` removes it.
+
 A hook the review's session started can still be running for a moment
-after the session stops, with its working directory in the instance, and
-the removal rule keeps an instance any live process sits in. So before it
-asks the rule, discard waits up to 10 seconds for the session's own
-processes to finish. A process counts as the session's own only when niwa
-can prove it: it runs as your user, and the `CLAUDE_CODE_SESSION_ID` in the
-environment it started with is the review's session id. niwa reads that
-environment from `/proc/<pid>/environ` on Linux and through the
-`KERN_PROCARGS2` sysctl on macOS. A process's name, working directory or
-parent never counts. A process that is already exiting counts as gone:
-Linux refuses even its own user's read of an exiting process's environment,
-and niwa tells that refusal apart by what `/proc/<pid>/stat` shows: a
-zombie or dead state, or the kernel's exiting flag. Discard doesn't wait for
-any other process in the instance (another session's, one with no session
-id, another user's, or one whose environment can't be read); the rule keeps
-the instance for it as before, and discard prints a line naming the process
-and why it didn't wait. A process of the session's that is still running
-after the wait keeps the instance too, with a line saying so. Discard never
-stops one of these processes: a hook may be writing state when it's
-interrupted, and the instance waits for the normal lifecycle instead. The
-rule itself is unchanged, and asked the same way after the wait:
+after the session stops, and it may still write to the instance or to the
+session's job directory. So discard waits for the session's own processes, up to
+10 seconds in all, before it asks the rule and deletes either one. A process
+counts as the session's own when niwa can prove it: it runs as your user, and the
+`CLAUDE_CODE_SESSION_ID` in the environment it started with is the review's
+session id. niwa reads that environment from `/proc/<pid>/environ` on Linux and
+through the `KERN_PROCARGS2` sysctl on macOS. Two more are waited for. One is the
+session's background worker, which niwa knows by the process id and start time it
+read before the stop. If either couldn't be read, the worker gets no such
+exception. The other is a terminal running `claude attach` for this session. A
+process's name, working directory or parent never counts. Each of these processes is
+waited for when it works there and also when it only has a file open there, since it
+may still be writing that file. A helper registered with
+`niwa helper` that works in the job directory is left out. A process that is
+already exiting counts as gone: Linux refuses even its own user's read of an
+exiting process's environment, and niwa tells that refusal apart by what
+`/proc/<pid>/stat` shows: a zombie or dead state, or the kernel's exiting flag.
+
+A process that still runs when the time is up keeps the review. One that works
+there and that niwa can't tie to the session (another session's, one with no
+session id, or one whose environment can't be read) keeps it without a wait, and
+discard names it: run discard again once it has ended. When that process belongs to
+a program that has the review's session open, the reason is the `open-elsewhere`
+one. niwa sees only the processes the system shows it. On Linux it can't see where
+another user's process works.
+Discard never stops one of these processes, since a hook may be writing state
+when it's interrupted. The rule itself is unchanged, and it's asked after the
+wait:
 
 ```
-niwa watch: staged review for acme/api#12 (handle watch_acme_api_12-e83b57c1): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
+process 4182 works in the instance and isn't known to be its session's (its environment holds no Claude Code session id): wait for it to end, or end it; then run discard again
 ```
 
-When only that last time keeps the instance, for a process still running in
-it, say, the session is already gone, but the review stays staged with its
-instance, its session mapping and its record, and discard exits 1. The line
-says the rule kept the instance and why. Run discard again once the process
-has ended.
+When only step 9 keeps the instance, for a process still running in it, say,
+the session is already gone, but the review stays staged with its instance, its
+session mapping and its record, and discard exits 1. The line says what kept
+the instance. Run discard again once that has ended.
 
-A discarded pull request stays recorded at the commit step 4 names, so the
+A discarded pull request stays recorded at the commit step 5 names, so the
 next pass doesn't stage it again. Once it gets a new head, a pass
 stages it fresh. The exception is a review staged by an older niwa that ended
 without a draft (see [Secret-named variables](#secret-named-variables)).
@@ -1419,8 +1472,20 @@ Claude Code gives a session's commands a temporary folder outside the
 instance. A command may not be able to read back what it wrote there, so a
 program that needs a temporary folder, `go test` for one, can fail. Then the
 command itself has to set `TMPDIR` to a folder that's there in the instance, as
-in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A `TMPDIR` set in your
-shell may not reach it.
+in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A review's prompt gives
+the session that command. A `TMPDIR` set in your shell may not reach it.
+
+That's all `go test` has to set. `go test` also writes to Go's build cache, so
+each session has its own: `go-build-cache` at the instance root, which niwa
+makes when it stages the session and names as `GOCACHE` in the session's
+settings. A session can't write to your own build cache or module cache, and it
+has no network, so a build that needs a module you haven't downloaded fails. A
+session staged by a niwa that didn't do this yet has no `go-build-cache` folder,
+and `go test` still fails there.
+
+niwa sets up a cache for Go only. `cargo` and `npm` get none. They haven't been
+tried in a session, so it isn't known whether a build or test that runs them
+works.
 
 The settings file a session is launched with also denies Claude Code's own
 reads where keys and logins are kept: `~/.ssh`, `~/.aws`, `~/.gnupg`,
@@ -2109,8 +2174,10 @@ the one `niwa watch staged` lists; the session id and the short id work too.
 workspace, one that's still running included. Both leave a decided session
 untouched, and the next pass cleans it up by its outcome.
 
-The removal rule is asked first here too, so a session it keeps is left whole,
-and the line about it names what was found. Unsaved work in the session's
+Discard asks who has the session open here too, at the same points, and waits
+for its processes in the same way. The removal rule is asked before the stop
+as well, so a session it keeps is left whole, and the line about it names what
+was found. Unsaved work in the session's
 instance is:
 
 - a new or changed file in the repository's clone: move the file out or delete
@@ -2120,7 +2187,8 @@ instance is:
   [can't tell is saved](ephemeral-session-instances.md#leftover-commits)
   counts too;
 - a file the session added outside the clone, such as a note at the instance
-  root: move it out or delete it.
+  root: move it out or delete it. The session's `go-build-cache` folder
+  doesn't count.
 
 A session that has written nothing yet has no unsaved work, so the command
 stops and discards it even while it's running. The koto store goes too. The
@@ -2377,6 +2445,9 @@ it checks each staged record:
   keeps the instance, nothing is torn down and the next pass asks again. If
   niwa's removal rule keeps it (unpushed work in it, say), the instance
   stays, its Claude trust is withdrawn, and the record is still discarded.
+  Nothing is removed while another program has the session open, or while niwa
+  can't tell, as it can't for a record with no session id. See [Sessions another
+  program has open](held-sessions.md).
 - **niwa can't read whether its session is gone.** Claude Code's jobs
   directory is missing or can't be trusted, or the session's entry in it
   can't be read. The record and the instance are kept, with a line saying
@@ -2423,9 +2494,10 @@ a review and names that command. The PR's own commits in `pr-clone/` don't
 keep the review, since niwa recorded the head it fetched. What the reviewer
 added there does: a commit after that head, a stash or an untracked file. So
 does a missing record of the head. `niwa destroy <instance>` refuses a
-review's instance for the same four reasons. Every other repository in the
-instance is checked as usual, and a `pr-clone/` in an instance that isn't a
-review is checked like any other.
+review's instance for the same four reasons, and for the files a build left in
+its `go-build-cache`. Every other repository in the instance is checked as
+usual, and a `pr-clone/` in an instance that isn't a review is checked like
+any other.
 
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that

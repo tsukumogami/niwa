@@ -45,6 +45,9 @@ func holdsLineage(value string) error {
 		}
 	}
 	for _, name := range launchplan.AttributeNames {
+		if name == launchplan.AttrHostName {
+			continue // a dispatched session has no program that holds it
+		}
 		if entries[name] == "" {
 			missing = append(missing, name)
 		}

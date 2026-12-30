@@ -53,12 +53,12 @@ func processStart(pid int) (time.Time, error) {
 // is gone for every purpose the caller has (niwa#1500). One whose first thread
 // alone has ended answers the same way, so its environment is then read from
 // a thread that still runs (niwa#1778). Without that, SessionOwnsProcess's one
-// caller, discard's hook wait (waitSessionProcesses in internal/cli), would be
-// told that a process it goes on listing is gone, and would wait its full time.
+// caller, the wait before a stopped session's folders go (SettleSession in
+// internal/removalpass), would take a process that still runs for one that ended.
 //
 // A live process can still read as gone for a moment while a thread of it calls
 // exec. There is no second look for that here, as there is in readProc: the
-// hook wait lists the processes again on its next poll, so it costs one poll.
+// wait lists the processes a second time before it takes one for gone.
 func readProcessIdentity(pid int) (processIdentity, error) {
 	if pid <= 0 {
 		return processIdentity{}, ErrNoProcess

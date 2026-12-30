@@ -34,6 +34,7 @@ var authorityOnlyInDocument = map[string]string{
 	"dispatch_source":          "whether the session may dispatch, which niwa dispatch checks itself",
 	"mcp_servers":              "the tool servers the session was launched with, which settle nothing",
 	"mcp_servers_source":       "the tool servers the session was launched with, which settle nothing",
+	"untold_changes_state":     "UntoldChanges is nil when it says unknown",
 	"roles.":                   "what niwa's gate lets a role run, which the gate reads itself",
 	"machine.":                 "this host as a machine setting names it, for a person writing one",
 	"root_session.":            "the session at the instance's root that asks, for a person writing a machine setting",
@@ -80,7 +81,10 @@ func TestEveryAuthorityMemberIsProjectedOrListed(t *testing.T) {
 	fields := func() string {
 		a := *projectAuthority(doc)
 		a.doc = authority.CheckDoc{}
-		return fmt.Sprintf("%+v", a)
+		// Not %+v, which prints where a pointer points and not what it holds.
+		encoded, err := json.Marshal(a)
+		must(t, err)
+		return string(encoded)
 	}
 	before := fields()
 	used := map[string]bool{}

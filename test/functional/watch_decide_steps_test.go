@@ -138,9 +138,14 @@ func plantStagedDocument(s *testState, root, ws, handle string) error {
 	if err != nil {
 		return err
 	}
+	// The session has ended and has no job entry. Its record still gives its id,
+	// as a captured launch's does: a pass keeps a launched one without it.
+	if _, err := makeJobDir(s, ""); err != nil {
+		return err
+	}
 	rec := watch.StagedRecord{
 		Handle: handle, Owner: "acme", Repo: "app", InstancePath: inst, SettingsDigest: digest,
-		Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md", Commit: "0123456789abcdef0123456789abcdef01234567",
+		Kind: watch.RecordKindDocument, SessionID: "00000000-0000-4000-8000-00000000a1fa", Path: "docs/briefs/BRIEF-alpha.md", Commit: "0123456789abcdef0123456789abcdef01234567",
 		Topic: "briefs-alpha", KotoRoot: store.Dir(), StagedSession: staged, Launched: true,
 		ReadPlaces: places,
 	}

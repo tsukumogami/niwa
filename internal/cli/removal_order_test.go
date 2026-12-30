@@ -379,8 +379,9 @@ func TestStagedRemains_EveryJudgmentWithoutAPreludeKeepsTheInstance(t *testing.T
 // --- an unreadable marker or a link ------------------------------------
 
 // A directory whose marker can't be read, or whose .niwa/ or instance.json
-// is a link, is kept as a check that couldn't run, with the copy-out way out
-// and no --force, and what the link points at is untouched.
+// is a link, is kept as a check that couldn't run. The refusal says to repair it or
+// to move the directory out, names no removal and says nothing about a wake, which
+// niwa hasn't asked about. What the link points at is untouched.
 func TestRemovalMarker_UnreadableOrLinkedIsCouldNotCheck(t *testing.T) {
 	target := canonicalTempDir(t)
 	if err := os.WriteFile(filepath.Join(target, "precious"), []byte("x"), 0o644); err != nil {
@@ -426,8 +427,13 @@ func TestRemovalMarker_UnreadableOrLinkedIsCouldNotCheck(t *testing.T) {
 			if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 				t.Errorf("answer = %q, want %q", got, clidoc.AnswerCouldNotCheck)
 			}
-			if !strings.Contains(err.Error(), "copy out") || strings.Contains(err.Error(), "--force") {
+			if !strings.Contains(err.Error(), "; repair that and run the same command again, or a person can move alpha "+movesOut) {
 				t.Errorf("the way out is wrong: %v", err)
+			}
+			for _, not := range []string{"--force", "by hand", "owe"} {
+				if strings.Contains(err.Error(), not) {
+					t.Errorf("the refusal says %q: %v", not, err)
+				}
 			}
 			if err := destroyAlpha(t, root); err == nil {
 				t.Error("destroy removed a directory whose marker it couldn't use")

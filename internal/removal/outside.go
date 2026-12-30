@@ -30,7 +30,20 @@ const stateTempPrefix = "instance.json.tmp-"
 // niwaGeneratedName reports whether name, an entry directly under an
 // instance's .niwa directory, is one niwa itself writes.
 func niwaGeneratedName(name string) bool {
-	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix)
+	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix) || launchSettingsTemp(name)
+}
+
+// launchSettingsTemp reports whether name is the temporary file the settings
+// file of a composed launch is written through (workspace.WriteStoreFile). A
+// removal has the lock that write is made under, so one it finds is of a killed
+// call.
+func launchSettingsTemp(name string) bool {
+	random, ok := strings.CutPrefix(name, workspace.LaunchSettingsFile+".")
+	if !ok {
+		return false
+	}
+	random, ok = strings.CutSuffix(random, ".tmp")
+	return ok && random != "" && strings.Trim(random, "0123456789") == ""
 }
 
 // niwaGenerated are the entries niwa itself writes directly under an
@@ -50,6 +63,7 @@ var niwaGenerated = map[string]bool{
 	DiscardName:            true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
+	"launch-settings.json": true,
 	"authority.json":       true,
 	"capture-pending.json": true,
 	"dispatch-pending":     true,
@@ -475,6 +489,10 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
 	}
+	discardedDirs := map[string]bool{}
+	for _, d := range u.DiscardedDirs {
+		discardedDirs[path.Clean(d)] = true
+	}
 	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
 	// skillsDir is empty when there is no delivery plan, and nothing under
@@ -661,7 +679,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 				s.classes.add(dirPath(slash), ClassGenerated, "")
 				return filepath.SkipDir
 			}
-			if matchAny(pats, slash, true) {
+			// d.IsDir is false for a link, so a link to a folder isn't one.
+			if discardedDirs[slash] || matchAny(pats, slash, true) {
 				s.classes.add(dirPath(slash), ClassDisposable, "")
 				return filepath.SkipDir
 			}

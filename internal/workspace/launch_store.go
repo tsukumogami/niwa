@@ -43,7 +43,8 @@ const LaunchRecordSchema = "niwa.launch/v1"
 // MaxLaunchRecordBytes is the most a launch record read takes from one file.
 const MaxLaunchRecordBytes = 64 << 10
 
-// LaunchRecord is what one dispatch launched a worker with.
+// LaunchRecord is what one dispatch launched a worker with, or what niwa
+// composed for a program to start a session with.
 type LaunchRecord struct {
 	Schema       string `json:"schema"`
 	DispatchID   string `json:"dispatch_id"`

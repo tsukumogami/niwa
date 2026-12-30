@@ -496,8 +496,11 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// Whether the session's instance was removed and another made at its
 		// path since.
 		InstanceRetaken: observerInstanceRetaken,
-		FillIn:          observerFillIn(home),
-		Facts:           observerFacts,
+		// Whether another instance the session was put in is there
+		// (observe_other_instance.go).
+		OtherInstance: observerOtherInstance,
+		FillIn:        observerFillIn(home),
+		Facts:         observerFacts,
 		// The same facts by the same rule, for a stopped or stalled session.
 		// They and StopFacts share one memory of the transcripts they read;
 		// Facts and StopStanding, asked about a dialog, scan the transcript

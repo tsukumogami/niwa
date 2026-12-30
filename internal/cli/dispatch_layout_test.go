@@ -68,7 +68,7 @@ var dispatchPathFiles = []string{
 	"../removalpass/session_records.go",
 }
 
-// The two files that sit beside the dispatch path and are deliberately not
+// The three files that sit beside the dispatch path and are deliberately not
 // scanned, each because the capability it delivers exists for one agent by
 // declaration rather than by omission:
 //
@@ -82,6 +82,10 @@ var dispatchPathFiles = []string{
 //	                     AgentCannotReceive for Codex) and for `niwa watch`'s
 //	                     review continuation, which is Claude Code harness
 //	                     surface throughout.
+//
+//	dispatch_trust.go    asks Claude Code's user configuration whether it
+//	                     would start a worker in the workspace. A Codex
+//	                     launch grants its own directory the trust it needs.
 //
 // Naming them here rather than leaving them silently uncovered is the point: an
 // exclusion a reader can check against a declaration is a different thing from
@@ -543,6 +547,10 @@ var excusedAgentNamingFiles = map[string]string{
 	// not the rest of the reap.
 	"../removalpass/launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",
 
+	// Kept to its own file so the excusal covers the trust check and not the
+	// rest of dispatch or init.
+	"dispatch_trust.go": "asks one agent's user configuration whether a background launch (DispatchLaunch, row 22) would be refused for trust; the other agent's launch, under the same row, grants its own working directory the trust it needs",
+
 	// Kept to its own file so the excusal covers the activity read and not
 	// the rest of the session facts.
 	"session_activity.go":     "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
@@ -551,6 +559,10 @@ var excusedAgentNamingFiles = map[string]string{
 	// The part of job_state.go the removal pass runs, under its second
 	// declaration.
 	"../removalpass/job_state.go": "reads the same job-state file for the reaper's liveness rule and its deleted-session reading, for a session that agent launched (DispatchLaunch, row 22)",
+
+	// Kept apart from job_state.go: jobstate.Decode, which that file reads through,
+	// takes an entry that can't be read for none, and here that must keep an instance.
+	"../removalpass/owed_wake_ids.go": "looks for the instance a session worked in, and whether the session is gone for good, in one agent's job entries (with the id a session was resumed as and the folders it worked in), transcripts and process records (DispatchLaunch, row 22), and tells a missing record from one that can't be read; the session watcher stops and wakes only that agent's sessions, so no other agent's session is owed a wake",
 
 	"../sessionlist/job_state.go": "reads the same job-state file for the listing: the name a session has now, and whether its entry is gone, which only that agent's job entry records (DispatchLaunch, row 22); the other agent keeps no such name or entry, so its rows leave current_name out",
 	"../sessionlist/activity.go":  "reads the activity of a listed session from the same origin labels, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent's sessions read agent-unsupported",

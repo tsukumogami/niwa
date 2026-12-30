@@ -36,7 +36,8 @@ type HolderRecord struct {
 	CopyID    string `json:"copy_id"`
 	SessionID string `json:"session_id"`
 	// DispatchID is the launch's. An instance PrepareInstance made has no
-	// authority record that names one, and its hold goes by the folder. A
+	// authority record that names one until Compose writes it, and until then
+	// its hold goes by the folder. A
 	// hold whose instance names another keeps nothing, since nothing tells that
 	// from a new instance at the old path. So a registration with another id is
 	// refused (checkDispatch), and a hold needs its instance's id to stay as it
@@ -66,6 +67,24 @@ type HolderRecord struct {
 // removalpass.HeldByProgram knows that wait, so a removal asks it and not Holds
 // alone.
 func (h HolderRecord) Holds() bool { return h.RegisteredAt != nil && h.ReleasedAt == nil }
+
+// holdsIn reports whether the program holds the session in instance.
+func (h HolderRecord) holdsIn(instance string) bool {
+	return h.Holds() && workspace.CanonicalPath(h.Instance) == workspace.CanonicalPath(instance)
+}
+
+// heldFor reports whether a program holds the session dispatchID launched in
+// instance. Its error is a refusal: the record of that can't be read.
+func heldFor(root, instance, sessionID, dispatchID string) (bool, error) {
+	h, err := ReadHolder(root, sessionID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unreadable(sessionID, err)
+	}
+	return h.holdsIn(instance) && h.DispatchID == dispatchID, nil
+}
 
 // check refuses a record no session, dispatch or instance can be told from. The
 // writes make it too, so niwa never writes a record it wouldn't read.

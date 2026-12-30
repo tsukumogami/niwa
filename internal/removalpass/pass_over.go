@@ -190,8 +190,8 @@ func (a *PassActor) askStoppedUnits(seam *OverSeam, units []stoppedUnit) []UnitO
 
 // askStoppedUnit asks one stopped unit under its instance's lock, taken
 // without blocking: a held lock asks nothing and removes nothing. A unit
-// held by the dispatch-retain marker, by a program that hosts Claude Code or by
-// its keep record, or carrying a valid mark, isn't asked. A voided mark, or one
+// held by the dispatch-retain marker, by a program that has its session open or
+// may have, or by its keep record, or carrying a valid mark, isn't asked. A voided mark, or one
 // that doesn't count, is asked over. A nil seam asks nothing and records no
 // command.
 func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
@@ -210,7 +210,7 @@ func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
 		rec.Skipped = why
 		return rec
 	}
-	if why := HeldByProgram(a.Root, u.InstancePath, a.Now); why.Reason != "" {
+	if why := a.openHold(u.InstancePath, a.open); why.Reason != "" {
 		rec.Skipped = why.Reason
 		return rec
 	}
