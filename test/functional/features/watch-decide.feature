@@ -44,7 +44,7 @@ Feature: niwa watch decide accepts or discards a staged document's draft
     And a staged document session "doc_briefs_alpha-0a1b2c3d" in workspace "ws" waits on its question under a stub koto
     And niwa is killed when it next asks the stub koto to record an answer
     When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d accept" from workspace "ws"
-    Then the exit code is not 0
+    Then niwa was killed
     And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" isn't marked
     And the stub koto recorded 1 decision
     When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d discard" from workspace "ws"

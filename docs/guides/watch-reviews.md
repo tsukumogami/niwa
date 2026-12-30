@@ -2033,7 +2033,8 @@ in the event that started the workflow, so decide rewrites that path to the
 `cache/` of the place the copy is used at: the snapshot's own, or the one in
 `decided/`. A template named without a folder is in the session's own folder,
 which the copy has too, and its name stays as it is. A log that names a template
-anywhere else is `store-tampered`.
+anywhere else is `store-tampered`, and so is one with a line that isn't exactly
+one event, unless it's the last and was cut short.
 
 The export holds the draft and nothing else. Only files under `docs/` are
 read, links and other non-regular files are skipped, a file with more than one
@@ -2340,6 +2341,15 @@ addresses in your workspace configuration, or every new session whose instance
 clones such a repository is refused. Sessions staged before the upgrade are
 checked too, when one is opened, woken or sent a follow-up. Take the login out
 of their clones as well, or finish those sessions before you upgrade.
+
+**The release that denies `home-id.json` in a document session's koto store.**
+Decide the waiting document sessions before you upgrade to it; `niwa watch
+staged` lists them. `niwa watch decide` refuses one an older niwa staged as
+`staged-earlier`, because its settings have no deny for that file, and leaves its
+session running. Read the draft, move it out of the instance if you want to keep
+it, and run `niwa watch discard <handle>` from a terminal. The document is staged
+again only if it leaves Accepted and is accepted again in a new commit. Reviews
+aren't affected.
 
 The notes below are for older releases.
 

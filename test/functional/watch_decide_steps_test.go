@@ -45,6 +45,7 @@ func registerWatchDecideSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the live store of "([^"]*)" in workspace "([^"]*)" is read-only$`, theLiveStoreIsReadOnly)
 	ctx.Step(`^the stub koto recorded (\d+) decisions?$`, theStubKotoRecordedDecisions)
 	ctx.Step(`^niwa is killed when it next asks the stub koto to record an answer$`, niwaIsKilledAtTheNextAnswer)
+	ctx.Step(`^niwa was killed$`, niwaWasKilled)
 	ctx.Step(`^the staged document "([^"]*)" in workspace "([^"]*)" isn't marked$`, theStagedDocumentIsntMarked)
 	ctx.Step(`^the staged document "([^"]*)" in workspace "([^"]*)" names session "([^"]*)" of dispatch "([^"]*)" as its eligible coordinator$`, theStagedDocumentNamesACoordinator)
 	ctx.Step(`^session "([^"]*)" in workspace "([^"]*)" was dispatched holding caller key "([^"]*)"$`, sessionWasDispatchedHoldingCallerKey)
@@ -219,6 +220,16 @@ exit 3
 
 func niwaIsKilledAtTheNextAnswer(ctx context.Context) error {
 	return os.WriteFile(filepath.Join(getState(ctx).homeDir, decideStubKillFile), []byte("1\n"), 0o600)
+}
+
+// niwaWasKilled tells a run a signal ended, whose exit code is -1, from one that
+// failed by itself.
+func niwaWasKilled(ctx context.Context) error {
+	s := getState(ctx)
+	if s.exitCode != -1 {
+		return fmt.Errorf("niwa exited %d, want it killed\n%s%s", s.exitCode, s.stdout, s.stderr)
+	}
+	return nil
 }
 
 func theStagedDocumentIsntMarked(ctx context.Context, handle, ws string) error {

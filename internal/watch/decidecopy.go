@@ -339,7 +339,9 @@ func aimedEntry(rel string) bool {
 // name is left as it is, since koto looks for it in the session's own folder,
 // which the copy has too, and so is an empty path, which names no template.
 // Any other path is ErrTampered, as is an event the rewrite can't change in
-// exactly one place. Every other byte of the log stays as it was.
+// exactly one place, and a line that isn't exactly one event, unless it is the
+// last and stops part way through its first. Every other byte of the log stays
+// as it was.
 func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
 	files, err := filepath.Glob(filepath.Join(copyDir, "sessions", "*", "koto-*.state.jsonl"))
 	if err != nil {
@@ -374,8 +376,8 @@ func rewriteTemplatePath(file, from, to string) error {
 		if len(bytes.TrimSpace(lines[i])) == 0 {
 			continue
 		}
-		if i == last && !json.Valid(lines[i]) {
-			// koto drops a final line that broke off.
+		if i == last && brokeOff(lines[i]) {
+			// koto drops such a line.
 			break
 		}
 		tp, found, err := initTemplatePath(lines[i])
@@ -405,9 +407,19 @@ func rewriteTemplatePath(file, from, to string) error {
 	return os.WriteFile(file, bytes.Join(lines, []byte("\n")), 0o600)
 }
 
+// brokeOff reports whether line ends part way through its first JSON value, as a
+// line does whose writer was stopped. A line with a whole value and more after
+// it is not one: koto reads several events written on one last line.
+func brokeOff(line []byte) bool {
+	var first json.RawMessage
+	err := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(line))).Decode(&first)
+	return errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // initTemplatePath reads one line of a koto log. found is true for a
 // workflow_initialized event, and path is then the template it names, empty when
-// it names none. The keys are matched exactly, as koto matches them.
+// it names none. An event with no template_path is an error, as it is for koto.
+// The keys are matched exactly, as koto matches them.
 func initTemplatePath(line []byte) (path string, found bool, err error) {
 	var event, payload map[string]json.RawMessage
 	if err := json.Unmarshal(bytes.TrimSpace(line), &event); err != nil {
@@ -425,7 +437,7 @@ func initTemplatePath(line []byte) (path string, found bool, err error) {
 	}
 	named, ok := payload["template_path"]
 	if !ok {
-		return "", true, nil
+		return "", false, errors.New("it has no template_path")
 	}
 	if err := json.Unmarshal(named, &path); err != nil {
 		return "", false, fmt.Errorf("its template_path: %w", err)
