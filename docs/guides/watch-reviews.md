@@ -2067,8 +2067,24 @@ the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
 `decided/` and export, and leaves the record undecided. The session stays
 stopped, and the message says so. Running decide on a handle that's already decided
 records no new decision. It finishes any step an earlier run left undone (the
-answer, the mark, the pins, the seal) and reports `already-decided`. A
-`decided/` that holds no decision is an unfinished run's: decide removes it,
+answer, the mark, the pins, the seal) and reports `already-decided`. When that
+run can't tell whether the question is still open (koto's read fails or prints
+something niwa can't use, or koto lists more than one question for the session),
+it stops with `koto-failed` before the mark, the pins and the seal, and keeps
+`decided/`. The message gives the cause and says that the decision stands, that
+its question may still be open, and that running the command again tries once
+more. With more than one question, running it again may not be enough: look at
+the questions in `decided/` first.
+
+An older niwa passed over a failed read and marked the record without the
+question or its answer. Decide on such a handle still answers the question if
+it's open, and then adds its asker, the question and the answer to the record.
+The record keeps its decider, even when somebody else runs the command that
+gives the answer. If the question isn't open any more, those fields stay empty.
+A record that names its answer has no open question left, so decide doesn't ask
+koto for one.
+
+A `decided/` that holds no decision is an unfinished run's: decide removes it,
 with any export, and starts over.
 
 `niwa watch open` refuses a decided document, since its session is over.

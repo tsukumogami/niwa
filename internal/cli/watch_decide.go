@@ -865,12 +865,23 @@ type openQuestion struct {
 // before it becomes an argument: no leading dash, no space or control.
 var kotoArgForm = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:+-]{0,255}$`)
 
+// openFound is what parseOpenQuestion made of koto's answer.
+type openFound int
+
+const (
+	openUnreadable openFound = iota // a document or a matching question niwa can't use
+	openNone
+	openOne
+	openSeveral
+)
+
 // parseOpenQuestion reads koto decisions open's v1 document and returns the
-// one question addressed to the session named staged. None, or more than
-// one, is no question.
-func parseOpenQuestion(out []byte, staged string) (openQuestion, bool) {
+// one question addressed to the session named staged. The question is set for
+// openOne only. openNone is a document that lists its questions with none of
+// them addressed to staged; one with no list says nothing about them.
+func parseOpenQuestion(out []byte, staged string) (openQuestion, openFound) {
 	var doc struct {
-		Questions []struct {
+		Questions *[]struct {
 			Identity  string `json:"identity"`
 			Session   string `json:"session"`
 			ID        string `json:"id"`
@@ -881,25 +892,29 @@ func parseOpenQuestion(out []byte, staged string) (openQuestion, bool) {
 			} `json:"addressee"`
 		} `json:"questions"`
 	}
-	if json.Unmarshal(out, &doc) != nil {
-		return openQuestion{}, false
+	if json.Unmarshal(out, &doc) != nil || doc.Questions == nil {
+		return openQuestion{}, openUnreadable
 	}
 	var found []openQuestion
-	for _, q := range doc.Questions {
+	for _, q := range *doc.Questions {
 		a := q.Addressee
 		if a == nil || !a.Typed || a.Kind != "session" || a.Name != staged {
 			continue
 		}
 		found = append(found, openQuestion{Identity: q.Identity, Session: q.Session, ID: q.ID})
 	}
-	if len(found) != 1 {
-		return openQuestion{}, false
+	switch len(found) {
+	case 0:
+		return openQuestion{}, openNone
+	case 1:
+	default:
+		return openQuestion{}, openSeveral
 	}
 	q := found[0]
 	if q.Identity == "" || !kotoArgForm.MatchString(q.Session) || !kotoArgForm.MatchString(q.ID) {
-		return openQuestion{}, false
+		return openQuestion{}, openUnreadable
 	}
-	return q, true
+	return q, openOne
 }
 
 // storeCopyOptions copies a koto store: private modes, links and
@@ -945,8 +960,8 @@ func (d *decideRun) waitingCheck() (openQuestion, error) {
 	if err != nil || code != 0 {
 		return openQuestion{}, refuseDecide(decideNotWaiting, "koto can't read an open question for %s (%s)", d.rec.StagedSession, kotoOutcome(code, err))
 	}
-	q, ok := parseOpenQuestion(out, d.rec.StagedSession)
-	if !ok {
+	q, found := parseOpenQuestion(out, d.rec.StagedSession)
+	if found != openOne {
 		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet, or stopped without one. If what it wrote says it stopped before finishing, it won't ask. In that case: %s", d.rec.StagedSession, discardDocumentAdvice(d.rec))
 	}
 	if _, code, err := d.kotoIn(snap, "status", q.Session); err != nil || code != 0 {
@@ -1137,7 +1152,7 @@ func (d *decideRun) copyDecided(q openQuestion) error {
 	if err != nil || code != 0 {
 		return refuseDecide(decideKotoFailed, "koto decisions open in decided/ (%s)", kotoOutcome(code, err))
 	}
-	if again, ok := parseOpenQuestion(out, d.rec.StagedSession); !ok || again != q {
+	if again, found := parseOpenQuestion(out, d.rec.StagedSession); found != openOne || again != q {
 		return refuseDecide(decideStoreTampered, "the question the session waited on isn't open in the copy")
 	}
 	return nil
@@ -1436,9 +1451,13 @@ func (d *decideRun) pinAndSeal(raiser string) {
 
 // finish completes a decide whose decision decided/ already holds: it
 // answers a question still open, marks the record, pins and seals, and
-// records no new decision. It always ends already-decided. The record's
-// decider and authority are the caller's that finishes it, one who passed
-// the same caller check.
+// records no new decision. It ends already-decided, or with a refusal that
+// leaves the rest to another run. A record it marks gets the caller that
+// finishes it as decider, one who passed the same caller check.
+//
+// A record that names its answer has no question left, so koto isn't asked for
+// one. One an older niwa marked without an answer gets the question and the
+// answer added when the question is still open, and keeps everything else.
 func (d *decideRun) finish(listed listedDecision) error {
 	decided := d.store.Decided()
 	raiser := ""
@@ -1451,8 +1470,12 @@ func (d *decideRun) finish(listed listedDecision) error {
 	}
 	answerID := ""
 	q := openQuestion{}
-	if out, code, err := d.kotoIn(decided, "decisions", "open", "--at", d.rec.StagedSession); err == nil && code == 0 {
-		if open, ok := parseOpenQuestion(out, d.rec.StagedSession); ok {
+	if d.rec.Decided == nil || d.rec.Decided.AnswerID == "" {
+		open, isOpen, err := d.stillOpen(listed.ID, outcome)
+		if err != nil {
+			return err
+		}
+		if isOpen {
 			q = open
 			raiser = q.Session
 			reason := fmt.Sprintf("niwa watch decide %s: %s by %s, authority %s, finishing decision %s", d.handle, outcome, d.caller.who(), d.caller.Authority(), listed.ID)
@@ -1461,6 +1484,12 @@ func (d *decideRun) finish(listed listedDecision) error {
 				return err
 			}
 			answerID = id
+		}
+	}
+	if dec := d.rec.Decided; dec != nil && answerID != "" {
+		dec.Raiser, dec.QuestionIdentity, dec.AnswerID = raiser, q.Identity, answerID
+		if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
+			return fmt.Errorf("niwa watch decide: the question about the draft is answered (answer %s, decision %s), but the staged record couldn't be updated to name it: %w", answerID, listed.ID, err)
 		}
 	}
 	if d.rec.Decided == nil {
@@ -1496,6 +1525,30 @@ func (d *decideRun) finish(listed listedDecision) error {
 	}
 	d.pinAndSeal(raiser)
 	return refuseDecide(decideAlreadyDecided, "%s was already decided: decision %s, %s; no new decision was recorded", d.handle, listed.ID, outcome)
+}
+
+// stillOpen returns the question finish still has to answer, if one is open.
+// When niwa can't tell, it refuses: marking the record then would hide that the
+// question may be open.
+func (d *decideRun) stillOpen(decisionID, outcome string) (openQuestion, bool, error) {
+	cause := ""
+	out, code, err := d.kotoIn(d.store.Decided(), "decisions", "open", "--at", d.rec.StagedSession)
+	if err != nil || code != 0 {
+		cause = fmt.Sprintf("koto decisions open failed (%s)", kotoOutcome(code, err))
+	} else {
+		q, found := parseOpenQuestion(out, d.rec.StagedSession)
+		switch found {
+		case openNone:
+			return openQuestion{}, false, nil
+		case openOne:
+			return q, true, nil
+		case openSeveral:
+			cause = fmt.Sprintf("koto lists more than one open question addressed to %s in %s, and niwa answers only a single one, so look at them there first", d.rec.StagedSession, d.store.Decided())
+		default:
+			cause = "koto decisions open printed a document niwa can't read"
+		}
+	}
+	return openQuestion{}, false, refuseDecide(decideKotoFailed, "decision %s, %s, stands, but the question about the draft may still be open: %s; run niwa watch decide %s again to try once more", decisionID, outcome, cause, d.handle)
 }
 
 // report prints the recorded decision.
