@@ -67,10 +67,10 @@ grant when the workspace opts in), cloning each repository at its current
 remote state: unpushed work from the destroyed instance isn't restored.
 
 The worker is started again with the permission mode, session name, model,
-settings and environment dispatch recorded, except that the permission mode is
-never more permissive than the one current policy gives a new dispatch: when
-the current one is stricter, resume launches with it and says so. An optional
-prompt is passed to the resumed session.
+settings and environment dispatch recorded, except when current policy doesn't
+let it go on in the recorded permission mode. Then resume launches it in the
+mode policy gives, or in default when that one isn't stricter than the recorded
+mode, and says so. An optional prompt is passed to the resumed session.
 
 The recorded model isn't always the one the session last ran on: a switch made
 while it ran isn't in the record. Resume never refuses for that and doesn't

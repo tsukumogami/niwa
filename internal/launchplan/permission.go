@@ -66,6 +66,10 @@ func DerivePermissionMode(explicit, host, recorded string, flags agentplan.Launc
 // looser than either. "" is a launch that passed no mode, and counts as
 // "default". Both modes must be ones Claude Code has, or "".
 //
+// Looser is about which steps run without a person's answer. Broad allow rules
+// in Claude Code's settings are the exception: auto ignores them, and they
+// count again in the default or dontAsk that stands in for it.
+//
 // mode is "" only for a worker recorded with none that is kept under a policy
 // other than auto. Everywhere else the mode is spelled out, "default"
 // included: with no flag the agent takes the default mode its own settings

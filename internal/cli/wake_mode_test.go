@@ -136,6 +136,9 @@ func TestRetask_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 			"claude rm " + retaskTestShort,
 			"niwa stop " + resumeTestInstance,
 			"niwa resume " + resumeTestInstance + " <prompt>",
+			// What claude rm deletes, and why it may keep the job.
+			"Save any work in the worker's job directory first",
+			"rename the worktree, run claude rm again, and give it its old name back",
 		} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("the refusal lacks %q: %s", want, msg)
@@ -144,6 +147,30 @@ func TestRetask_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 		rf.assertNoAction(t)
 		rf.assertStoresUnchanged(t)
 	})
+}
+
+// TestResume_GivesRetasksWayBackForAListedWorker: resume sends a worker whose
+// job is still listed to retask, except where retask refuses it for its mode.
+// There it passes on retask's reason, with the commands that bring it back.
+func TestResume_GivesRetasksWayBackForAListedWorker(t *testing.T) {
+	rf := newWakeModeFixture(t, "auto", "acceptEdits")
+	_, stderr, err := runResumeCmd(t, resumeTestInstance)
+	if err == nil {
+		t.Fatalf("resume took a worker that is still listed\n%s", stderr)
+	}
+	for _, want := range []string{
+		"still lists the job entry of session " + resumeTestSessionID,
+		"niwa retask doesn't take the session as it is now either: ",
+		"the worker runs in permission mode auto and current policy gives a new dispatch acceptEdits",
+		"Save any work in the worker's job directory first",
+		"claude rm " + retaskTestShort,
+		"niwa resume " + resumeTestInstance + " <prompt>",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal lacks %q: %v", want, err)
+		}
+	}
+	rf.assertNoAction(t)
 }
 
 // TestResume_EveryRecordedModeUnderEveryPolicy: resume brings every worker
@@ -235,6 +262,11 @@ var notLooserThan = map[string][]string{
 // TestWake_NeverLooserThanTheRecordOrThePolicy: whichever command brings a
 // worker back, the mode it ends in is no looser than the one it was recorded
 // in and no looser than the one current policy gives.
+//
+// A launch that passed no mode counts as default here, which is all niwa knows:
+// a worker with no recorded mode, resumed under a policy of none, default or
+// acceptEdits, is launched with no mode too, and takes the one Claude Code's
+// own settings name. The guide names that case.
 func TestWake_NeverLooserThanTheRecordOrThePolicy(t *testing.T) {
 	orDefault := func(mode string) string {
 		if mode == "" {

@@ -157,9 +157,10 @@ A worker whose job entry or instance is gone is niwa resume's: retask refuses
 it and names niwa resume. Retask also refuses, before it stops anything, a
 worker that is in the middle of a turn (it doesn't queue the task), a Claude
 Code build older than 2.1.314, saved options that
-differ from the launch record, a current permission policy stricter than the
-recorded mode, another session rooted in the instance, and another command
-or program acting on the instance. Every refusal names one stable state word.
+differ from the launch record, a current permission policy that doesn't let the
+worker go on in its recorded mode, another session rooted in the instance, and
+another command or program acting on the instance. Every refusal names one
+stable state word.
 A worker refused as busy may have no process at all; the refusal then says so
 and names what wakes it: niwa stop, then niwa retask. Before it wakes a worker
 that reads busy with no process, retask looks for a running process of the
@@ -2038,7 +2039,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
 	recorded := v.Record.PermissionMode
 	if mode, kept := launchplan.ModeAtWake(recorded, current); !kept {
-		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, %s; a wake keeps the recorded mode, so retask won't wake it. To bring it back in %s, take its job out of Claude Code with claude rm %s (niwa stop %s first if it's still running), then run niwa resume %s <prompt>",
+		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, %s; a wake keeps the recorded mode, so retask won't wake it. Save any work in the worker's job directory first, since claude rm deletes that directory. To bring it back in %s, take its job out of Claude Code with claude rm %s (niwa stop %s first if it's still running), then run niwa resume %s <prompt>. If claude rm keeps the job because the worker's worktree is still there, rename the worktree, run claude rm again, and give it its old name back before the resume",
 			displayMode(recorded), displayMode(current), policyAgainst(recorded, current, mode), mode, v.ShortID, v.Record.InstanceName, v.Record.InstanceName)
 	}
 	return r.res, nil

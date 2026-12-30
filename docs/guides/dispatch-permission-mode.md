@@ -316,23 +316,35 @@ refuses.
   worker recorded in any mode but `plan` comes back in `dontAsk`, since there may
   be nobody to answer a prompt.
 - **On a machine set to `auto`**, a worker in `default` or `dontAsk` keeps its
-  mode. This is the first exception: `auto` ignores broad allow rules in Claude
-  Code's settings, such as one for every Bash command, and in `default` and
-  `dontAsk` those rules count again.
+  mode, and one in `acceptEdits` comes back in `default`. This is the first
+  exception: `auto` ignores broad allow rules in Claude Code's settings, such as
+  one for every Bash command, and in `default` and `dontAsk` those rules count
+  again. The same goes for a worker recorded in `auto` that a resume brings back
+  in `default` or `dontAsk`.
 - **A worker with no recorded mode** is the second exception. A retask passes no
   mode, so the worker takes the one Claude Code's own settings name, and niwa
   doesn't know which that is. `niwa resume` does pass one when policy gives
-  `auto`, `plan` or `dontAsk`: `default` for `auto`, else policy's own.
+  `auto`, `plan` or `dontAsk`: `default` for `auto`, else policy's own. Under any
+  other policy it passes none either.
 
 The refusal names both modes, the mode a resume would use and the commands for
 it. Claude Code still lists the worker's job at that point, and resume doesn't
-start a session that is listed, so the job comes out first:
+start a session that is listed, so the job comes out first.
+
+`claude rm` deletes the worker's job directory, `jobs/<short id>/` in Claude
+Code's configuration directory (`~/.claude` unless you moved it), and doesn't
+look for unsaved work there. Copy or push anything you need from it, then run:
 
 ```
 niwa stop <instance>            # only if it's still running
 claude rm <short id>
 niwa resume <instance> "<prompt>"
 ```
+
+Claude Code keeps the job while the worktree it recorded for the session is still
+there, and `niwa resume` then refuses because the job is listed. In that case
+rename the worktree, usually `.niwa/worktrees/<repo>-<id>` in the instance, run
+`claude rm` again, and give the worktree its old name back before the resume.
 
 A dispatch that narrows a worker to a mode it couldn't be retasked in says so at
 the end of its line.
