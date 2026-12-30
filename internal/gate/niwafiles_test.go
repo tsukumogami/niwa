@@ -50,6 +50,7 @@ var otherFiles = []string{
 	"forge.json",
 	"gate.log",
 	"held.json",
+	"home-id.json",
 	"hooks.json",
 	"index.json",
 	"installed_plugins.json",

@@ -41,6 +41,40 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-THREE"
     And the worker is still one session under its dispatch handle
 
+  # The machine gives every dispatch auto mode, so the worker is recorded in it.
+  # The wake passes no flag, and the worker goes on in its own session. Once the
+  # machine is set to a mode that doesn't let it keep auto, retask refuses,
+  # changes nothing, names both modes and says to start a new dispatch.
+  @critical
+  Scenario: niwa retask wakes a worker dispatched in auto mode
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa config set dispatch-permission-mode auto"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    Then the error output contains "using --permission-mode auto"
+    When the retask worker is stopped with its job entry kept
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the worker's transcript ends with "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
+    When I run "niwa config set dispatch-permission-mode acceptEdits"
+    Then the exit code is 0
+    When I retask the worker by instance name with "FOLLOW-UP-TWO"
+    Then the exit code is not 0
+    And the error output contains "policy-tightened: the worker runs in permission mode auto and current policy gives a new dispatch acceptEdits"
+    And the error output contains "so retask won't wake it. Continue its work with a new dispatch"
+    And the worker's transcript ends with "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
+
   # A crash of the host leaves every session that ran there listed with no
   # process and a job state that reads failed. Resume sends the caller to
   # retask, and retask wakes the worker in its own session.

@@ -661,15 +661,15 @@ func TestResumeRefusals(t *testing.T) {
 			want: "session name",
 		},
 		{
-			name: "recorded mode outside the order",
+			name: "recorded mode Claude Code doesn't have",
 			arg:  resumeTestInstance,
 			setup: func(t *testing.T, f *resumeFixture) {
 				rec := f.record()
-				rec.PermissionMode = "dontAsk"
+				rec.PermissionMode = "yolo"
 				f.writeRecord(t, rec)
 				f.writeTranscript(t, resumeTestSessionID)
 			},
-			want: "dontAsk",
+			want: "yolo",
 		},
 		{
 			name: "record not mode 0600",
@@ -881,12 +881,12 @@ func TestResumeNewIdentifiers(t *testing.T) {
 	}
 }
 
-// auto and dontAsk compare with only some modes, so resume can't tell a
-// stricter policy from a wider one. It refuses a session recorded in either
-// under every policy, starts nothing and leaves the record as it was, so a
-// resume can't move one to a wider mode.
-func TestResume_RefusesAModeItCantOrder(t *testing.T) {
-	for _, recorded := range []string{"auto", "dontAsk"} {
+// A mode Claude Code doesn't have can't be compared with anything, so resume
+// refuses a session recorded in one under every policy, starts nothing and
+// leaves the record as it was. auto and dontAsk are modes it has, and wake:
+// TestResume_EveryRecordedModeUnderEveryPolicy.
+func TestResume_RefusesAModeClaudeCodeDoesntHave(t *testing.T) {
+	for _, recorded := range []string{"yolo", "Auto"} {
 		for _, current := range []string{"", "bypassPermissions", "plan"} {
 			t.Run(recorded+" under "+displayMode(current), func(t *testing.T) {
 				f := newResumeFixture(t, "")
@@ -899,7 +899,7 @@ func TestResume_RefusesAModeItCantOrder(t *testing.T) {
 					f.setHostMode(t, current)
 				}
 				_, _, err := runResumeCmd(t, resumeTestInstance)
-				if err == nil || !strings.Contains(err.Error(), "is not one resume can order") {
+				if err == nil || !strings.Contains(err.Error(), `permission mode "`+recorded+`" is not one of Claude Code's`) {
 					t.Fatalf("resume: %v, want a refusal naming the mode", err)
 				}
 				if calls := f.calls(t); len(calls) != 0 {

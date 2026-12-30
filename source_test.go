@@ -480,13 +480,13 @@ var sharedParts = map[string]parts{
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
 			CheckStartDirTrust ComposePath ComposeResourceAttributes DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
-			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NamedStartHook NiwaOwnTreeResolved
+			InWritableArea IsEnvironmentControl MergeDeclaredPlugins ModeAtWake NamedDifferences NamedStartHook NiwaOwnTreeResolved
 			PathErrCause PluginDirArgs PluginManifestPath ProgramAttributes ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
-			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
+			StartDirTrustRemedy UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
 			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
-			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
+			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo Profile.Denies ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
 			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings

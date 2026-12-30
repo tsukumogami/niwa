@@ -594,6 +594,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = treeReasons[op.Reason]
 		case op.Reason == ReasonLinkUnread:
 			it.why = reasonLinkUnread
+		case op.Reason == ReasonSettingsUnread:
+			it.why = reasonSettingsUnread
 		case op.Reason == ReasonPathSpace:
 			it.why = reasonGateWriteSpace
 		case op.Reason == ReasonTildeUnexpanded:

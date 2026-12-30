@@ -966,11 +966,20 @@ root. If the config can't be read or parsed, niwa says nothing rather than
 guess. When `niwa dispatch` couldn't start a Claude Code worker there yet,
 `niwa init` says that too, with the command that trusts the root.
 
-There are two fixes. Trusting the workspace root in Claude Code covers it and
-every instance under it. Setting `trust_instances = true` has niwa mark each
-instance root and its repos trusted (see [Instance trust](instance-trust.md)),
-which covers sessions launched at an instance root but not the workspace root
-itself.
+There are two fixes. Trusting the workspace root in Claude Code covers the hooks
+and the start of a session there and at every instance under it. Setting
+`trust_instances = true` has niwa mark each instance root and its repos trusted
+(see [Instance trust](instance-trust.md)), which covers sessions launched at an
+instance root but not the workspace root itself.
+
+`EnterWorktree` with a name needs more than the root's trust. The clone it makes
+the worktree from has to be trusted too, because a clone is a git repository of
+its own. In a worker nobody is watching, the call may otherwise wait until a
+person opens the session. That it waits at the trust prompt is inferred from how
+long such calls took with and without the setting; nobody has recorded the
+prompt. `trust_instances = true` trusts the clones, and `niwa dispatch`
+[warns](instance-trust.md#when-dispatch-warns-about-untrusted-clones) when the
+setting is missing and a clone isn't trusted.
 
 Neither the root's trust nor this warning says anything about a session that
 starts in a worktree, as `niwa retask` and `niwa resume` do when a worker's

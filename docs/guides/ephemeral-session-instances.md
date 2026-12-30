@@ -4369,15 +4369,16 @@ resume's ledger entry before the move; the session-state section of the
 program results guide has the read order. `niwa stop` leaves the hold alone and
 changes only the activity checkpoint in the state file.
 
-The permission mode is never more permissive than current policy. Resume
-works out the mode a new dispatch into the instance would get with no flag
+The permission mode is never more permissive than current policy, with the
+exceptions the permission mode guide names. Resume works out the mode a new
+dispatch into the instance would get with no flag
 (the `[global] dispatch_permission_mode`, else the workspace's permissions
-posture) and launches with the stricter of that and the recorded one, in
-Claude Code's order `plan`, `default`, `acceptEdits`, `bypassPermissions`.
-When the current mode wins it prints a notice naming both. When current
-policy gives no mode at all, a more permissive recorded mode is replaced by
-`default`, passed explicitly, so Claude Code's own settings can't put the
-permissive mode back.
+posture) and compares the recorded one with it. The permission mode guide has
+[the table for every pair](dispatch-permission-mode.md#when-a-worker-is-woken).
+When the worker comes back in another mode than the recorded one, resume prints
+a line that says which and why. When current policy gives no mode at all, a more
+permissive recorded mode is replaced by `default`, passed explicitly, so Claude
+Code's own settings can't put the permissive mode back.
 
 A record is read as input, not trusted because niwa wrote it. Resume refuses,
 naming the argument and before it restores or launches anything, when one of
@@ -4428,8 +4429,8 @@ resume's move to a new id.
 - its model or session name doesn't start with a letter or digit, or holds
   anything but letters, digits, `.`, `_` and `-` (a model may also hold `:`,
   `/`, `@`, `+`, `[` and `]`, since dispatch passes a full model id through);
-- its permission mode, or the machine's `dispatch_permission_mode`, is outside
-  the order above;
+- its permission mode, or the machine's `dispatch_permission_mode`, isn't one
+  Claude Code has;
 - the machine's authority settings fail the checks `niwa dispatch` makes.
 
 The instance path is always the workspace root joined with the recorded
@@ -5192,7 +5193,7 @@ so a script can act on them.
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
 | `busy` | The worker is in the middle of a turn, or its job state reads that way while Claude Code shows no running process for it; the error says which. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. With no running process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
-| `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
+| `policy-tightened` | Under the permission mode current policy gives a new dispatch, the worker may not go on in its recorded one, and a wake can't give it another. The error names both modes. | Continue the work with a new dispatch. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. If it is a copy an earlier retask kept (`copy-kept`), save its work first. |
 | `open-elsewhere` | Another program, one that hosts Claude Code itself, has the session open, so a wake would start a copy beside it. If retask had already stopped the worker's job when it saw this, the error says so. | Close the session in that program, then retask again. |

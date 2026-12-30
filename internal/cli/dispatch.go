@@ -1738,6 +1738,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if profile.Name != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: launched with dispatch profile %q\n", profile.Name)
 	}
+	if warning := untrustedClonesWarning(dispatchedAgent, workspaceRoot, instancePath, profile); warning != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), warning)
+	}
 
 	// (13) Print the session id and the launched agent's own management hints.
 	// The headline prints the session id, which is the durable mapping key a

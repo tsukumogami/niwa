@@ -93,7 +93,7 @@ the next section instead.
 
 A session that runs `niwa dispatch` is the new worker's dispatcher, and the
 worker's mode is held within the one the dispatcher was last launched with, as
-its launch record has it (`niwa resume` can lower that one), and within the one
+its launch record has it (`niwa resume` can change that one), and within the one
 it was last seen running in (see [A mode switched while the session
 runs](#a-mode-switched-while-the-session-runs)):
 
@@ -114,7 +114,7 @@ workspace posture gives a mode the dispatcher's doesn't allow, the worker gets
 the dispatcher's mode, and one line names both modes and the source:
 
 ```
-niwa dispatch: the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode in /home/you/.config/niwa/config.toml, because a worker's mode is held within its dispatcher's: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root, with --permission-mode bypassPermissions. niwa resume and niwa retask refuse a worker launched in auto, so continue its work with a new dispatch
+niwa dispatch: the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode in /home/you/.config/niwa/config.toml, because a worker's mode is held within its dispatcher's: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root, with --permission-mode bypassPermissions
 ```
 
 **A flag that's wider is refused**, before anything is created:
@@ -277,13 +277,61 @@ any source niwa passes none. Two cases still have one:
   limit. `niwa dispatch` does, and so does `PrepareInstance` of niwa's Go library,
   for a program [inside a dispatch's
   instance](library.md#a-program-inside-a-dispatchs-instance). Whoever wakes a
-  session, `niwa resume` relaunches it in
-  its recorded mode, or in the one current settings give when that's stricter,
-  and `niwa retask` keeps the recorded mode, or refuses when current settings
-  are stricter. Neither can compare `auto` or `dontAsk` with current settings,
-  so both refuse a session recorded in one, a worker narrowed to it included:
-  dispatch its work again instead. `niwa watch` sets the mode of its own
-  sessions, whoever runs it.
+  session, `niwa resume` and `niwa retask` compare its recorded mode with the one
+  current settings give, as [the next section](#when-a-worker-is-woken) says.
+  `niwa watch` sets the mode of its own sessions, whoever runs it.
+
+## When a worker is woken
+
+`niwa retask` and `niwa resume` compare the mode a worker was launched in with
+the mode a new dispatch would get now. A wake never makes a worker looser than
+the mode it was launched in or than current policy, with the two exceptions named
+below.
+
+The two commands differ in what they can do about it. A retask continues the
+worker with the options Claude Code saved for it, so it keeps the recorded mode
+or refuses with `policy-tightened`. A resume launches the session again and can
+give it another mode.
+
+Each row is a recorded mode, each column the mode current policy gives. "Wakes"
+means that both commands wake the worker in its recorded mode. Any other cell is
+the mode a `niwa resume` launches the worker in, and there `niwa retask`
+refuses.
+
+| Recorded | none | `default` | `plan` | `acceptEdits` | `auto` | `dontAsk` | `bypassPermissions` |
+|---|---|---|---|---|---|---|---|
+| none | wakes | wakes | `plan` | wakes | wakes | `dontAsk` | wakes |
+| `default` | wakes | wakes | `plan` | wakes | wakes | `dontAsk` | wakes |
+| `plan` | wakes | wakes | wakes | wakes | wakes | wakes | wakes |
+| `acceptEdits` | `default` | `default` | `plan` | wakes | `default` | `dontAsk` | wakes |
+| `auto` | `default` | `default` | `plan` | `default` | wakes | `dontAsk` | wakes |
+| `dontAsk` | wakes | wakes | `plan` | wakes | wakes | wakes | wakes |
+| `bypassPermissions` | `default` | `default` | `plan` | `acceptEdits` | `auto` | `dontAsk` | wakes |
+
+- **`auto` and `acceptEdits`** can't be ranked: each runs steps without asking
+  that the other doesn't. A worker recorded in one, under a policy that gives the
+  other, comes back in `default`.
+- **`dontAsk`** denies whatever `default` would ask about, so a worker recorded in
+  it keeps it under every policy but `plan`. On a machine set to `dontAsk`, a
+  worker recorded in any mode but `plan` comes back in `dontAsk`, since there may
+  be nobody to answer a prompt.
+- **On a machine set to `auto`**, a worker in `default` or `dontAsk` keeps its
+  mode, and one in `acceptEdits` comes back in `default`. This is the first
+  exception: `auto` ignores broad allow rules in Claude Code's settings, such as
+  one for every Bash command, and in `default` and `dontAsk` those rules count
+  again. The same goes for a worker recorded in `auto` that a resume brings back
+  in `default` or `dontAsk`.
+- **A worker with no recorded mode** is the second exception. A retask passes no
+  mode, so the worker takes the one Claude Code's own settings name, and niwa
+  doesn't know which that is. `niwa resume` does pass one when policy gives
+  `auto`, `plan` or `dontAsk`: `default` for `auto`, else policy's own. Under any
+  other policy it passes none either.
+
+Retask's refusal names both modes. Continue the worker's work with a new
+dispatch.
+
+A dispatch that narrows a worker to a mode it couldn't be retasked in says so at
+the end of its line.
 
 ## Codex
 

@@ -55,7 +55,6 @@ var resumeRefusalWords = []string{
 	retaskHooksMissing,
 	retaskDirNotTrusted,
 	retaskStateUnknown,
-	retaskPolicyTightened,
 	retaskAgentUnsupported,
 	retaskCopyKept,
 	retaskStraySession,
@@ -138,9 +137,9 @@ func resumeGoldenCases() []resumeGoldenCase {
 			mod: func(r *workspace.LaunchRecord) { r.DispatchProfile = "lean" },
 		},
 		{
-			// The machine's dispatch permission mode is one resume can't
-			// order against the recorded mode.
-			name: "policy-tightened", word: retaskPolicyTightened,
+			// The machine is set never to ask, so the worker comes back in
+			// that mode and not in the recorded default.
+			name: "policy-never-asks", present: true,
 			before: func(t *testing.T, f *resumeFixture) { f.setHostMode(t, "dontAsk") },
 		},
 		{

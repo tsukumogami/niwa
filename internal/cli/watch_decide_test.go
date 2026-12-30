@@ -165,6 +165,15 @@ func openQuestionJSON(at, identity, raiser, id, addressee string) string {
 		`","relation":"addressee","addressee":{"typed":true,"kind":"session","name":"` + addressee + `"}}]}`
 }
 
+// decideKotoLog is the log koto 0.51 writes for a workflow just started, which
+// names its template in the workflow_initialized event.
+func decideKotoLog(workflow, template string) string {
+	return `{"schema_version":1,"workflow":"` + workflow + `","template_hash":"9e7799e2697da9a68cb958c8c00cc007902046be221a52cfdea6a86e2e65f827","created_at":"2026-12-14T08:16:05.413Z","session_id":"00000000-0000-4000-8000-000000000001","template_name":"draft","dispatch_epoch":0}
+{"seq":1,"timestamp":"2026-12-14T08:16:05.413Z","type":"workflow_initialized","payload":{"template_path":"` + template + `","variables":{},"machine":"host"}}
+{"seq":2,"timestamp":"2026-12-14T08:16:05.413Z","type":"transitioned","payload":{"from":null,"to":"write","condition_type":"auto"}}
+`
+}
+
 type watchDecideFixture struct {
 	root, home, inst string
 	store            watch.KotoStore
@@ -203,7 +212,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 	f.store = store
 	t.Cleanup(func() { unsealDecide(store.Dir()) })
 	writeDecideFile(t, filepath.Join(store.Live, "sessions", decideTestRaiser, "koto-"+decideTestRaiser+".state.jsonl"),
-		`{"schema_version":1,"template_path":"`+store.Live+`/cache/t.json"}`+"\n")
+		decideKotoLog(decideTestRaiser, store.Live+"/cache/t.json"))
 	writeDecideFile(t, filepath.Join(store.Live, "cache", "t.json"), "{}")
 
 	if err := watch.ApplyDocumentSettings(f.inst, store, testDocumentPlaces(f.inst, store), "flow"); err != nil {
@@ -976,7 +985,7 @@ func TestDecideStoreTampered(t *testing.T) {
 		},
 		"template outside the store cache": func(t *testing.T, f *watchDecideFixture) {
 			writeDecideFile(t, filepath.Join(f.store.Live, "sessions", decideTestRaiser, "koto-"+decideTestRaiser+".state.jsonl"),
-				`{"template_path":"/tmp/evil.json"}`+"\n")
+				decideKotoLog(decideTestRaiser, "/tmp/evil.json"))
 		},
 		"docs is a link out of the clone": func(t *testing.T, f *watchDecideFixture) {
 			docs := filepath.Join(f.inst, "public", "app", "docs")

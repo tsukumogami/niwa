@@ -51,6 +51,8 @@ func sandboxView(t *testing.T, s KotoStore) {
 // trust.toml, host-id, owner/ and prompt-uses/ aren't modelled: koto reads
 // each as absent when it can't be read (TrustStore::load, read_host_id,
 // the owner key and the use markers), so none of them fails a command.
+// home-id.json, there from koto 0.64 on, isn't modelled either: a koto that
+// can't read it writes no home id and goes on.
 func kotoStartup(home string) error {
 	path := filepath.Join(home, "config.toml")
 	if _, err := os.Stat(path); err != nil {

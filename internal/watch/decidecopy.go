@@ -270,9 +270,9 @@ func displayRel(rel string) string {
 // no file contents but the seeded config's. A link, a non-regular file, a
 // file with other hard links or a denied name is ErrTampered, except for the
 // config Create seeds when it is still exactly that file, and so is any
-// entry under a session's
-// ctx/koto/aimed/ directory: an answer, reversal or settle already aimed at a
-// question. More than CopyMaxFiles entries is ErrCopyLimit.
+// entry under a session's ctx/koto/aimed/ or ctx/koto/copies/ directory: an
+// answer, reversal or settle already aimed at a question, or a copy of one. More
+// than CopyMaxFiles entries is ErrCopyLimit.
 func CheckStoreTree(dir string) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
@@ -320,25 +320,34 @@ func CheckStoreTree(dir string) error {
 	})
 }
 
-// aimedEntry reports whether rel is an entry under sessions/<s>/ctx/koto/aimed/.
+// aimedEntry reports whether rel is an entry under a session's
+// ctx/koto/aimed/, or under its ctx/koto/copies/, where koto 0.59 and later
+// keep a copy of what was aimed at a question, whatever their letter case.
 func aimedEntry(rel string) bool {
-	parts := strings.Split(rel, string(os.PathSeparator))
-	return len(parts) >= 6 && parts[0] == "sessions" && parts[2] == "ctx" && parts[3] == "koto" && parts[4] == "aimed"
+	parts := strings.Split(foldCase(rel), string(os.PathSeparator))
+	return len(parts) >= 6 && parts[0] == "sessions" && parts[2] == "ctx" && parts[3] == "koto" &&
+		(parts[4] == "aimed" || parts[4] == "copies")
 }
 
-// RewriteTemplatePaths points each copied workflow state at the copy's own
-// template cache, at finalDir: the path the copy will be used at, which is
-// copyDir itself unless the copy is renamed after its checks. A koto state
-// file's header names the template it was compiled from, and in a store copied
-// out of live/ that path still points into live/cache/: koto run on the copy
-// would read a template the session could still write, and the copy would break
-// once live/ is removed. So the header line of every
-// sessions/*/koto-*.state.jsonl under copyDir whose template_path is under
-// liveDir/cache/ is rewritten to the same path under finalDir/cache/. A
-// template_path anywhere else is ErrTampered, as is a header the rewrite can't
-// make exactly once. A header with no template_path is left as it is.
+// foldCase is s in one letter case. Upper case first also takes the letters
+// outside ASCII that fold to a plain one: U+017F to s and U+212A to k.
+func foldCase(s string) string { return strings.ToLower(strings.ToUpper(s)) }
+
+// RewriteTemplatePaths points each copied workflow's template_path, in its
+// workflow_initialized event, at the copy's own template cache, so koto reads
+// the copy with the copy's template. In a store copied out of live/ that path
+// still points into live/cache/. finalDir is where koto finds the cache when it
+// needs a template: copyDir itself for a copy that is read where it was made,
+// and the copy's later name for one that is renamed after its checks. A path
+// under liveDir/cache/ becomes the same path under finalDir/cache/. A bare file
+// name is left as it is, since koto looks for it in the session's own folder,
+// which the copy has too, and so is an empty path, which names no template.
+// Any other path is ErrTampered, as is an event the rewrite can't change in
+// exactly one place, and a line that isn't exactly one event, unless it is the
+// last and stops part way through its first. Every other byte of the log stays
+// as it was.
 func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
-	files, err := filepath.Glob(filepath.Join(copyDir, "sessions", "*", "koto-*.state.jsonl"))
+	files, err := storeLogs(copyDir)
 	if err != nil {
 		return err
 	}
@@ -352,40 +361,124 @@ func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
 	return nil
 }
 
+// storeLogs lists the koto logs in the store at dir, whatever the letter case of
+// their names. A store with no sessions/ has none; a folder that can't be read
+// is ErrTampered.
+func storeLogs(dir string) ([]string, error) {
+	sessions := filepath.Join(dir, "sessions")
+	entries, err := os.ReadDir(sessions)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %v", ErrTampered, err)
+	}
+	var logs []string
+	for _, s := range entries {
+		if !s.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(sessions, s.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTampered, err)
+		}
+		for _, f := range files {
+			if name := foldCase(f.Name()); strings.HasPrefix(name, "koto-") && strings.HasSuffix(name, ".state.jsonl") {
+				logs = append(logs, filepath.Join(sessions, s.Name(), f.Name()))
+			}
+		}
+	}
+	return logs, nil
+}
+
 func rewriteTemplatePath(file, from, to string) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("%w: reading %s: %v", ErrTampered, file, err)
 	}
-	header, rest, _ := bytes.Cut(data, []byte("\n"))
-	var doc map[string]any
-	if err := json.Unmarshal(header, &doc); err != nil {
+	lines := bytes.Split(data, []byte("\n"))
+	var header map[string]json.RawMessage
+	if err := json.Unmarshal(lines[0], &header); err != nil {
 		return fmt.Errorf("%w: %s has no readable header: %v", ErrTampered, file, err)
 	}
-	raw, present := doc["template_path"]
-	if !present {
+	last := len(lines) - 1
+	for last > 0 && len(bytes.TrimSpace(lines[last])) == 0 {
+		last--
+	}
+	changed := false
+	for i := 1; i <= last; i++ {
+		if len(bytes.TrimSpace(lines[i])) == 0 {
+			continue
+		}
+		if i == last && brokeOff(lines[i]) {
+			// koto drops such a line.
+			break
+		}
+		tp, found, err := initTemplatePath(lines[i])
+		if err != nil {
+			return fmt.Errorf("%w: line %d of %s isn't an event: %v", ErrTampered, i+1, file, err)
+		}
+		if !found || tp == "" || bareFileName(tp) {
+			continue
+		}
+		if !strings.HasPrefix(tp, from) || strings.Contains(tp[len(from):], "..") {
+			return fmt.Errorf("%w: %s names a template outside the store's cache", ErrTampered, file)
+		}
+		want := to + tp[len(from):]
+		oldJSON := jsonString(tp)
+		if bytes.Count(lines[i], oldJSON) != 1 {
+			return fmt.Errorf("%w: the template path in %s can't be rewritten", ErrTampered, file)
+		}
+		lines[i] = bytes.Replace(lines[i], oldJSON, jsonString(want), 1)
+		if got, _, err := initTemplatePath(lines[i]); err != nil || got != want {
+			return fmt.Errorf("%w: the template path in %s can't be rewritten", ErrTampered, file)
+		}
+		changed = true
+	}
+	if !changed {
 		return nil
 	}
-	tp, ok := raw.(string)
-	if !ok || !strings.HasPrefix(tp, from) || strings.Contains(tp[len(from):], "..") {
-		return fmt.Errorf("%w: %s names a template outside the store's cache", ErrTampered, file)
+	return os.WriteFile(file, bytes.Join(lines, []byte("\n")), 0o600)
+}
+
+// brokeOff reports whether line ends part way through its first JSON value, as a
+// line does whose writer was stopped. A line with a whole value and more after
+// it is not one: koto reads several events written on one last line.
+func brokeOff(line []byte) bool {
+	var first json.RawMessage
+	err := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(line))).Decode(&first)
+	return errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// initTemplatePath reads one line of a koto log. found is true for a
+// workflow_initialized event, and path is then the template it names, empty when
+// it names none. An event with no template_path is an error, as it is for koto.
+// The keys are matched exactly, as koto matches them.
+func initTemplatePath(line []byte) (path string, found bool, err error) {
+	var event, payload map[string]json.RawMessage
+	if err := json.Unmarshal(bytes.TrimSpace(line), &event); err != nil {
+		return "", false, err
 	}
-	want := to + tp[len(from):]
-	oldJSON, newJSON := jsonString(tp), jsonString(want)
-	if bytes.Count(header, oldJSON) != 1 {
-		return fmt.Errorf("%w: %s's header can't be rewritten", ErrTampered, file)
+	var kind string
+	if err := json.Unmarshal(event["type"], &kind); err != nil {
+		return "", false, fmt.Errorf("its type: %w", err)
 	}
-	header = bytes.Replace(header, oldJSON, newJSON, 1)
-	var check map[string]any
-	if err := json.Unmarshal(header, &check); err != nil || check["template_path"] != want {
-		return fmt.Errorf("%w: %s's header can't be rewritten", ErrTampered, file)
+	if kind != "workflow_initialized" {
+		return "", false, nil
 	}
-	out := append(append([]byte{}, header...), '\n')
-	out = append(out, rest...)
-	if !bytes.Contains(data, []byte("\n")) {
-		out = header
+	if err := json.Unmarshal(event["payload"], &payload); err != nil {
+		return "", false, fmt.Errorf("its payload: %w", err)
 	}
-	return os.WriteFile(file, out, 0o600)
+	named, ok := payload["template_path"]
+	if !ok {
+		return "", false, errors.New("it has no template_path")
+	}
+	if err := json.Unmarshal(named, &path); err != nil {
+		return "", false, fmt.Errorf("its template_path: %w", err)
+	}
+	return path, true, nil
+}
+
+// bareFileName reports whether p names a file and no folder.
+func bareFileName(p string) bool {
+	return p != "." && p != ".." && !strings.ContainsRune(p, '/')
 }
 
 // jsonString is s as a JSON string literal without HTML escaping, the way

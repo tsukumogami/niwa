@@ -1945,10 +1945,11 @@ func TestRetaskCoreWatchCaller(t *testing.T) {
 	})
 }
 
-// A session recorded in auto or dontAsk isn't one retask can compare with
-// current policy, so it is refused before the worker is touched.
-func TestRetask_RefusesAModeItCantOrder(t *testing.T) {
-	for _, recorded := range []string{"auto", "dontAsk"} {
+// A session recorded in a mode Claude Code doesn't have can't be compared with
+// current policy, so it is refused before the worker is touched. auto and
+// dontAsk are modes it has: TestRetask_EveryRecordedModeUnderEveryPolicy.
+func TestRetask_RefusesAModeClaudeCodeDoesntHave(t *testing.T) {
+	for _, recorded := range []string{"yolo", "Auto"} {
 		t.Run(recorded, func(t *testing.T) {
 			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
 				s.Record.PermissionMode = recorded

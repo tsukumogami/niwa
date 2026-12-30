@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
@@ -67,10 +67,10 @@ grant when the workspace opts in), cloning each repository at its current
 remote state: unpushed work from the destroyed instance isn't restored.
 
 The worker is started again with the permission mode, session name, model,
-settings and environment dispatch recorded, except that the permission mode is
-never more permissive than the one current policy gives a new dispatch: when
-the current one is stricter, resume launches with it and says so. An optional
-prompt is passed to the resumed session.
+settings and environment dispatch recorded, except when current policy doesn't
+let it go on in the recorded permission mode. Then resume launches it in the
+mode policy gives, or in default when that one isn't stricter than the recorded
+mode, and says so. An optional prompt is passed to the resumed session.
 
 The recorded model isn't always the one the session last ran on: a switch made
 while it ran isn't in the record. Resume never refuses for that and doesn't
@@ -257,14 +257,13 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 	if err != nil {
 		return workerTarget{}, err
 	}
-	if err := applyHostMode(&t, verb, arg, hostMode); err != nil {
-		return workerTarget{}, err
-	}
+	t.HostMode = hostMode
 	return t, nil
 }
 
-// machineHostMode is the machine half of the host-mode step resume and retask
-// share, the checks dispatch makes at its (2a) with the same refusals: the
+// machineHostMode is the machine's permission mode, which resume and retask
+// compare a worker's recorded one with (launchplan.ModeAtWake), after the
+// checks dispatch makes at its (2a) with the same refusals: the
 // configuration loads, its dispatch permission mode is one Claude Code
 // accepts, and its authority keys hold valid values. It returns the mode.
 func machineHostMode() (string, error) {
@@ -281,19 +280,6 @@ func machineHostMode() (string, error) {
 		return "", err
 	}
 	return hostMode, nil
-}
-
-// applyHostMode is the worker half of the host-mode step: it sets t's host
-// mode and refuses one the agent's declaration can't order against the
-// recorded mode.
-func applyHostMode(t *workerTarget, verb, arg, hostMode string) error {
-	t.HostMode = hostMode
-	if hostMode != "" && !slices.Contains(t.Spec.PermissionModes, hostMode) {
-		return workerRefuse(verb, arg, retaskPolicyTightened,
-			"the current [global] dispatch_permission_mode %q can't be ordered against the recorded mode; %s orders only %s",
-			hostMode, verb, strings.Join(t.Spec.PermissionModes, ", "))
-	}
-	return nil
 }
 
 // loadWorkerWorkspaceConfig loads the workspace configuration, which decides
@@ -680,10 +666,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 
 	current, _ := launchplan.DerivePermissionMode("", hostMode, posture, spec.Flags)
-	mode, downgraded := launchplan.StricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
-	if downgraded {
-		fmt.Fprintf(stderr, "niwa resume: launching with --permission-mode %s, the mode current policy gives, instead of the recorded %s, which is more permissive\n",
-			mode, displayMode(rec.PermissionMode))
+	mode, kept := launchplan.ModeAtWake(rec.PermissionMode, current)
+	modeChanged := mode != rec.PermissionMode
+	if modeChanged {
+		fmt.Fprintf(stderr, "niwa resume: launching with --permission-mode %s%s\n", mode, resumedModeWhy(rec.PermissionMode, current, mode, kept))
 	}
 
 	// An agent with no hook to hand the session its authority block again
@@ -812,7 +798,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// value, and the record check refuses a record that carries one.
 		env = append(env, config.ResumedFromEnv+"="+rec.SessionID)
 	}
-	// A downgraded mode goes into the launch record before the launch: the
+	// A changed mode goes into the launch record before the launch: the
 	// record is what `niwa authority check` and the session-start hook read
 	// the session's permission mode from, and the relaunched worker's own
 	// hooks can run before this process gets back from the launch, so they
@@ -821,7 +807,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// A write that fails here is tried again after the launch, as before.
 	recordChanged := false
 	unrecordMode := func() {}
-	if downgraded {
+	if modeChanged {
 		narrowed := rec
 		narrowed.PermissionMode = mode
 		if err := launchreg.WriteLaunchRecord(root, narrowed); err != nil {
@@ -855,7 +841,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	// The worker now runs in the mode it was launched with. A downgraded mode
+	// The worker now runs in the mode it was launched with. A changed mode
 	// whose write before the launch failed is written again here, with the
 	// capture's below when the id moves and on its own otherwise: a later
 	// resume or retask compares against the record too, and neither may read
@@ -1287,6 +1273,37 @@ func displayMode(m string) string {
 		return "none (the agent's default)"
 	}
 	return m
+}
+
+// policyStricter is policyAgainst's answer where current policy is simply the
+// tighter of the two.
+const policyStricter = "which is stricter"
+
+// policyAgainst says how current, the mode current policy gives, stands to a
+// recorded one retask won't keep, in words that follow current's name. mode is
+// what a resume launches with instead (launchplan.ModeAtWake).
+func policyAgainst(recorded, current, mode string) string {
+	switch {
+	case current == "dontAsk" && recorded != modecap.Bypass:
+		return "which never asks"
+	case current == mode || current == "" && mode == modecap.Default:
+		return policyStricter
+	}
+	return "which niwa can't rank against " + displayMode(recorded)
+}
+
+// resumedModeWhy is the rest of resume's line about a mode other than the
+// recorded one.
+func resumedModeWhy(recorded, current, mode string, kept bool) string {
+	if kept {
+		return ", since the worker has no recorded mode and Claude Code's own settings could name another"
+	}
+	against := policyAgainst(recorded, current, mode)
+	if against == policyStricter {
+		return fmt.Sprintf(", the mode current policy gives, instead of the recorded %s, which is more permissive", displayMode(recorded))
+	}
+	return fmt.Sprintf(" instead of the recorded %s, because current policy gives %s, %s",
+		displayMode(recorded), displayMode(current), against)
 }
 
 // withdrawResumedJob stops and removes the job a resume just started under

@@ -8,10 +8,9 @@ import (
 	"path/filepath"
 )
 
-// maxConfigRead caps how much of the Claude config file IsTrusted and
-// IsTrustedItself read. The file holds per-project history and can grow large,
-// but a file past this size is not one a read-only check should load into
-// memory.
+// maxConfigRead caps how much of the Claude config file the checks here read.
+// The file holds per-project history and can grow large, but a file past this
+// size is not one a read-only check should load into memory.
 const maxConfigRead = 64 << 20
 
 // IsTrusted reports whether dir or any directory above it has
@@ -70,6 +69,28 @@ func IsTrustedItself(env Env, dirs ...string) (trusted, known bool) {
 		known = known && entryKnown
 	}
 	return false, known
+}
+
+// UntrustedThemselves returns the ones of dirs that have no trust of their own
+// in an entry, in the order given. It leaves out a directory whose answer can't
+// be told, and returns none when there is no config file or it can't be read. It
+// reads the config file once and writes nothing.
+func UntrustedThemselves(env Env, dirs ...string) []string {
+	doc, _ := readTrustConfig(env)
+	if doc == nil {
+		return nil
+	}
+	var untrusted []string
+	for _, dir := range dirs {
+		key, err := Key(dir)
+		if err != nil {
+			continue
+		}
+		if trusted, known := entryTrusted(doc, key); known && !trusted {
+			untrusted = append(untrusted, dir)
+		}
+	}
+	return untrusted
 }
 
 // ConfigMissing reports whether the config file Claude Code reads for env isn't
