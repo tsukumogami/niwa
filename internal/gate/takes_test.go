@@ -12,7 +12,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// decideTakes is decideHookLine with TakeWrites, as the hook adds it.
+// decideTakes is decideHookLine with TakeWrites and TreeWrites, as the hook
+// adds them.
 func decideTakes(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
 	o := Floor().ShellopsOptions()
 	o.Cwd, o.Shell, o.Home, o.HomeOf = dir, shell, env.Home, LookupHome
@@ -25,6 +26,7 @@ func decideTakes(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
 	ops = append(ops, LineDirWrites(cmd, o, r, ws, env, time.Minute)...)
 	ops = append(ops, UnknownNameWrites(cmd, o, r, env, time.Minute)...)
 	ops = append(ops, TakeWrites(cmd, o, r, env, time.Minute)...)
+	ops = append(ops, TreeWrites(r, ops, env, time.Minute)...)
 	return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
 }
 
