@@ -1473,9 +1473,9 @@ names each condition that fails, and writes nothing. It also refuses
 without `--guard-reads-wake-record`. When both pass, it shows a code on the
 controlling terminal, the same prompt `niwa retire --override-not-over`
 uses, and goes on only once you type it; a code that doesn't match, or no
-terminal to ask on, refuses and writes nothing. A person isn't asked for a
-code for an arm the record or the flag would refuse anyway. On success it
-writes `~/.niwa/observer/armed`, 0600 in the 0700 observer directory and
+terminal to ask on, refuses and writes nothing. Above the code it says how to
+switch acting off again. A person isn't asked for a code for an arm the
+record or the flag would refuse anyway. On success it writes `~/.niwa/observer/armed`, 0600 in the 0700 observer directory and
 renamed into place, with schema `niwa.observe.armed/v1`: `armed_at`, the
 summary that passed, `guard_ack` and `armed_by`, who armed the host: the
 operating-system `user` who ran `arm`, niwa's configured `principal`, when
@@ -1484,10 +1484,23 @@ is `person` (see [Attribution](program-results.md#attribution)). `arm` refuses w
 config can't be read, and when the config declares a principal that isn't
 valid; it never arms under a principal it couldn't read. It also removes a
 ledger latch left from an earlier disarm (see [Acting on an armed
-host](#acting-on-an-armed-host)), and refuses when it can't. `niwa observe
-disarm` removes the marker, and succeeds on a host that isn't armed. Unlike
-`arm`, it's open to every caller, an agent session included, since turning
-acting off only leaves sessions where they are.
+host](#acting-on-an-armed-host)), and refuses when it can't.
+
+**Switching acting off.** Killing the watcher doesn't switch acting off: a
+later niwa command starts it again, and it reads the same marker. To switch
+it off, run:
+
+```
+niwa observe disarm
+```
+
+`disarm` removes the marker, and succeeds on a host that isn't armed. The
+watcher starts nothing new from then on. A stop or a wake it is already
+carrying out still finishes. When that is a stop, the wake after it is refused
+`disarmed` and the session stays stopped. To get a session the watcher left
+stopped going again, run `niwa retask <name> "<what to do next>"`. Unlike
+`arm`, `disarm` is open to every caller, an agent session included, since
+turning acting off only leaves sessions where they are.
 
 A marker written before `armed_by` existed, or by a niwa older than 0.55.0,
 which recorded no `attribution` in it, reads as unarmed. So a host armed
