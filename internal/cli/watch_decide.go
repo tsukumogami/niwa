@@ -1556,15 +1556,21 @@ func (d *decideRun) answer(q openQuestion, decisionID, outcome, reason string) (
 }
 
 // pinAndSeal pins the sessions in decided/ and seals live/. A failure is a
-// warning: the decision is recorded, and decide run again finishes it.
+// warning: the decision is recorded, and decide run again finishes it. The
+// command to run again has the verb of the recorded outcome, whichever verb
+// this run was given.
 func (d *decideRun) pinAndSeal(raiser string) {
+	verb := "discard"
+	if d.rec.Decided.Outcome == watch.DecisionAccepted {
+		verb = "accept"
+	}
 	reason := fmt.Sprintf("niwa watch decide %s: kept with its decision", d.handle)
 	for _, s := range []string{raiser, d.rec.StagedSession} {
 		if s == "" || !kotoArgForm.MatchString(s) {
 			continue
 		}
 		if _, code, err := d.kotoIn(d.store.Decided(), "session", "pin", "--reason", reason, s); err != nil || code != 0 {
-			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s %s again to finish\n", s, kotoOutcome(code, err), d.handle, d.verb)
+			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s %s again to finish\n", s, kotoOutcome(code, err), d.handle, verb)
 		}
 	}
 	// A live/ prune already removed (its decided/ held the decision) has
@@ -1573,7 +1579,7 @@ func (d *decideRun) pinAndSeal(raiser string) {
 		return
 	}
 	if err := watch.SealTree(d.store.Live); err != nil {
-		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s %s again to finish\n", err, d.handle, d.verb)
+		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s %s again to finish\n", err, d.handle, verb)
 	}
 }
 

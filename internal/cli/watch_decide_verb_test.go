@@ -340,18 +340,22 @@ func runPrinted(t *testing.T, args []string) error {
 	if err := cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
 		t.Fatalf("niwa %v is refused: %v", args, err)
 	}
+	before := cmd.Context()
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	cmd.SetContext(context.Background())
 	defer func() {
 		cmd.SetOut(nil)
 		cmd.SetErr(nil)
+		cmd.SetContext(before)
+		_ = cmd.ParseFlags(nil)
 	}()
 	return cmd.RunE(cmd, cmd.Flags().Args())
 }
 
 // Where decide has recorded the decision but not finished, it prints the
-// command to run again. That command, as printed, finishes the decide.
+// command to run again. That command has the recorded outcome's verb, also
+// after a run with the other one, and as printed it finishes the decide.
 func TestDecideNamesTheVerbToRunAgain(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes a folder whatever its mode")
@@ -418,7 +422,7 @@ func TestDecideNamesTheVerbToRunAgain(t *testing.T) {
 			},
 		},
 	} {
-		for _, verb := range []string{"accept", "discard"} {
+		for verb, other := range map[string]string{"accept": "discard", "discard": "accept"} {
 			t.Run(tc.name+", "+verb, func(t *testing.T) {
 				f := setupDecide(t)
 				mend := tc.breaks(t, f)
@@ -432,8 +436,23 @@ func TestDecideNamesTheVerbToRunAgain(t *testing.T) {
 				if tc.done(t, f) {
 					t.Fatalf("the step is done already")
 				}
+				printed := printedDecideCommand(t, said)
+				if got := printed[len(printed)-1]; got != verb {
+					t.Errorf("the printed command has the verb %s, want %s", got, verb)
+				}
+				if f.loadRec(t).Decided != nil {
+					// A marked record is finished with either verb.
+					_, said, err := runDecide(t, false, decideTestHandle, other)
+					if decideWord(err) != decideAlreadyDecided || !strings.Contains(said, tc.says) {
+						t.Fatalf("decide %s: err = %v, said %q; want already-decided and %q", other, err, said, tc.says)
+					}
+					printed = printedDecideCommand(t, said)
+					if got := printed[len(printed)-1]; got != verb {
+						t.Errorf("after a run with %s the printed command has the verb %s, want %s", other, got, verb)
+					}
+				}
 				mend()
-				if err := runPrinted(t, printedDecideCommand(t, said)); decideWord(err) != decideAlreadyDecided {
+				if err := runPrinted(t, printed); decideWord(err) != decideAlreadyDecided {
 					t.Fatalf("the printed command: err = %v, want already-decided", err)
 				}
 				if !tc.done(t, f) {
