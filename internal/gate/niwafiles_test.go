@@ -25,6 +25,7 @@ var otherFiles = []string{
 	".config.json",
 	".credentials.json",
 	".mcp.json",
+	".state.jsonl",
 	"AGENTS.md",
 	"AGENTS.override.md",
 	"CLAUDE.global.md",
