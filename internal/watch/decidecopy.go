@@ -322,12 +322,16 @@ func CheckStoreTree(dir string) error {
 
 // aimedEntry reports whether rel is an entry under a session's
 // ctx/koto/aimed/, or under its ctx/koto/copies/, where koto 0.59 and later
-// keep a copy of what was aimed at a question.
+// keep a copy of what was aimed at a question, whatever their letter case.
 func aimedEntry(rel string) bool {
-	parts := strings.Split(rel, string(os.PathSeparator))
+	parts := strings.Split(foldCase(rel), string(os.PathSeparator))
 	return len(parts) >= 6 && parts[0] == "sessions" && parts[2] == "ctx" && parts[3] == "koto" &&
 		(parts[4] == "aimed" || parts[4] == "copies")
 }
+
+// foldCase is s in one letter case. Upper case first also takes the letters
+// outside ASCII that fold to a plain one: U+017F to s and U+212A to k.
+func foldCase(s string) string { return strings.ToLower(strings.ToUpper(s)) }
 
 // RewriteTemplatePaths points each copied workflow's template_path, in its
 // workflow_initialized event, at the copy's own template cache, so koto reads
@@ -357,8 +361,9 @@ func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
 	return nil
 }
 
-// storeLogs lists the koto logs in the store at dir. A store with no sessions/
-// has none; a folder that can't be read is ErrTampered.
+// storeLogs lists the koto logs in the store at dir, whatever the letter case of
+// their names. A store with no sessions/ has none; a folder that can't be read
+// is ErrTampered.
 func storeLogs(dir string) ([]string, error) {
 	sessions := filepath.Join(dir, "sessions")
 	entries, err := os.ReadDir(sessions)
@@ -375,7 +380,7 @@ func storeLogs(dir string) ([]string, error) {
 			return nil, fmt.Errorf("%w: %v", ErrTampered, err)
 		}
 		for _, f := range files {
-			if strings.HasPrefix(f.Name(), "koto-") && strings.HasSuffix(f.Name(), ".state.jsonl") {
+			if name := foldCase(f.Name()); strings.HasPrefix(name, "koto-") && strings.HasSuffix(name, ".state.jsonl") {
 				logs = append(logs, filepath.Join(sessions, s.Name(), f.Name()))
 			}
 		}

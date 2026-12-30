@@ -256,6 +256,21 @@ func TestCheckStoreTreeRefusesAnAimedEntry(t *testing.T) {
 	}
 }
 
+// A koto store's copies are recognised whatever the letter case of their names.
+func TestCheckStoreTreeRefusesAnAimedEntryInAnyLetterCase(t *testing.T) {
+	for _, entry := range []string{
+		"sessions/s1/ctx/koto/AIMED/a1",
+		"Sessions/s1/CTX/Koto/Copies/r1/a1",
+		"\u017fe\u017f\u017fions/s1/ctx/\u212aoto/copie\u017f/r1/a1",
+	} {
+		live := t.TempDir()
+		writeTestFile(t, filepath.Join(live, entry), "{}")
+		if err := CheckStoreTree(live); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s: err = %v, want ErrTampered", entry, err)
+		}
+	}
+}
+
 func TestCheckStoreTreeRefusesALinkedTop(t *testing.T) {
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "live")
@@ -335,6 +350,72 @@ func TestRewriteTemplatePathsFindsLogsWhateverThePathHolds(t *testing.T) {
 		}
 		if want := strings.Replace(written, live+"/cache/", cp+"/cache/", 1); string(got) != want {
 			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+}
+
+// A koto store's logs are recognised whatever the letter case of their names,
+// and rewritten or refused by the same rules.
+func TestRewriteTemplatePathsFindsLogsInAnyLetterCase(t *testing.T) {
+	for _, name := range []string{"KOTO-s1.State.JSONL", "\u212aoto-s1.\u017ftate.j\u017fonl"} {
+		live, cp := filepath.Join(t.TempDir(), "live"), t.TempDir()
+		state := filepath.Join(cp, "sessions", "s1", name)
+		written := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", live)
+		writeTestFile(t, state, written)
+		if err := RewriteTemplatePaths(cp, "/another/live", cp); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s, a template outside the cache: err = %v, want ErrTampered", name, err)
+		}
+		if err := RewriteTemplatePaths(cp, live, cp); err != nil {
+			t.Errorf("%s: RewriteTemplatePaths: %v", name, err)
+		}
+		got, err := os.ReadFile(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(written, live+"/cache/", cp+"/cache/", 1); string(got) != want {
+			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+}
+
+// Two logs whose names differ only in letter case are two files on a disk that
+// tells them apart. Each is rewritten or refused, whatever the other holds.
+func TestRewriteTemplatePathsTakesEachOfTwoLogsThatDifferInCase(t *testing.T) {
+	names := []string{"koto-s1.state.jsonl", "KOTO-s1.state.jsonl"}
+	live := filepath.Join(t.TempDir(), "live")
+	good := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", live)
+	outside := strings.ReplaceAll(kotoLogs["koto 0.51"], "STORE", "/another/live")
+	store := func(first, second string) (cp, dir string) {
+		cp = t.TempDir()
+		dir = filepath.Join(cp, "sessions", "s1")
+		writeTestFile(t, filepath.Join(dir, names[0]), first)
+		writeTestFile(t, filepath.Join(dir, names[1]), second)
+		if entries, err := os.ReadDir(dir); err != nil {
+			t.Fatal(err)
+		} else if len(entries) != 2 {
+			t.Skip("this disk ignores letter case")
+		}
+		return cp, dir
+	}
+
+	cp, dir := store(good, good)
+	if err := RewriteTemplatePaths(cp, live, cp); err != nil {
+		t.Fatalf("RewriteTemplatePaths: %v", err)
+	}
+	for _, name := range names {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(good, live+"/cache/", cp+"/cache/", 1); string(got) != want {
+			t.Errorf("%s: rewritten state:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+
+	for i, logs := range [][2]string{{outside, good}, {good, outside}} {
+		cp, _ := store(logs[0], logs[1])
+		if err := RewriteTemplatePaths(cp, live, cp); !errors.Is(err, ErrTampered) {
+			t.Errorf("%s names a template outside the cache: err = %v, want ErrTampered", names[i], err)
 		}
 	}
 }
