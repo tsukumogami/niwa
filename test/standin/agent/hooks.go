@@ -28,9 +28,9 @@ type settings struct {
 // startHooks runs the hooks of a session's first start as Claude Code does:
 // those in the person's settings, in the settings of the folder it starts in and
 // in the file --settings names, the ones whose matcher has the source, with the
-// event on standard input. It runs none when a settings file or CLAUDE_CODE_SIMPLE
-// turns them off. What they print is the session's context, which goes to the
-// file context beside the program, as one line for each start.
+// event on standard input. It runs none when a settings file, CLAUDE_CODE_SIMPLE or
+// CLAUDE_CODE_SAFE_MODE turns them off. What they print is the session's context,
+// which goes to the file context beside the program, as one line for each start.
 func startHooks(args []string, beside, dir, session string) error {
 	files := []string{
 		filepath.Join(os.Getenv("HOME"), ".claude", "settings.json"),
@@ -41,7 +41,7 @@ func startHooks(args []string, beside, dir, session string) error {
 		files = append(files, args[i+1])
 	}
 	const source = "startup"
-	off := os.Getenv("CLAUDE_CODE_SIMPLE") != ""
+	off := os.Getenv("CLAUDE_CODE_SIMPLE") != "" || os.Getenv("CLAUDE_CODE_SAFE_MODE") != ""
 	var commands []string
 	for _, path := range files {
 		data, err := os.ReadFile(path)

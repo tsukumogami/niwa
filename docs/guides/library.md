@@ -947,8 +947,12 @@ The session gets what `niwa dispatch` gives one for the same request, except tha
   one on `PATH` only when the link is of no use. A dispatch's looks on `PATH` first.
 - `SHELL` is the shell you named, and so is `CLAUDE_CODE_SHELL` when
   `PrepareOptions.Env` had one.
-- `CLAUDE_CODE_SIMPLE` is left out with a warning, since it turns off Claude Code's
-  hooks and niwa's with them. An inherited `NIWA_BIN` is left out too.
+- `CLAUDE_CODE_SIMPLE` and `CLAUDE_CODE_SAFE_MODE` are left out, each with a warning,
+  since either one turns off Claude Code's hooks and niwa's with them. So the session
+  doesn't run in safe mode, even when the second is set. niwa can't confirm a session
+  that runs in safe mode: if a program adds the variable to the session's environment
+  itself, `ConfirmHooks` [refuses with `hooks-not-confirmed`](#why-confirmhooks-refuses),
+  because niwa's hooks didn't run. An inherited `NIWA_BIN` is left out too.
 - It has neither `KOTO_WAKE_WATCHER` nor `KOTO_WAKE_WATCHER_ON`, because niwa can't
   wake a session a program holds.
 - Its authority is the strictest level, with no grant and no right to dispatch,
