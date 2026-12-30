@@ -1,0 +1,281 @@
+package cli
+
+import (
+	"context"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/watch"
+)
+
+// finishSection is the section of docs/guides/watch-reviews.md that says what a
+// person can do about an interrupted decide. Every refusal to finish one names
+// it.
+const finishSection = "Finishing an interrupted decide"
+
+// decidingDir is where decide builds its copy of the store before the copy
+// takes the name decided/.
+func (f *watchDecideFixture) decidingDir() string {
+	return filepath.Join(f.store.Dir(), "deciding")
+}
+
+// plantDeciding leaves a deciding/ as an interrupted decide would.
+func (f *watchDecideFixture) plantDeciding(t *testing.T) {
+	t.Helper()
+	writeDecideFile(t, filepath.Join(f.decidingDir(), "leftover"), "x")
+}
+
+// plantExport puts an export in place for the fixture's draft.
+func (f *watchDecideFixture) plantExport(t *testing.T) {
+	t.Helper()
+	writeDecideFile(t, filepath.Join(f.exportDir(t), "briefs", "BRIEF-alpha.md"), "# Alpha\n")
+}
+
+// runRefusedFinish runs decide on an interrupted one that verb may not
+// finish. It checks that the refusal names decided/ and the guide's section and
+// says each of wants, and that the store, the export, the record and the
+// session are as they were.
+func (f *watchDecideFixture) runRefusedFinish(t *testing.T, verb string, wants ...string) {
+	t.Helper()
+	export := func() map[string]string {
+		if pathGone(f.exportDir(t)) {
+			return nil
+		}
+		return storeTree(t, f.exportDir(t))
+	}
+	stops := 0
+	prevStop := stopSessionFunc
+	stopSessionFunc = func(context.Context, string) error { stops++; return nil }
+	defer func() { stopSessionFunc = prevStop }()
+	storeBefore, exportBefore := storeTree(t, f.store.Dir()), export()
+	f.koto.calls = nil
+
+	out, _, err := runDecide(t, true, decideTestHandle, verb)
+	if decideWord(err) != decideFailed || !strings.Contains(out, `"reason":"failed"`) {
+		t.Fatalf("decide %s: err = %v, stdout = %s, want a failed refusal", verb, err, out)
+	}
+	for _, want := range append(wants, f.store.Decided(), finishSection) {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal doesn't say %q: %v", want, err)
+		}
+	}
+	if !maps.Equal(storeBefore, storeTree(t, f.store.Dir())) {
+		t.Errorf("the koto store changed")
+	}
+	if !maps.Equal(exportBefore, export()) {
+		t.Errorf("the export changed")
+	}
+	if rec := f.loadRec(t); rec.Decided != nil {
+		t.Errorf("the record was marked decided: %+v", rec.Decided)
+	}
+	if stops != 0 || len(f.kills) != 0 {
+		t.Errorf("the session was stopped (%d stops, kills %v)", stops, f.kills)
+	}
+	for _, c := range f.koto.calls {
+		if v := kotoVerb(c.Args); v != "decisions list" && v != "decisions open" {
+			t.Errorf("koto %v ran, want reads only", c.Args)
+		}
+	}
+}
+
+// decide builds and checks its copy in deciding/. Once every check has passed
+// the copy is renamed to decided/, and the decision, the answer and the pins
+// are written there.
+func TestDecideRenamesTheCheckedCopy(t *testing.T) {
+	f := setupDecide(t)
+	reads := map[string]int{}
+	run := decideRunKoto
+	decideRunKoto = func(ctx context.Context, bin string, env kotoEnv, args ...string) ([]byte, int, error) {
+		switch verb := kotoVerb(args); verb {
+		case "decisions list", "decisions open":
+			// The question is first looked for in a snapshot, whose state names
+			// its template in the snapshot. The copy's state names it where the
+			// copy will be.
+			usedAt := env.KotoHome
+			if env.KotoHome == f.decidingDir() {
+				usedAt = f.store.Decided()
+				reads[verb]++
+				if !pathGone(f.store.Decided()) {
+					t.Errorf("decided/ was there before koto %s had read the copy", verb)
+				}
+			}
+			state := filepath.Join(env.KotoHome, "sessions", decideTestRaiser, "koto-"+decideTestRaiser+".state.jsonl")
+			data, err := os.ReadFile(state)
+			if want := usedAt + "/cache/t.json"; err != nil || !strings.Contains(string(data), want) {
+				t.Errorf("the state in %s is %q (%v), want it to name %s", env.KotoHome, data, err, want)
+			}
+		case "decisions record", "decisions answer", "session pin":
+			if env.KotoHome != f.store.Decided() {
+				t.Errorf("koto %s ran in %s, want decided/", verb, env.KotoHome)
+			}
+			if !pathGone(f.decidingDir()) {
+				t.Errorf("deciding/ was still there at koto %s", verb)
+			}
+		}
+		return run(ctx, bin, env, args...)
+	}
+
+	if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	for _, verb := range []string{"decisions list", "decisions open"} {
+		if reads[verb] == 0 {
+			t.Errorf("koto %s never read the copy in deciding/", verb)
+		}
+	}
+	if !pathGone(f.decidingDir()) {
+		t.Errorf("deciding/ is left behind")
+	}
+	if dec := f.loadRec(t).Decided; dec == nil || dec.DecidedDir != f.store.Decided() {
+		t.Errorf("decision = %+v, want it to name decided/", dec)
+	}
+	f.assertKotoEnv(t)
+}
+
+// A deciding/ holds nothing decide relies on: the next run removes it, and so
+// does the run whose own checks fail.
+func TestDecideRemovesAnUnfinishedCopy(t *testing.T) {
+	t.Run("the next decide starts over", func(t *testing.T) {
+		f := setupDecide(t)
+		f.plantDeciding(t)
+		writeDecideFile(t, filepath.Join(f.decidingDir(), "stub-decision"), "0000000009 rejected")
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+			t.Fatalf("decide: %v", err)
+		}
+		if !pathGone(f.decidingDir()) || !pathGone(filepath.Join(f.store.Decided(), "leftover")) {
+			t.Errorf("the unfinished copy is still there")
+		}
+		if n := len(f.koto.callsOf("decisions record")); n != 1 {
+			t.Errorf("decisions record ran %d times, want 1", n)
+		}
+		if dec := f.loadRec(t).Decided; dec == nil || dec.Outcome != watch.DecisionAccepted || dec.DecisionID == "0000000009" {
+			t.Errorf("decision = %+v, want this run's own accept", dec)
+		}
+	})
+
+	t.Run("beside a finished decision", func(t *testing.T) {
+		f := setupDecide(t)
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+			t.Fatalf("first decide: %v", err)
+		}
+		first := *f.loadRec(t).Decided
+		unsealDecide(f.store.Dir())
+		decided := storeTree(t, f.store.Decided())
+		f.plantDeciding(t)
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
+			t.Fatalf("second decide: err = %v, want already-decided", err)
+		}
+		if !pathGone(f.decidingDir()) {
+			t.Errorf("deciding/ is still there")
+		}
+		if !maps.Equal(decided, storeTree(t, f.store.Decided())) {
+			t.Errorf("decided/ changed")
+		}
+		if dec := f.loadRec(t).Decided; dec == nil || *dec != first {
+			t.Errorf("the decision changed: %+v, was %+v", dec, first)
+		}
+	})
+
+	t.Run("a check of the copy fails", func(t *testing.T) {
+		f := setupDecide(t)
+		f.koto.fail["decisions list"] = 4
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideKotoFailed {
+			t.Fatalf("err = %v, want koto-failed", err)
+		}
+		if !pathGone(f.decidingDir()) {
+			t.Errorf("deciding/ is left behind")
+		}
+		f.assertNothingRecorded(t)
+	})
+}
+
+// An interrupted decide is finished by the verb it recorded. The other verb
+// changes nothing and is told the recorded outcome, and how to finish it if that
+// outcome is the person's decision.
+func TestDecideFinishesOnlyWithTheRecordedVerb(t *testing.T) {
+	for _, tc := range []struct{ koto, outcome, verb, other string }{
+		{"accepted", watch.DecisionAccepted, "accept", "discard"},
+		{"rejected", watch.DecisionDiscarded, "discard", "accept"},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			f := setupDecide(t)
+			writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), finishDecisionID+" "+tc.koto)
+			if tc.verb == "accept" {
+				f.plantExport(t)
+			}
+			f.runRefusedFinish(t, tc.other, finishDecisionID, finishHint(tc.outcome, tc.verb))
+
+			if _, _, err := runDecide(t, false, decideTestHandle, tc.verb); decideWord(err) != decideAlreadyDecided {
+				t.Fatalf("decide %s: err = %v, want already-decided", tc.verb, err)
+			}
+			if dec := f.loadRec(t).Decided; dec == nil || dec.DecisionID != finishDecisionID || dec.Outcome != tc.outcome || dec.KotoOutcome != tc.koto {
+				t.Errorf("decision = %+v, want the recorded one", dec)
+			}
+			if n := len(f.koto.callsOf("decisions record")); n != 0 {
+				t.Errorf("a new decision was recorded")
+			}
+		})
+	}
+}
+
+// An accept isn't finished without its export: the draft's files are what the
+// person publishes from.
+func TestDecideFinishesAnAcceptWithItsExport(t *testing.T) {
+	setup := func(t *testing.T) *watchDecideFixture {
+		f := setupDecide(t)
+		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), finishDecisionID+" accepted")
+		return f
+	}
+
+	t.Run("no export", func(t *testing.T) {
+		f := setup(t)
+		f.runRefusedFinish(t, "accept", finishDecisionID, watch.DecisionAccepted, f.exportDir(t))
+
+		f.plantExport(t)
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
+			t.Fatalf("with the export: err = %v, want already-decided", err)
+		}
+		if dec := f.loadRec(t).Decided; dec == nil || dec.ExportPath != f.exportDir(t) {
+			t.Errorf("decision = %+v, want it to name the export", dec)
+		}
+	})
+
+	t.Run("a file in the export's place", func(t *testing.T) {
+		f := setup(t)
+		writeDecideFile(t, f.exportDir(t), "x")
+		f.runRefusedFinish(t, "accept", finishDecisionID, watch.DecisionAccepted, f.exportDir(t))
+	})
+}
+
+// decide records exactly one decision, so it finishes a store that lists
+// exactly one.
+func TestDecideRefusesMoreThanOneDecision(t *testing.T) {
+	const two = `{"v":1,"decisions":[` +
+		`{"id":"0000000005","status":"in-effect","decision":{"id":"0000000005","kind":"accept","outcome":"accepted","time":"2026-12-14T10:00:00.000Z"}},` +
+		`{"id":"0000000006","status":"in-effect","decision":{"id":"0000000006","kind":"accept","outcome":"accepted","time":"2026-12-14T10:01:00.000Z"}}]}`
+
+	t.Run("the record isn't marked", func(t *testing.T) {
+		f := setupFinish(t)
+		f.koto.outOn["decisions list"] = two
+		for _, verb := range []string{"accept", "discard"} {
+			f.runRefusedFinish(t, verb, "more than one decision")
+		}
+	})
+
+	// A marked record is finished, whatever else the store lists.
+	t.Run("the record is marked", func(t *testing.T) {
+		f := setupFinish(t)
+		want := f.markWithoutAnswer(t)
+		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-answer"), "0000000007")
+		f.koto.outOn["decisions list"] = two
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
+			t.Fatalf("err = %v, want already-decided", err)
+		}
+		if dec := f.loadRec(t).Decided; dec == nil || *dec != want {
+			t.Errorf("decision = %+v, want it unchanged", dec)
+		}
+	})
+}

@@ -1732,7 +1732,10 @@ step is done. When niwa can't tell whether the decision's question is still open
 it ends `koto-failed`: the decision stands, and another run tries once more. It
 also ends `koto-failed`, with nothing removed, stopped or recorded, when koto
 can't list what an earlier run may have recorded, or lists a decision it can't
-read.
+read. While the staged record isn't marked decided, only the recorded verb
+finishes a recorded decision, and an accept only with its export in place. Any
+other call ends `failed`, with nothing changed; `detail` says what is recorded
+and what to do.
 
 | Field | Value |
 |---|---|
