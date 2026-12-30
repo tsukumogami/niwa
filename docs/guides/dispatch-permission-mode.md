@@ -319,10 +319,10 @@ refuses.
   mode. This is the first exception: `auto` ignores broad allow rules in Claude
   Code's settings, such as one for every Bash command, and in `default` and
   `dontAsk` those rules count again.
-- **A worker with no recorded mode** is the second exception. A retask passes no mode, so
-  the worker takes the one Claude Code's own settings name, and niwa doesn't know
-  which that is. `niwa resume` does pass one when policy gives `auto`, `plan` or
-  `dontAsk`: `default` for `auto`, else policy's own.
+- **A worker with no recorded mode** is the second exception. A retask passes no
+  mode, so the worker takes the one Claude Code's own settings name, and niwa
+  doesn't know which that is. `niwa resume` does pass one when policy gives
+  `auto`, `plan` or `dontAsk`: `default` for `auto`, else policy's own.
 
 The refusal names both modes, the mode a resume would use and the commands for
 it. Claude Code still lists the worker's job at that point, and resume doesn't
