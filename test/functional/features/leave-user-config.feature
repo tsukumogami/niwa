@@ -329,6 +329,34 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
     And the fake claude was not launched
 
   @leave-user-config @critical
+  Scenario: dispatch goes by the setting the new instance was made with when the config source drops it
+    Given a config repo "lucws" exists with body:
+      """
+      [workspace]
+      name = "lucws"
+
+      [claude]
+      leave_user_config = true
+      """
+    When I run niwa init from config repo "lucws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3"
+    When I run "niwa dispatch first-task --detach" from the workspace root
+    Then the exit code is 0
+    And the fake claude's last launch passed the plugin directories "niwa"
+    Given the config repo "lucws" is re-pushed with the staged files and body:
+      """
+      [workspace]
+      name = "lucws"
+      """
+    And a fake claude for dispatch with session "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4"
+    And the fake claude's last launch is forgotten
+    When I run "niwa dispatch second-task --detach" from the workspace root
+    Then the exit code is 0
+    And the error output does not contain "declared plugins"
+    And the fake claude's last launch passed the plugin directories ""
+
+  @leave-user-config @critical
   Scenario: a worker's edit to its copy of niwa's own plugin refuses resume and retask, and says what changed
     Given a config repo "lucws" exists with body:
       """
