@@ -263,6 +263,9 @@ func withoutFolder(text string, opts shellops.Options) shellops.Result {
 			if rest, ok := strings.CutPrefix(cmds[i].Dir, startMark); ok && (rest == "" || rest[0] == '/') {
 				cmds[i].Dir = "." + rest
 			}
+			for n, p := range cmds[i].Patterns {
+				cmds[i].Patterns[n] = strings.TrimPrefix(p, startMark+"/")
+			}
 		}
 	}
 	return res

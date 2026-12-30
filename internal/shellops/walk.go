@@ -2567,14 +2567,14 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	names := len(items) * (len(writes) + len(globs) + len(cmds))
 	if names > MaxLoopNames {
 		// The reads are filled in whatever becomes of the writes.
-		c.fillReads(sub, mark, items)
+		c.fillReads(sub, mark, items, here)
 		c.takesOver()
 		return false
 	}
 	// What becomes of a target is left out: it adds no name.
 	if key := fmt.Sprint(items, withoutFate(writes), withoutFate(globs), cmds); !c.probing && !c.loopWork.counted[key] {
 		if names += c.loopWork.names; names > MaxLoopNames {
-			c.fillReads(sub, mark, items)
+			c.fillReads(sub, mark, items, here)
 			c.takesOver()
 			return false
 		}
@@ -2618,7 +2618,7 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	all = all && (len(cmds) == 0 || len(literal) == len(items))
 	from := len(c.cmds)
 	c.fillGlobsAt(cmds, mark, literal)
-	c.fillReads(sub, mark, items)
+	c.fillReads(sub, mark, items, here)
 	for i := range c.cmds[from:] {
 		c.cmds[from+i].LoopItem = true
 	}

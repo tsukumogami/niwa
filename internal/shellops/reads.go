@@ -45,7 +45,10 @@ type readerWords struct {
 	// An option that takes the next word in only some versions of the program
 	// is left out of value (sed -l, grep --context): the word then stands as
 	// the pattern, and every later one is read as a file.
-	given, files, value             string
+	//
+	// number's take the next word only when it is a number: ag gives any other
+	// one back and reads it as the pattern.
+	given, files, value, number     string
 	givenLong, filesLong, valueLong map[string]bool
 }
 
@@ -64,11 +67,16 @@ var (
 			"--max-filesize", "--path-separator", "--pre", "--pre-glob", "--regex-size-limit", "--replace",
 			"--sort", "--sortr", "--threads", "--type", "--type-add", "--type-clear", "--type-not")}
 	agWords = readerWords{program: true,
-		value: "ABCGWmp", valueLong: opts("--depth", "--file-search-regex", "--ignore", "--ignore-dir",
-			"--max-count", "--workers")}
+		value: "GWmp", number: "ABC", valueLong: opts("--ackmate-dir-filter", "--color-line-number",
+			"--color-match", "--color-path", "--depth", "--file-search-regex", "--ignore", "--ignore-dir",
+			"--left-context", "--max-count", "--pager", "--path-to-ignore", "--right-context", "--width",
+			"--workers")}
 	ackWords = readerWords{program: true, givenLong: opts("--match"),
-		value: "ABm", valueLong: opts("--after-context", "--before-context", "--ignore-dir", "--ignore-file",
-			"--max-count", "--output", "--type")}
+		filesLong: opts("--files-from"),
+		value:     "ABm", valueLong: opts("--after-context", "--and", "--before-context", "--color-colno",
+			"--color-filename", "--color-lineno", "--color-match", "--files-from", "--ignore-dir",
+			"--ignore-directory", "--ignore-file", "--max-count", "--not", "--or", "--output", "--pager",
+			"--range-end", "--range-start", "--type", "--type-add", "--type-del", "--type-set")}
 	sedWords = readerWords{program: true, given: "ef", givenLong: opts("--expression", "--file"),
 		files: "f", filesLong: opts("--file")}
 	awkWords = readerWords{program: true, given: "ef", givenLong: opts("--source", "--file"),
@@ -122,6 +130,11 @@ func textWords(base, w string) int {
 	return 0
 }
 
+// isNumber reports whether w is all digits.
+func isNumber(w string) bool {
+	return w != "" && strings.Trim(w, "0123456789") == ""
+}
+
 // longIn reports whether name is one of the long options in set, or the start
 // of one, as a program that lets a long name be cut short takes it.
 func longIn(set map[string]bool, name string) bool {
@@ -158,6 +171,12 @@ func ReadWords(cmd Command) []ReadWord {
 		case w != NonLiteral && base == "dd":
 			if f, ok := strings.CutPrefix(w, "if="); ok {
 				out = append(out, ReadWord{Path: f})
+			}
+		case base == "dd":
+			if i < len(cmd.Patterns) {
+				if f, ok := strings.CutPrefix(cmd.Patterns[i], "if="); ok {
+					out = append(out, ReadWord{Path: f, Glob: true})
+				}
 			}
 		case w != NonLiteral:
 			out = append(out, ReadWord{Path: w})
@@ -209,7 +228,7 @@ func ReadWords(cmd Command) []ReadWord {
 				}
 			}
 		default:
-			at := strings.IndexAny(w[1:], r.given+r.files+r.value)
+			at := strings.IndexAny(w[1:], r.given+r.files+r.value+r.number)
 			if at < 0 {
 				continue
 			}
@@ -225,7 +244,7 @@ func ReadWords(cmd Command) []ReadWord {
 			if has(r.files) && i+1 < len(cmd.Argv) {
 				add(i + 1)
 			}
-			if has(r.given + r.value) {
+			if has(r.given+r.value) || has(r.number) && i+1 < len(cmd.Argv) && isNumber(cmd.Argv[i+1]) {
 				i++
 			}
 		}
@@ -306,17 +325,20 @@ func (c *classifier) readRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, dep
 	}
 }
 
-// readsMatch reports whether cmd is a reader with mark in a word or in its
-// directory. One whose glob holds it is fillGlobs' to record.
+// readsMatch reports whether cmd is a reader with mark in a word, in a glob or
+// in its directory.
 func readsMatch(cmd Command, mark string) bool {
-	return isReader(cmd) && !globsMatch(cmd) &&
-		(strings.Contains(cmd.Dir, mark) || slices.ContainsFunc(cmd.Argv, func(w string) bool { return strings.Contains(w, mark) }))
+	has := func(w string) bool { return strings.Contains(w, mark) }
+	return isReader(cmd) && (has(cmd.Dir) || slices.ContainsFunc(cmd.Argv, has) || slices.ContainsFunc(cmd.Patterns, has))
 }
+
+// globEscaper puts a backslash before each glob character of a literal word.
+var globEscaper = strings.NewReplacer(`*`, `\*`, `?`, `\?`, `[`, `\[`, `\`, `\\`)
 
 // fillReads records each reader a loop's probe found through the loop's
 // variable (mark), once for every item, with the item in the variable's
-// place. A glob item fills only a word that is the variable alone.
-func (c *classifier) fillReads(sub *classifier, mark string, items []arg) {
+// place. here is the directory the loop runs in.
+func (c *classifier) fillReads(sub *classifier, mark string, items []arg, here string) {
 	seen := map[string]bool{}
 	for _, cmd := range slices.Concat(sub.cmds, sub.reads) {
 		if !readsMatch(cmd, mark) || seen[commandKey(cmd)] {
@@ -328,28 +350,49 @@ func (c *classifier) fillReads(sub *classifier, mark string, items []arg) {
 			t.First, t.Emits, t.LoopItem = false, "", true
 			t.Argv, t.Patterns = slices.Clone(cmd.Argv), make([]string, len(cmd.Argv))
 			copy(t.Patterns, cmd.Patterns)
-			size := 0
-			switch {
-			case a.literal:
+			if a.literal {
 				t.Dir = fillDirAt(cmd.Dir, mark, a.val)
 				for i, w := range t.Argv {
 					t.Argv[i] = strings.ReplaceAll(w, mark, a.val)
-					size += len(t.Argv[i])
+					t.Patterns[i] = strings.ReplaceAll(t.Patterns[i], mark, globEscaper.Replace(a.val))
 				}
-			case strings.Contains(cmd.Dir, mark):
-				continue
-			default:
-				for i, w := range t.Argv {
-					if w == mark {
-						t.Argv[i], t.Patterns[i] = NonLiteral, a.pattern()
-						size += len(t.Patterns[i])
-					}
-				}
+			} else {
+				fillGlobItem(&t, mark, a.pattern(), here)
 			}
-			if !c.step() || !c.grow(0, size+len(t.Dir)) {
+			size := len(t.Dir)
+			for i := range t.Argv {
+				size += len(t.Argv[i]) + len(t.Patterns[i])
+			}
+			if !c.step() || !c.grow(0, size) {
 				return
 			}
 			c.reads = append(c.reads, t)
 		}
+	}
+}
+
+// fillGlobItem puts item, a glob, in mark's place in the words of cmd, each of
+// which becomes a pattern of its own: "$d/a.json" is */a.json for an item */.
+// A command run in a directory named through the variable gets that directory
+// in front of its relative words, and here for its own.
+func fillGlobItem(cmd *Command, mark, item, here string) {
+	dir := ""
+	if strings.Contains(cmd.Dir, mark) {
+		dir = fillDirAt(globEscaper.Replace(cmd.Dir), mark, item) + "/"
+		cmd.Dir = here
+	}
+	for i, w := range cmd.Argv {
+		p := cmd.Patterns[i]
+		if p == "" && w != NonLiteral {
+			p = globEscaper.Replace(w)
+		}
+		if i == 0 || p == "" || !strings.Contains(p, mark) && (dir == "" || strings.HasPrefix(p, "-")) {
+			continue
+		}
+		p = strings.ReplaceAll(p, mark, item)
+		if !path.IsAbs(p) {
+			p = dir + p
+		}
+		cmd.Argv[i], cmd.Patterns[i] = NonLiteral, p
 	}
 }

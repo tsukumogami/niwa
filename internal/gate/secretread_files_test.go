@@ -313,6 +313,40 @@ func TestSecretReadInALongLoop(t *testing.T) {
 	}
 }
 
+// A loop over a pattern is judged by the files its body reads for each match,
+// whatever the variable is a part of.
+func TestSecretReadInALoopOverAPattern(t *testing.T) {
+	env, inst, clone, _ := secretFixture(t)
+	plain := filepath.Join(inst, "plain")
+	writeFile(t, filepath.Join(plain, "package.json"), "{}\n")
+	writeFile(t, filepath.Join(plain, "sub", "README.md"), "x\n")
+	for _, tc := range []struct{ dir, line, want string }{
+		{inst, `for d in */.claude; do cat "$d/settings.local.json"; done`, ReasonReadSettings},
+		{inst, `for d in */.claude; do (cd "$d" && cat settings.local.json); done`, ReasonReadSettings},
+		{inst, `for d in */.claude; do cat "$d"/*.json; done`, ReasonReadSettings},
+		{inst, `for d in repo; do for f in "$d"/.claude/*.json; do cat "$f"; done; done`, ReasonReadSettings},
+		{inst, `for d in */; do cat "$d/.mcp.json"; done`, ReasonReadServers},
+		{inst, `for d in */; do cat < "$d/.mcp.json"; done`, ReasonReadServers},
+		{filepath.Join(clone, ".claude"), `for f in *.json; do cat "./$f"; done`, ReasonReadSettings},
+		{filepath.Join(clone, ".claude"), `for f in *.json; do cat "$PWD/$f"; done`, ReasonReadSettings},
+		{"", `for d in */.claude; do cat "$d/settings.json"; done`, ReasonReadSettings},
+		{"", `for d in */.claude; do (cd "$d" && cat settings.json); done`, ReasonReadSettings},
+
+		{inst, `for d in */; do cat "$d/README.md"; done`, ""},
+		{inst, `for d in */; do (cd "$d" && head -5 README.md); done`, ""},
+		{inst, `for d in */; do (cd "$d" && jq .name package.json); done`, ""},
+		{inst, `for d in */; do for f in "$d"*.json; do cat "$f"; done; done`, ""},
+		{inst, `for d in */.claude; do cat "$d/notes.md"; done`, ""},
+		{plain, `for f in *.json; do cat "./$f"; done`, ""},
+		{plain, `for f in *.json; do jq .name "$PWD/$f"; done`, ""},
+		{"", `for d in */; do (cd "$d" && cat README.md); done`, ""},
+	} {
+		if got := readReason(tc.line, tc.dir, env); got != tc.want {
+			t.Errorf("%s in %q: %q, want %q", tc.line, tc.dir, got, tc.want)
+		}
+	}
+}
+
 // A long loop that prints its files and then removes them passes when none of
 // them is one of these.
 func TestLongLoopThatReadsAndRemovesPasses(t *testing.T) {
