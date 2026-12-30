@@ -90,8 +90,7 @@ func programLimit(warn func(string, ...any)) (launchplan.ProgramLimit, error) {
 		}
 		return workspace.SessionMapping{}, fs.ErrNotExist
 	}, "")
-	if uncomposed {
-		d := &held.Dispatchers[0]
+	if d := &held.Dispatchers[0]; uncomposed && d.Unknown != "" {
 		d.Unknown = "a program registered its session, and no launch of it was composed"
 		d.Running.Unsure = "niwa keeps no mode for such a session"
 	}

@@ -274,6 +274,11 @@ func TestPrepareInstanceIsHeldToTheDispatchItRunsUnder(t *testing.T) {
 			t.Errorf("before the launch is composed the call warned %q", said)
 		}
 
+		// A mode on record counts, whether or not the record names the session.
+		must(t, workspace.WriteLaunchRecord(w.root, workspace.LaunchRecord{DispatchID: reg.DispatchID, Agent: "claude", PermissionMode: "plan"}))
+		held(t, inst.Path, "plan")
+		must(t, workspace.RemoveLaunchRecord(w.root, reg.DispatchID))
+
 		_, err = niwa.ComposeLaunch(t.Context(), reg)
 		must(t, err)
 		held(t, inst.Path, "acceptEdits")
