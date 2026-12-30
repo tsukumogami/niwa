@@ -87,6 +87,28 @@ type Workspace struct {
 	OtherSession Session
 }
 
+// TempOfLength has the temporary folders made after it lie in one whose path has n
+// characters, on every machine, until t ends. n is at least 30. Some of niwa's words
+// depend on how long a path is.
+func TempOfLength(t *testing.T, n int) {
+	t.Helper()
+	base, err := os.MkdirTemp("/tmp", "n")
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(base)) })
+	base, err = filepath.EvalSymlinks(base)
+	must(t, err)
+	dir := filepath.Join(base, strings.Repeat("p", n-len(base)-1))
+	must(t, os.Mkdir(dir, 0o700))
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("GOTMPDIR", "") // t.TempDir() reads it before TMPDIR
+	// Both ways to make one have to end up there, or the test sees another length.
+	for way, got := range map[string]string{"os.TempDir()": os.TempDir(), "t.TempDir()": filepath.Dir(filepath.Dir(t.TempDir()))} {
+		if got != dir || len(got) != n {
+			t.Fatalf("%s makes folders in %s (%d characters), want %s (%d)", way, got, len(got), dir, n)
+		}
+	}
+}
+
 // New builds the fixture under a temporary directory that is removed when t
 // ends, once the session watcher of its home has been ended. The directory
 // isn't t.TempDir, whose long name holds the test's: the scrubbing of printed
@@ -529,6 +551,8 @@ func (w *Workspace) SetJob(t testing.TB, s Session, state string) {
 		doc["firstTerminalAt"] = Created.Add(4 * time.Hour).Format(time.RFC3339)
 	}
 	w.writeJSON(t, w.JobPath(s), doc)
+	// Claude Code keeps its process records in a sessions folder beside its jobs.
+	must(t, os.MkdirAll(filepath.Join(w.claudeDir(), "sessions"), 0o755))
 }
 
 // ResumeOutside makes s a session another program holds: the process niwa

@@ -34,6 +34,7 @@ func emptyJobsRoot(t *testing.T) string {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	makeSessionsDir(t, dir)
 	return dir
 }
 

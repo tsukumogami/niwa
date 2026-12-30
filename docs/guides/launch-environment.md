@@ -331,16 +331,18 @@ overlay, is refused with the `config-invalid` reason, and the message names
 both settings.
 
 So under the setting, trust is yours to give. Claude Code won't start a
-background session in a directory it doesn't trust: the dispatch fails with
-`launching claude: exit status 1:` followed by the last line Claude Code
-wrote, which says the workspace isn't trusted, and niwa removes the instance
-it created. Trust the workspace root once, by starting `claude` there and
-accepting the trust prompt. Outside a git repository Claude Code doesn't ask
-again beneath a directory you've trusted (see
-[instance trust](instance-trust.md)), and an instance root isn't a git
-repository, so that one answer covers every instance niwa creates under the
-root. niwa's warning that a directory is untrusted in Claude Code, printed at
-create and dispatch, is the sign you haven't done it yet.
+background session in a directory it doesn't trust, so dispatch refuses with
+the reason `workspace-untrusted` before it creates an instance (see
+[instance trust](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)).
+When the user config is missing or can't be read, dispatch goes on, and if
+Claude Code refuses the launch, niwa removes the instance it created. Trust the
+workspace root once, by starting `claude` there and accepting the trust prompt.
+Outside a git repository Claude Code doesn't ask again beneath a directory
+you've trusted (see [instance trust](instance-trust.md)), and an instance root
+isn't a git repository, so that one answer covers every instance niwa creates
+under the root. niwa's warning that a directory is untrusted in Claude Code is
+the sign you haven't done it yet. It's printed at init, create and apply, and at
+a dispatch that goes on although nothing from the root up is trusted.
 
 The workspace root's own settings document follows `workspace.toml` alone, as
 its other settings do. Set only in the overlay, the setting covers every

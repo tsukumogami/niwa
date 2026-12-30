@@ -755,20 +755,24 @@ const StagedSessionEnv = "NIWA_STAGED_SESSION"
 // staged document session to the handle's koto store.
 const KotoHomeEnv = "KOTO_HOME"
 
-// DispatchIDEnv and WorkspaceEnv carry a dispatched worker's identity: the
-// dispatch id and the workspace name. Only `niwa dispatch` sets them; every
-// other launch removes an inherited value.
+// DispatchIDEnv and WorkspaceEnv carry a launched session's identity: the
+// dispatch id and the workspace name. `niwa dispatch` sets them, and so does a
+// launch the library's ComposeLaunch works out for a program; every other
+// launch removes an inherited value.
 const (
 	DispatchIDEnv = "NIWA_DISPATCH_ID"
 	WorkspaceEnv  = "NIWA_WORKSPACE"
 )
 
-// CallerKeyEnv carries a dispatched session's caller key: a random value
-// `niwa dispatch` mints for each worker, whose sha256 the session's mapping
-// records. A dispatch from that session at the workspace root is identified
-// by the mapping its key matches, never by the agent's own session
-// variables, which the caller sets. Only dispatch sets it; every launch
-// removes an inherited value, so a child never carries its dispatcher's key.
+// CallerKeyEnv carries a launched session's caller key: a random value
+// `niwa dispatch` mints for each worker, and PrepareInstance for the session of
+// a program, whose sha256 the session's mapping records. A dispatch from that
+// session at the workspace root is identified by the mapping its key matches,
+// never by the agent's own session variables, which the caller sets. Only
+// dispatch and the library's ComposeLaunch give a session one. `niwa resume`
+// and `niwa retask` bring it back with the settings the session was launched
+// with. Every launch removes an inherited value, so a child never carries its
+// dispatcher's key.
 const CallerKeyEnv = "NIWA_CALLER_KEY"
 
 // DispatchProfileEnv marks a launch made with a dispatch profile: `niwa
@@ -783,10 +787,11 @@ const DispatchProfileEnv = "NIWA_DISPATCH_PROFILE"
 // talk to, DispatchModeAuto for every other dispatch. Every dispatch sets it,
 // in the launch settings env and the process environment, and every launch
 // removes an inherited value, so it only ever holds what the launching
-// dispatch decided. It is a contract other tools read (a question guard lets
-// a session's opening turn ask only when it is exactly "interactive"), so the
-// name and both values are fixed. It names the mode the session was
-// dispatched in, not a mode it may be switched to later.
+// dispatch decided. A launch the library's ComposeLaunch works out for a
+// program has DispatchModeAuto. It is a contract other tools read (a question
+// guard lets a session's opening turn ask only when it is exactly
+// "interactive"), so the name and both values are fixed. It names the mode the
+// session was dispatched in, not a mode it may be switched to later.
 const DispatchModeEnv = "NIWA_DISPATCH_MODE"
 
 // The two values DispatchModeEnv takes.
@@ -832,7 +837,9 @@ const (
 // regular file. niwa sets KOTO_WAKE_WATCHER to KotoWakeWatcherNiwa and
 // KOTO_WAKE_WATCHER_ON to the absolute path of ~/.niwa/wake/on on every
 // launch, whether or not the switch is on, and drops any inherited value of
-// either. A koto that doesn't know the names ignores them.
+// either. A launch the library's ComposeLaunch works out has neither, because
+// niwa can't wake a session a program holds. A koto that doesn't know the names
+// ignores them.
 //
 // Like the koto dispatcher names they are not in LaunchSettingsEnvNames: a
 // workspace that passes one through [session.dispatch_env] keeps loading, and
@@ -909,8 +916,9 @@ func ValidKotoWorkspacePrefix(prefix string) bool {
 var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv, DispatchModeEnv, DispatchPurposeEnv, SessionStateDirEnv}
 
 // SessionStateDirEnv is the absolute path of the workspace's session-state
-// directory, set on every session niwa dispatch launches and niwa resume
-// relaunches. A program inside the session finds its own state file as
+// directory, set on every session niwa dispatch launches, niwa resume
+// relaunches or a program starts with the library's ComposeLaunch. A program
+// inside the session finds its own state file as
 // $NIWA_SESSION_STATE_DIR/<its session id>.json: the session's mode and the
 // ledger of prompts niwa put into its transcript. Every launch removes an
 // inherited value, so it only ever names the launching workspace's
@@ -926,6 +934,11 @@ const SessionStateDirEnv = "NIWA_SESSION_STATE_DIR"
 // inherited value, so it never reaches a session from its dispatcher. It is a
 // contract other programs read, so the name is fixed.
 const ResumedFromEnv = "NIWA_RESUMED_FROM"
+
+// StartIDEnv names one start of a session a program launched with ComposeLaunch.
+// Only that launch sets it, in the process environment and in no file; every launch
+// removes an inherited value, so a session never has another one's.
+const StartIDEnv = "NIWA_START_ID"
 
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.

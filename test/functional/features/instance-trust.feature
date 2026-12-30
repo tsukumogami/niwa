@@ -167,6 +167,38 @@ Feature: niwa trusts the instances it creates in Claude Code
     And the Claude config in HOME trusts the dispatch instance, recorded with mode "created"
 
   @critical
+  Scenario: dispatch refuses before it creates an instance while the root is untrusted, and works once trust_instances is merged
+    Given a clean niwa environment
+    And a local git server is set up
+    And the Claude Code configuration in HOME holds a hand-made trust entry, settings and a stale marketplace entry
+    And a config repo "trustws" exists with body:
+      """
+      [workspace]
+      name = "trustws"
+      """
+    When I run niwa init from config repo "trustws"
+    Then the exit code is 0
+    And the error output contains "niwa dispatch can't start a Claude Code worker here yet"
+    Given a fake claude for dispatch with session "acacacac-acac-4cac-8cac-acacacacacac"
+    When I run "niwa dispatch trust-task --detach --json" from the workspace root
+    Then the exit code is 1
+    And the output contains "workspace-untrusted"
+    And the error output contains "so it would refuse to start a worker there; no instance was created"
+    And no dispatch instance remains
+    When the config repo "trustws" is force-pushed to:
+      """
+      [workspace]
+      name = "trustws"
+
+      [claude]
+      trust_instances = true
+      """
+    And I run "niwa dispatch trust-task --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    And the Claude config in HOME trusts the dispatch instance, recorded with mode "created"
+
+  @critical
   Scenario: session-start provisioning leaves the instance trusted and recorded
     Given a clean niwa environment
     And a local git server is set up

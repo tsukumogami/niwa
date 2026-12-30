@@ -29,7 +29,8 @@ type LaunchRecords struct {
 	Unread  []UnreadRecord // ordered by name
 }
 
-// LaunchRecord is one session niwa dispatched. niwa keeps more about a launch,
+// LaunchRecord is one session niwa dispatched, or one whose launch a program
+// composed with ComposeLaunch. niwa keeps more about a launch,
 // the session's environment among it, and none of that is here. Instance and
 // SessionID are empty when the record holds no valid one.
 type LaunchRecord struct {

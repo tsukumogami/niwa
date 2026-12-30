@@ -20,8 +20,9 @@ var CreateLineageEntry = workspace.CreateLineageEntry
 // test can make the write fail.
 var WriteLaunchRecord = workspace.WriteLaunchRecord
 
-// LineageEntry is the entry of a dispatch with no parent and no principal: its
-// identity alone. A dispatch with either sets them on it.
+// LineageEntry is the entry of a launch with no parent and no principal: its
+// identity alone. A launch composed for a program has neither, and a dispatch
+// with either sets them on it.
 func LineageEntry(dispatchID, instance, agentName string, now time.Time) lineage.Entry {
 	return lineage.Entry{
 		Schema:     lineage.SchemaEntryV1,

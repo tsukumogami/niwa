@@ -28,6 +28,7 @@ const (
 	AttrAuthorityLevel  = "niwa.authority.level"
 	AttrAuthorityGrant  = "niwa.authority.grant"
 	AttrDispatchPurpose = "niwa.dispatch.purpose"
+	AttrHostName        = "niwa.host.name"
 )
 
 var AttributeNames = []string{
@@ -40,6 +41,7 @@ var AttributeNames = []string{
 	AttrAuthorityLevel,
 	AttrAuthorityGrant,
 	AttrDispatchPurpose,
+	AttrHostName,
 }
 
 // attributeValuePattern is the alphabet every niwa value must fit. It leaves out
@@ -65,6 +67,8 @@ type AttributeInputs struct {
 	// Purpose is the purpose the dispatch's lineage entry records, "" when
 	// it records none.
 	Purpose string
+	// HostName is the program that holds the session. No dispatch has one.
+	HostName string
 }
 
 // AttributeEntries renders the inputs as `key=value` entries in the fixed order.
@@ -82,6 +86,7 @@ func AttributeEntries(in AttributeInputs, warn io.Writer) []string {
 		AttrAuthorityLevel:  in.AuthorityLevel,
 		AttrAuthorityGrant:  in.AuthorityGrant,
 		AttrDispatchPurpose: in.Purpose,
+		AttrHostName:        in.HostName,
 	}
 	entries := make([]string, 0, len(AttributeNames))
 	for _, name := range AttributeNames {

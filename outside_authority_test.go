@@ -89,6 +89,13 @@ func TestOutsideProgramAuthority(t *testing.T) {
 			if held := strings.Contains(fields, "\ngrant merge-pr from [\"dispatch\"]"); held != (c.state == authority.StateBound && c.s.Root == p.w.Root) {
 				t.Errorf("%s: the fields hold merge-pr is %t:\n%s", c.name, held, fields)
 			}
+			untold := "\nuntold changes unknown\n"
+			if c.state == authority.StateBound {
+				untold = "\nuntold changes 0\n"
+			}
+			if !strings.Contains(fields, untold) {
+				t.Errorf("%s: the fields are\n%s\nwant them to hold %q", c.name, fields, untold)
+			}
 			// This host's identity and the instance's age are left out of a
 			// dispatched session's context.
 			if c.state == authority.StateNotDispatched && c.s.Dir == byHand.Dir && (doc.Machine == nil) != (c.extra != nil) {

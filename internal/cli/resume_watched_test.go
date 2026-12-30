@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -173,11 +173,11 @@ func TestAResumedWorkerIsWatchedWhatElseFails(t *testing.T) {
 		wantErr bool
 	}{
 		"the new id isn't confirmed": {id: resumeTestSessionID, fail: func(t *testing.T) {
-			prev := dispatchCapture
-			dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+			prev := resumeCapture
+			resumeCapture = func(context.Context, resumeLook, time.Duration) (string, string, error) {
 				return "", "", errors.New("no job record appeared")
 			}
-			t.Cleanup(func() { dispatchCapture = prev })
+			t.Cleanup(func() { resumeCapture = prev })
 		}},
 		"the launch record isn't written": {id: lifecycleNewID, fail: func(t *testing.T) {
 			captureAs(t, lifecycleNewID)

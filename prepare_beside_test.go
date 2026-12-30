@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,11 +15,13 @@ import (
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 )
 
-// prepareIn is what PrepareInstance needs in the fixture's workspace, with no
-// agent above this process until the test ends.
+// prepareIn is what PrepareInstance needs in the fixture's workspace. Until the
+// test ends no agent is above this process, and it runs in the folder that holds
+// the workspace, since the checkout can be in an instance of niwa's.
 func prepareIn(t *testing.T, w *fixturews.Workspace) PrepareOptions {
 	t.Helper()
 	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict { return callerplace.AncestryVerdict{} }))
+	t.Chdir(filepath.Dir(w.Root))
 	program, err := os.Executable()
 	must(t, err)
 	return PrepareOptions{WorkspaceRoot: w.Root, NiwaPath: program, Env: os.Environ()}
@@ -60,7 +63,7 @@ func TestPrepareInstanceBesideEveryCall(t *testing.T) {
 	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
 		recordSteps(t, s)
 	}
-	names := []string{"PrepareInstance", "RegisterSession", "EndHold"} // TestRegisteringAndEndingBesideEveryCall
+	names := []string{"PrepareInstance", "RegisterSession", "ComposeLaunch", "ConfirmHooks", "EndHold"} // TestRegisteringAndEndingBesideEveryCall
 	each := func(use func(what string, call func() (string, error))) {
 		for name, call := range calls {
 			for _, s := range []fixturews.Session{w.Running, w.Stopped} {

@@ -67,7 +67,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		mine = append(mine, m)
 	}
 	// Read first, so a session deleted or gone since is still in the reading.
-	wakes := owedWakes(enginebase.HomeDir(), mappings, instancePath)
+	wakes := owedWakes(enginebase.HomeDir(), root, mappings, instancePath, instancePath, false)
 	if len(mine) == 0 {
 		return withOwedWakes(nil, wakes), true
 	}

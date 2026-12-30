@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -384,7 +385,7 @@ func dispatchedTrace(records *dispatchRecords, roots []string, s claudeRecord) s
 			list = func() ([]workspace.SessionMapping, error) { return listInstanceRootMappings(found.WorkspaceRoot) }
 		}
 		mappings, mapErr := list()
-		_, mapped := dispatchMappingNaming(mappings, found.Instance)
+		_, mapped := dispatchmode.Naming(mappings, found.Instance)
 		if err != nil || recorded || mapErr != nil || mapped || removalpass.IsDispatchInstanceName(filepath.Base(found.Instance)) {
 			return "it runs in an instance niwa dispatch made"
 		}

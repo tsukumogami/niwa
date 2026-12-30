@@ -68,6 +68,10 @@ type PrepareOptions struct {
 	// CLAUDE_CONFIG_DIR also can't be left out when the calling process has
 	// them. claude is looked for on its PATH.
 	Env []string
+	// Shell is the person's shell, an absolute path. The session's commands run
+	// in it. PrepareInstance makes an instance without it, and ComposeLaunch
+	// refuses that instance's session.
+	Shell string
 	// Request is what the session is for.
 	Request LaunchRequest
 }
@@ -76,18 +80,20 @@ type PrepareOptions struct {
 // leaves out where PrepareOptions leaves it out, and shows it where
 // PrepareOptions does.
 type LaunchRequest struct {
-	// Task is the session's first message. It may be empty. PrepareInstance
-	// doesn't write it anywhere.
+	// Task is the session's first message. It may be empty. No call writes it
+	// anywhere: ComposeLaunch gives it back, and a digest of it as an attribute
+	// of the session's telemetry.
 	Task string
 	// Name becomes part of the instance's name. It may be empty.
 	Name string
 	// Model is a model's name or one of niwa's model categories. Empty: the
 	// machine's setting, else Claude Code's own default. PrepareInstance checks
-	// it, and doesn't give back the model a category or the machine's setting
+	// it, and ComposeLaunch gives the model a category or the machine's setting
 	// stands for.
 	Model string
 	// PermissionMode is as strict as or stricter than the mode the machine and
-	// the workspace settle on. Empty: that mode.
+	// the workspace settle on, and within the mode of the dispatch whose instance
+	// the program runs in, if any. Empty: the loosest mode those allow.
 	PermissionMode string
 	// NoProfile says that the session does without the workspace's default
 	// dispatch profile. No program's session gets the profile, and without
@@ -111,9 +117,12 @@ type PreparedInstance struct {
 	// one it is empty: pass no mode, and Claude Code takes its own settings'
 	// default.
 	PermissionMode string
-	// PermissionModeFrom is what set PermissionMode: request, machine or
-	// workspace. It's empty when nothing did. With it a program can tell the
-	// person where to change the mode.
+	// PermissionModeFrom is what set PermissionMode: request, machine,
+	// workspace, or dispatcher when the program runs in a dispatch's instance
+	// and that dispatch's mode changed this one; a warning then says
+	// why. It's empty when nothing did. With it a program can tell the person
+	// where to change the mode. A later release may add a value, so show one you
+	// don't know as it is.
 	PermissionModeFrom string
 	// Warnings are what the matching command would print to standard error, and
 	// what only this call has to say. A long name in one can be cut or taken for
@@ -123,7 +132,7 @@ type PreparedInstance struct {
 	// a repository's setup script.
 	StepFailures []*StepError
 
-	// made is what RegisterSession needs and no field shows. It is nil in a
+	// made is what later calls need and no field shows. It is nil in a
 	// value PrepareInstance didn't return.
 	made *made
 }
@@ -134,7 +143,11 @@ type made struct {
 	root, path string // canonical
 	dispatchID string
 	callerKey  string // a secret of the session's
+	launch     *launching
 }
+
+// name is the instance's name, which its folder has.
+func (m *made) name() string { return filepath.Base(m.path) }
 
 // folderVariables move the folders niwa and Claude Code keep their records in.
 // niwa finds its records through the process's own, so setting one on one side
@@ -149,11 +162,14 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // The reasons of its error are request-invalid, authority-unsupported,
 // environment-mismatch (a *VariableError), niwa-path-missing,
 // niwa-path-invalid, github-api-url-invalid, claude-not-found,
-// inside-agent-session, caller-unplaced, folder-missing, not-workspace-root,
-// mid-refresh, config-unreadable, config-syntax, config-invalid,
-// global-config-unreadable, global-config-invalid, disk-floor (a
-// *LowDiskError), permission-mode-unsupported and permission-mode-too-loose (a
+// inside-agent-session, folder-missing, not-workspace-root, mid-refresh,
+// config-unreadable, config-syntax, config-invalid, global-config-unreadable,
+// global-config-invalid, disk-floor (a *LowDiskError),
+// permission-mode-unsupported and permission-mode-too-loose (a
 // *PermissionModeError) and failed (a *StepError when a child process failed).
+//
+// The call is the person's unless an agent's session is found behind the
+// program, as a niwa dispatch is, and inside-agent-session refuses it there.
 //
 // Every one but failed is given before anything is created, except that the
 // create can refresh the workspace's configuration, or read a value from a
@@ -178,6 +194,11 @@ func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		return nil, prepareError(ctx, text, err)
 	}
 	inst := &created.PreparedInstance
+	if inst.made != nil { // only a test's stand-in has none
+		for i, w := range inst.made.launch.warnings {
+			inst.made.launch.warnings[i] = text(w)
+		}
+	}
 	for _, w := range created.warnings {
 		inst.Warnings = append(inst.Warnings, text(w))
 	}
@@ -251,8 +272,12 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if req.Authority.Level != "" || len(req.Authority.Grants) > 0 {
 		return nil, enginebase.Refuse(clidoc.ReasonAuthorityUnsupported, "a program's session can't have a level or a grant; leave Request.Authority empty")
 	}
-	if !usableModel(spec, req.Model, warn) {
+	model, ok := usableModel(spec, req.Model, warn)
+	if !ok {
 		return nil, invalid("Request.Model isn't a model's name")
+	}
+	if err := checkShell(opts.Shell); err != nil {
+		return nil, err
 	}
 	env := slices.Clone(opts.Env)
 	if err := checkEnv(env, spec); err != nil {
@@ -265,7 +290,8 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if err := githubclient.Check(); err != nil {
 		return nil, enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}
-	if err := findProgram(spec.Binary, env); err != nil {
+	program, err := findProgram(spec.Binary, env)
+	if err != nil {
 		return nil, err
 	}
 	if err := refuseInsideAgent("an instance is prepared"); err != nil {
@@ -279,8 +305,10 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if err != nil {
 		return nil, err
 	}
-	if req.Model == "" && !usableModel(spec, gc.Global.DispatchModel, warn) {
-		return nil, enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: dispatch_model isn't a model's name")
+	if req.Model == "" {
+		if model, ok = usableModel(spec, gc.Global.DispatchModel, warn); !ok {
+			return nil, enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: dispatch_model isn't a model's name")
+		}
 	}
 	if name := cfg.Session.DefaultDispatchProfile; name != "" && !req.NoProfile {
 		warn("the workspace's default dispatch profile %q isn't applied: a program's session can't use a profile yet", name)
@@ -299,7 +327,12 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if err != nil {
 		return nil, fmt.Errorf("reading the workspace's permissions setting: %w", err)
 	}
-	if _, _, err := sessionMode(req.PermissionMode, gc, posture, spec); err != nil {
+	// Read once, so that the create doesn't change what the launch is held to.
+	limit, err := programLimit(warn)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := sessionMode(req.PermissionMode, gc, posture, spec, limit); err != nil {
 		return nil, err
 	}
 
@@ -318,6 +351,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	slug := provision.Slug(req.Name)
 	// The undo runs whole when ctx has ended.
 	keep := func(instanceRoot string) string {
 		return keptByRule(context.WithoutCancel(ctx), root, instanceRoot)
@@ -328,7 +362,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 		// The name niwa dispatch would give it, by which a removal pass knows
 		// an instance that may be left over.
 		InstanceName: func(configName string) (string, bool, error) {
-			return configName + "+" + provision.InstancePrefix(provision.Slug(req.Name), token), false, nil
+			return configName + "+" + provision.InstancePrefix(slug, token), false, nil
 		},
 		TakeLock: true,
 		Collect:  true,
@@ -344,7 +378,8 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 		return nil, fmt.Errorf("creating the instance: %w", err)
 	}
 	inst := &uncleaned{PreparedInstance: PreparedInstance{Path: res.Path, Name: res.Name}}
-	if err := inst.settle(req, gc, spec); err != nil {
+	state, plugins, narrowed, err := inst.settle(req, gc, spec, limit, warn)
+	if err != nil {
 		return nil, inst.remove(root, keep, err)
 	}
 	// Last, so that a call that was given up leaves no instance.
@@ -361,81 +396,102 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	}
 	inst.warnings, inst.failures = warnings, res.StepFailures
 	inst.made = &made{root: root, path: workspace.CanonicalPath(res.Path), dispatchID: dispatchID, callerKey: callerKey}
+	inst.made.launch = planLaunch(&inst.PreparedInstance, opts, workedOut{
+		spec: spec, root: root, env: env, program: program, model: model,
+		slug: slug, sessionName: provision.SessionName(slug, token),
+		dispatchID: dispatchID, callerKey: callerKey,
+		workspace: cfg, global: gc, state: state, plugins: plugins, narrowed: narrowed,
+	})
 	return inst, nil
 }
 
-// usableModel reports whether a session can be recorded with the model asked
-// for, or with none. A resume checks the recorded model, so one it would refuse
-// can't be started.
-func usableModel(spec agentplan.LaunchSpec, asked string, warn func(string, ...any)) bool {
+// usableModel is the model asked for as Claude Code names it, or empty for none,
+// and whether a session can be recorded with it. A resume checks the recorded
+// model, so one it would refuse can't be started.
+func usableModel(spec agentplan.LaunchSpec, asked string, warn func(string, ...any)) (model string, ok bool) {
 	model, unknown := launchplan.ResolveModel(spec, asked)
 	if model == "" {
-		return true
+		return "", true
 	}
 	if !launchplan.ValidRecordModel(model) {
-		return false
+		return "", false
 	}
 	if unknown != "" {
 		warn("%s", unknown)
 	}
-	return true
+	return model, true
 }
 
 // sessionMode is the permission mode a session gets on this machine, in a
-// workspace whose permissions setting is posture, and what set it.
-func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec) (mode, from string, err error) {
+// workspace whose permissions setting is posture, and what set it. limit is the
+// dispatch the program runs under.
+func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit) (launchplan.ProgramMode, error) {
 	host, err := gc.DispatchPermissionMode()
 	if err != nil {
-		return "", "", enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
+		return launchplan.ProgramMode{}, enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
 	}
-	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags)
+	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags, limit)
 }
 
-// refuseInsideAgent refuses a program that runs in an agent's session, or may:
-// the session it started could have a looser mode than the agent has, and the
-// hold it ended could be of a session that isn't the agent's to touch. what says
-// what is done only outside one. It reads the names of variables and never a
-// value.
+// refuseInsideAgent refuses a program an agent's session is found behind, by
+// the rule niwa dispatch takes its caller by (callerplace.WhoseAct): the session
+// it started could have a looser mode than the agent has, and the hold it ended
+// could be of a session that isn't the agent's to touch. Any other program's
+// call is the person's, with or without a terminal, and also where niwa couldn't
+// read a process above it. what says what is done only outside an agent's
+// session. The error holds a variable's name and never a value.
 func refuseInsideAgent(what string) error {
-	wayOut := what + " only outside an agent's session"
-	if name := callerplace.OwnAgentVariable(); name != "" {
-		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
-	}
-	switch above := callerplace.Ancestry(); above.Verdict {
-	case callerplace.AncestryNone:
+	act := callerplace.WhoseAct(callerplace.FindWithoutKeyLookup())
+	if act.IsPerson() {
 		return nil
-	case callerplace.AncestryAgent:
-		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s", above.Detail, wayOut)
-	default:
-		return enginebase.Refuse(clidoc.ReasonCallerUnplaced, "niwa can't tell whether this program runs in an agent's session (%s); %s", above.Detail, wayOut)
 	}
+	sign := act.Evidence
+	if sign == callerplace.EvidenceUnmatchedKey {
+		// No workspace was asked whose key it is.
+		sign = config.CallerKeyEnv + " is set"
+	}
+	return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s only outside an agent's session", sign, what)
 }
 
-// settle checks the instance as it was created and sets its permission mode.
-func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec) error {
-	state, err := workspace.LoadState(i.Path)
+// settle checks the instance as it was created and sets its permission mode. It
+// warns of one that limit changes, or could have with more on record. It returns
+// the instance's state, the plugin folders its session is to be given, and the
+// warning about a mode that limit changed, empty for none.
+func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec, limit launchplan.ProgramLimit, warn func(string, ...any)) (state *workspace.InstanceState, plugins []string, narrowed string, err error) {
+	state, err = workspace.LoadState(i.Path)
 	if err != nil {
-		return fmt.Errorf("reading the instance's state: %w", err)
+		return nil, nil, "", fmt.Errorf("reading the instance's state: %w", err)
 	}
 	// The create may have refreshed the workspace's configuration or read a
 	// secret store, and the state holds what it was made with.
-	i.PermissionMode, i.PermissionModeFrom, err = sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec)
+	mode, err := sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec, limit)
 	if err != nil {
-		return err
+		return nil, nil, "", err
+	}
+	i.PermissionMode, i.PermissionModeFrom = mode.Mode, mode.From
+	if mode.Narrowed != "" {
+		narrowed = mode.Narrowed + ". This goes for every session the program prepares while its working folder is in that instance; started from a folder outside the instance, it isn't held so"
+		warn("%s", narrowed)
+	} else {
+		warnUnsure(limit, warn)
 	}
 	if !state.LeaveUserConfig {
-		return nil
+		return state, nil, narrowed, nil
 	}
 	// The session will have to be given its plugins, so each has to be there.
 	repos := make(map[string]bool, len(state.Repos))
 	for name := range state.Repos {
 		repos[name] = true
 	}
-	if _, err = launchplan.MergeDeclaredPlugins(nil, i.Path, repos); err != nil {
+	merged, err := launchplan.MergeDeclaredPlugins(nil, i.Path, repos)
+	if err != nil {
 		// The message is one a command prints as it is.
-		return errors.New(strings.TrimPrefix(err.Error(), "niwa: error: "))
+		return nil, nil, "", errors.New(strings.TrimPrefix(err.Error(), "niwa: error: "))
 	}
-	return nil
+	if merged != nil {
+		plugins = merged.PluginDirs
+	}
+	return state, plugins, narrowed, nil
 }
 
 // remove takes back an instance nobody was given, and returns why with what
@@ -478,6 +534,14 @@ func keptByRule(ctx context.Context, root, path string) string {
 
 func invalid(format string, args ...any) error {
 	return enginebase.Refuse(clidoc.ReasonRequestInvalid, format, args...)
+}
+
+// checkShell refuses a shell no session can be started with. None is fine here.
+func checkShell(shell string) error {
+	if shell != "" && (!filepath.IsAbs(shell) || strings.ContainsFunc(shell, unicode.IsControl)) {
+		return invalid("Shell isn't an absolute path, or holds a control character")
+	}
+	return nil
 }
 
 // checkEnv refuses variables niwa can't use or that differ from this
@@ -657,21 +721,15 @@ func isProgram(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
-// findProgram refuses an env in whose PATH no absolute folder has the program
-// name.
-func findProgram(name string, env []string) error {
-	path := ""
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
-			path = v
+// findProgram is the program name in the first absolute folder of env's PATH
+// that has it. An env without one is refused.
+func findProgram(name string, env []string) (string, error) {
+	for _, dir := range filepath.SplitList(variable(env, "PATH")) {
+		if path := filepath.Join(dir, name); filepath.IsAbs(dir) && isProgram(path) {
+			return path, nil
 		}
 	}
-	for _, dir := range filepath.SplitList(path) {
-		if filepath.IsAbs(dir) && isProgram(filepath.Join(dir, name)) {
-			return nil
-		}
-	}
-	return enginebase.Refuse(clidoc.ReasonClaudeNotFound, "no %s in the absolute folders of the PATH in Env", name)
+	return "", enginebase.Refuse(clidoc.ReasonClaudeNotFound, "no %s in the absolute folders of the PATH in Env", name)
 }
 
 // openWorkspace checks that folder is a workspace root with a configuration

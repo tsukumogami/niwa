@@ -36,6 +36,7 @@ const (
 // suite_test.go's scenario initializer.
 func registerLeaveUserConfigSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the Claude Code configuration in HOME holds a hand-made trust entry, settings and a stale marketplace entry$`, theClaudeCodeConfigurationIsSeeded)
+	ctx.Step(`^the Claude Code configuration in HOME trusts the workspace root$`, theClaudeCodeConfigurationTrustsTheRoot)
 	ctx.Step(`^I snapshot the Claude Code configuration in HOME$`, iSnapshotTheClaudeCodeConfiguration)
 	ctx.Step(`^the Claude Code configuration in HOME matches its snapshot$`, theClaudeCodeConfigurationMatchesItsSnapshot)
 	ctx.Step(`^instance "([^"]*)" records leave_user_config$`, instanceRecordsLeaveUserConfig)
@@ -69,6 +70,26 @@ func theClaudeCodeConfigurationIsSeeded(ctx context.Context) (context.Context, e
 		}
 	}
 	return ctx, nil
+}
+
+// theClaudeCodeConfigurationTrustsTheRoot rewrites the user config file to
+// trust the workspace root, as accepting Claude Code's prompt there does, and
+// keeps the hand-made entry.
+func theClaudeCodeConfigurationTrustsTheRoot(ctx context.Context) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	root, err := filepath.EvalSymlinks(s.workspaceRoot)
+	if err != nil {
+		return ctx, err
+	}
+	trusted := map[string]bool{"hasTrustDialogAccepted": true}
+	data, err := json.Marshal(map[string]any{"projects": map[string]any{"/elsewhere/hand-made": trusted, root: trusted}})
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, os.WriteFile(claudeConfigPath(s), append(data, '\n'), 0o644)
 }
 
 // takeClaudeSnapshot reads HOME's user config file, user settings and every

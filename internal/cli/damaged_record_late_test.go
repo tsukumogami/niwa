@@ -84,7 +84,7 @@ func TestDamagedRecord_TheReapLineNamesTheFile(t *testing.T) {
 		}
 		for _, want := range []string{
 			"could not check",
-			damagedStep + " from <workspace root>/.niwa/sessions once no session uses the instance: ",
+			damagedStep + " from the root's .niwa/sessions once no live or stopped session needs it: ",
 		} {
 			if !strings.Contains(line, want) {
 				t.Errorf("the kept line doesn't say %q:\n%s", want, errOut)

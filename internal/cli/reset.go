@@ -162,7 +162,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
 	if !resetForce {
-		// An unreadable marker names its own way out, which is by hand.
+		// An unreadable marker names its own ways on.
 		if err := markerUnreadableError(instanceDir); err != nil {
 			return err
 		}
@@ -260,7 +260,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	var record string
 	if resetForce {
-		// The refresh may have taken a while.
+		// The configuration was read again and the reconcile ran since the
+		// first look, which can take minutes, and the watcher may have stopped
+		// a session here meanwhile. This is the last look: ending the sessions
+		// comes next, and one that is ended goes with the instance.
 		if err := owedWakeRefusal(verbReset, workspaceRoot, instanceDir); err != nil {
 			return err
 		}

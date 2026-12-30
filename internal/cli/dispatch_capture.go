@@ -6,6 +6,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authcheck"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
@@ -36,6 +37,21 @@ import (
 // records, root, now, and poll are all injected, so the whole path is testable
 // offline against a fixture store of any shape.
 func captureSessionID(records agentplan.SessionRecords, root, instanceDir string, timeout time.Duration, now func() time.Time, poll time.Duration) (sessionID, handle string, err error) {
+	sessionID, handle, err = pollForSession(instanceDir, timeout, now, poll, func(targetDir string) (removal.SessionRecord, bool, error) {
+		return authcheck.MatchRecordByCwd(root, records, targetDir)
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("dispatch: %w", err)
+	}
+	return sessionID, handle, nil
+}
+
+// pollForSession is captureSessionID's wait with the rule for which record is
+// the launched session's left to match, which gets instanceDir normalized and
+// answers as authcheck.MatchRecordByCwd does. A resume, whose directory isn't
+// fresh, has a rule of its own (resume_capture.go). Its errors name no command,
+// since each caller's message says which one it is.
+func pollForSession(instanceDir string, timeout time.Duration, now func() time.Time, poll time.Duration, match func(targetDir string) (removal.SessionRecord, bool, error)) (sessionID, handle string, err error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -47,18 +63,18 @@ func captureSessionID(records agentplan.SessionRecords, root, instanceDir string
 	deadline := now().Add(timeout)
 
 	for {
-		rec, ambiguous, err := authcheck.MatchRecordByCwd(root, records, targetDir)
+		rec, ambiguous, err := match(targetDir)
 		if err != nil {
-			return "", "", fmt.Errorf("dispatch: %w", err)
+			return "", "", err
 		}
 		if ambiguous {
-			return "", "", fmt.Errorf("dispatch: capture ambiguous: multiple sessions claim cwd %q", instanceDir)
+			return "", "", fmt.Errorf("capture ambiguous: multiple sessions claim cwd %q", instanceDir)
 		}
 		if rec.ID != "" {
 			return rec.ID, rec.Handle, nil
 		}
 		if !now().Before(deadline) {
-			return "", "", fmt.Errorf("dispatch: capture timed out after %s waiting for a session with cwd %q", timeout, instanceDir)
+			return "", "", fmt.Errorf("capture timed out after %s waiting for a session with cwd %q", timeout, instanceDir)
 		}
 		time.Sleep(poll)
 	}

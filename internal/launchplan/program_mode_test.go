@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 )
 
 // A launch is never looser than the machine and the workspace allow, over every
@@ -22,7 +23,8 @@ func TestProgramPermissionMode(t *testing.T) {
 	// want is the mode given, or the reason of the refusal after "!".
 	check := func(host, posture, requested, want string, allowed []string) {
 		t.Helper()
-		got, from, err := ProgramPermissionMode(requested, host, posture, flags)
+		mode, err := ProgramPermissionMode(requested, host, posture, flags, ProgramLimit{})
+		got, from := mode.Mode, mode.From
 		var refused *ProgramModeError
 		if errors.As(err, &refused) {
 			got = "!" + refused.Reason
@@ -95,6 +97,74 @@ func TestProgramPermissionMode(t *testing.T) {
 		check("", posture, "bypassPermissions", "!"+loose, two)
 	}
 	check("", "", "Plan", "!"+clidoc.ReasonRequestInvalid, two)
+}
+
+// A launch is never looser than the dispatch the program runs under, for every
+// mode that dispatch can be in, everything the machine and the workspace can
+// set and every request. The dispatch has the same say there as in niwa
+// dispatch, which takes its limit from the same Held.
+func TestProgramPermissionModeUnderADispatch(t *testing.T) {
+	flags := agentplan.LaunchFlags{PermissionMode: "--permission-mode"}
+	under := func(mode string) ProgramLimit {
+		return ProgramLimit{Instance: "work+x", Held: &dispatchmode.Held{Dispatchers: []dispatchmode.Dispatcher{{DispatchID: "the-id", Mode: mode}}}}
+	}
+	for _, running := range []string{"", "plan", "default", "acceptEdits", "bypassPermissions", "auto", "dontAsk"} {
+		limit := under(running)
+		for _, host := range []string{"", "plan", "default", "acceptEdits", "bypassPermissions", "auto", "dontAsk"} {
+			for _, posture := range []string{"", "bypass"} {
+				for _, requested := range []string{"", "plan", "default", "acceptEdits", "bypassPermissions", "auto", "dontAsk", "yolo"} {
+					name := "dispatch " + running + ", machine " + host + ", workspace " + posture + ", request " + requested
+					free, freeErr := ProgramPermissionMode(requested, host, posture, flags, ProgramLimit{})
+					got, err := ProgramPermissionMode(requested, host, posture, flags, limit)
+					var refused, freely *ProgramModeError
+					if errors.As(err, &refused) {
+						for _, mode := range refused.Allowed {
+							if _, err := ProgramPermissionMode(mode, host, posture, flags, limit); err != nil {
+								t.Errorf("%s: the refusal says a request may name %s, which gives %v", name, mode, err)
+							}
+						}
+					}
+					switch {
+					case errors.As(freeErr, &freely):
+						if refused == nil || refused.Reason != freely.Reason {
+							t.Errorf("%s: got %v, %v, want the settings' refusal %v", name, got, err, freeErr)
+						}
+					case refused != nil:
+						if requested != "" && limit.Held.Permits(requested) || !strings.Contains(refused.Detail, "the-id") {
+							t.Errorf("%s: refused with %q", name, refused.Detail)
+						}
+					case !limit.Held.Permits(got.Mode):
+						t.Errorf("%s: got %q, which that dispatch doesn't allow", name, got.Mode)
+					case got.Mode == "" && !limit.Held.Permits("bypassPermissions"):
+						t.Errorf("%s: got no mode, which Claude Code's settings could make a wider one", name)
+					case got.Mode == free.Mode && got != free, got.Mode != free.Mode && (got.From != "dispatcher" || !strings.Contains(got.Narrowed, "the-id")):
+						t.Errorf("%s: got %+v, and with no dispatch %+v", name, got, free)
+					}
+				}
+			}
+		}
+	}
+
+	const loose, unsupported = clidoc.ReasonPermissionModeTooLoose, clidoc.ReasonPermissionModeUnsupported
+	for _, c := range []struct{ running, requested, want string }{
+		{"default", "", "default"},
+		{"acceptEdits", "", "acceptEdits"},
+		{"plan", "", "plan"},
+		{"default", "plan", "plan"},
+		{"default", "acceptEdits", loose},
+		{"auto", "", unsupported},
+		{"auto", "default", unsupported},
+		{"dontAsk", "plan", "plan"},
+	} {
+		got, err := ProgramPermissionMode(c.requested, "", "bypass", flags, under(c.running))
+		var refused *ProgramModeError
+		if errors.As(err, &refused) {
+			got.Mode = refused.Reason
+		}
+		if got.Mode != c.want {
+			t.Errorf("under a dispatch in %s, request %q: got %q, want %q", c.running, c.requested, got.Mode, c.want)
+		}
+	}
 }
 
 func TestValidRecordModel(t *testing.T) {

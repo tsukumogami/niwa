@@ -345,7 +345,10 @@ calling, along with whether the caller has a controlling terminal. `niwa
 dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
 discard` read them as this section describes. `niwa mode set`, `niwa wait`,
 `niwa retire` and `niwa observe arm` read the same three by a stricter rule
-(see [Placing the caller](#placing-the-caller)).
+(see [Placing the caller](#placing-the-caller)). `PrepareInstance`,
+`RegisterSession` and `EndHold` of niwa's Go library use this section's test and
+refuse an agent's session (see [Whose call it
+is](library.md#whose-call-it-is)).
 
 **A launch or a grant change is yours unless niwa detects an agent's
 session behind it.** Then it's that session's, within what that session holds.
@@ -566,13 +569,13 @@ dispatch keeps the workspace level and is refused only past the ceiling. The
 two caps never both apply to one dispatch.
 
 The worker's permission mode is limited beside these two, by the mode each
-dispatcher was last launched with, read from its launch record. A wider
-`--permission-mode` is refused, a wider setting is narrowed, and a dispatcher
-whose mode niwa can't read counts as `default`. The mode still doesn't depend
-on the level or the grant. One caller is treated differently: a chat that
-shows no sign of a dispatch passes on no authority, but its worker's mode
-isn't limited, and for a background or Codex chat dispatch says so. See [Held
-within the dispatcher's
+dispatcher was last launched with, read from its launch record, and the mode
+the gate hook last saw it running in. A wider `--permission-mode` is refused, a
+wider setting is narrowed, and a dispatcher whose mode niwa can't read counts
+as `default`. The mode still doesn't depend on the level or the grant. One
+caller is treated differently: a chat that shows no sign of a dispatch passes on
+no authority, but its worker's mode isn't limited, and for a background or Codex
+chat dispatch says so. See [Held within the dispatcher's
 mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode).
 
 Roles are capped by name, beside the grant. A dispatched session can give a
@@ -2020,6 +2023,25 @@ is refused with `target-unusable`, and the detail says the change would make
 the record larger than the limit. Like every refusal it exits 1, writes
 neither copy, adds no history entry and wakes nothing.
 
+### An instance that belongs to another session by now
+
+An instance has one authority record, and it can have records of more than one
+session id. Once `niwa authority change` holds the record's lock, it looks
+which session the record belongs to. The launch record says so when it names a
+session. The lineage entry counts only when it doesn't, since `niwa resume` moves
+the launch record, and not the entry, to the new id of a session it brought back
+under one. When neither names a session, as right after a dispatch, the record is
+the target's.
+
+A change for any other session is refused with `target-unusable`, and so is one for
+which niwa can't read the record that decides. Neither writes anything or wakes the
+session.
+
+A `niwa resume` that stopped before it had moved every record to a session's new id
+leaves the old id in the launch record, so a change for the new one is refused too.
+Run `niwa resume` again with the old id, which the refusal names, and the change
+works.
+
 ### A host that also runs an older niwa
 
 A niwa from before `niwa authority change` (v0.56.0 and earlier) reads a
@@ -2196,6 +2218,8 @@ cover](#a-point-the-grant-doesnt-cover)). The answer is one
   "mcp_servers_source": "dispatcher",
   "permission_mode": "bypassPermissions",
   "permission_mode_source": "launch-record",
+  "untold_changes_state": "counted",
+  "untold_changes": 0,
   "points": [
     {
       "point": "merge-pr",
@@ -2228,7 +2252,8 @@ since-when members and a point's `operations` and `refused`.
 since-when members, `gate_table`, a point's `operations` and `refused`, and
 `roles`, `machine` and `root_session` (see [Roles, the machine and the root
 session](#roles-the-machine-and-the-root-session)) came after the first v1
-answers, each left out where it has nothing to say.
+answers, each left out where it has nothing to say. So did `untold_changes`
+and `untold_changes_state`; the state is in every answer (see below).
 A reader ignores a member it doesn't know, and reads a missing `since` as
 unknown and a missing `refused` as false.
 
@@ -2253,6 +2278,34 @@ runs a tool; what the session may settle is still its `grant`, `level` and
 `points`. Plain `check` and plain `show` print it as `permission mode: <mode>
 from <source>`, or `permission mode: unknown from unrecorded`. `show --json`
 prints the stored record, which doesn't hold the mode, so it isn't there.
+
+`untold_changes` is how many changes made with `niwa authority change` the
+session hasn't been told about: the ones whose notice niwa hasn't marked as
+told. `untold_changes_state` says whether niwa knows that number, in every
+state:
+
+| `untold_changes_state` | `untold_changes` |
+|------------------------|------------------|
+| `counted` | the number, 0 when there are none |
+| `unknown` | left out: the answer isn't `bound`, the record is one a later niwa wrote, its changes can't be read, or it marks more changes as told than it has. Never read it as 0 |
+
+An answer without `untold_changes_state` came from an older niwa: read the
+number as unknown there too. It comes from the root copy, the record the rest
+of a bound answer comes from, so a stale or damaged instance copy doesn't
+change it. Reading it tells the session nothing and marks nothing as told.
+
+The number says what niwa has marked, not what the session has read. niwa marks
+a change as told just before the wake that carries its notice. So the number can
+be 0 though the session wasn't told: while niwa is still delivering a notice, or
+when it was stopped before the wake. niwa takes the mark back when a wake doesn't
+deliver, but it can't always do that, or confirm that the notice arrived.
+
+A change to the workspace's configuration or to the dispatcher's share can also
+change what a session holds; it has no notice and isn't counted.
+
+Plain `check` prints `untold changes: <number>` for a dispatched session that
+has some, `untold changes: unknown` for one whose number niwa doesn't know, and
+no such line otherwise.
 
 A session is bound when the root copy of the record for the dispatch one of
 these ties the session to, `.niwa-lineage-authority/<dispatch id>.json` under
@@ -2329,9 +2382,9 @@ Any source but `observed` is followed by "not observed", as in `(handed, not
 observed)`, and an id with no source prints `(no source, not observed)`.
 
 Asked no `--point`, a non-bound answer is the same as before points were
-answered outside `bound`: the plain text is unchanged in every state, and the
-JSON differs only by the `session` member, apart from the roles, machine and
-root session facts below.
+answered outside `bound`, apart from the untold changes above and the roles,
+machine and root session facts below: the plain text is unchanged in every
+state, and the JSON differs only by the `session` member.
 
 It exits 0 for every state. It exits 1 with nothing on stdout for a `-C`
 that is empty, relative, missing or in no instance, a session id that isn't

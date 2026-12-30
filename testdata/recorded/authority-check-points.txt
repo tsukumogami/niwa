@@ -31,6 +31,8 @@ exit 0
   "mcp_servers_source": "root-share",
   "permission_mode": "default",
   "permission_mode_source": "launch-record",
+  "untold_changes_state": "counted",
+  "untold_changes": 0,
   "points": [
     {
       "point": "merge-pr",

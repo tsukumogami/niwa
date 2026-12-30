@@ -161,9 +161,13 @@ func EnvAncestry(names ...string) AncestryVerdict {
 // StubAncestry makes Ancestry and Find's own walk return what f returns until
 // the returned function restores them. A test binary that runs from inside an agent
 // session uses it so its own ancestors don't decide what it tests.
-func StubAncestry(f func() AncestryVerdict) (restore func()) {
+func StubAncestry(f func() AncestryVerdict) (restore func()) { return StubWalks(f, f) }
+
+// StubWalks is StubAncestry with what each walk returns: Ancestry's, and
+// Find's, which goes on above a process whose environment couldn't be read.
+func StubWalks(ancestry, find func() AncestryVerdict) (restore func()) {
 	prev, prevWhole := readAncestry, readWholeAncestry
-	readAncestry, readWholeAncestry = f, f
+	readAncestry, readWholeAncestry = ancestry, find
 	return func() { readAncestry, readWholeAncestry = prev, prevWhole }
 }
 

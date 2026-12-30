@@ -82,6 +82,7 @@ func newMarkedPass(t *testing.T, overExit int, withRecord bool) markedPass {
 	// count as another worker there.
 	writeTestFile(t, filepath.Join(f.home, ".claude", "jobs", passSessionID[:8], "state.json"),
 		fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"done","cwd":%q}`, passSessionID, f.inst))
+	makeSessionsDir(t, filepath.Join(f.home, ".claude", "jobs"))
 
 	logDir := t.TempDir()
 	f.overLog = filepath.Join(logDir, "over.log")

@@ -227,12 +227,13 @@ type InstanceState struct {
 	// review instance records nothing either.
 	//
 	// The instance pipeline recomputes it on every Create and Apply; it is
-	// never carried over from an earlier state file. Only `niwa dispatch` and
-	// the SessionStart hook read it, and each trusts it only for an instance
-	// the reading process just provisioned: the state file is as editable as
-	// the settings document, and only a fresh provision guarantees the value
-	// is the one the pipeline computed. omitempty keeps the field invisible to
-	// old binaries reading new state files.
+	// never carried over from an earlier state file. `niwa dispatch` and the
+	// library's PrepareInstance read it to approve servers for a launch, and
+	// only for an instance the reading process just provisioned: the state
+	// file is as editable as the settings document, and only a fresh provision
+	// guarantees the value is the one the pipeline computed. The SessionStart
+	// hook only names the servers in a notice. omitempty keeps the field
+	// invisible to old binaries reading new state files.
 	ApprovedMCPServers []string `json:"approved_mcp_servers,omitempty"`
 	// DefaultWorktreeRepo records the workspace config's
 	// [workspace].default_worktree_repo, the repo a bare worktree name lands

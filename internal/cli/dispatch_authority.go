@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -524,8 +525,8 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	}
 	auth.modes = dispatcherModes(records, caller, auth.cap, anchored)
 	// The first read may have been one that gives no error itself: the grant
-	// resolver's, or the one for the modes, which looks for a Codex chat with
-	// no caller key.
+	// resolver's, or one for the modes, which look for a Codex chat with no
+	// caller key and for a dispatcher's session resumed under a new id.
 	if err := records.storeUnread(); err != nil {
 		return nil, err
 	}
@@ -728,24 +729,17 @@ func dispatchParent(cwd, workspaceRoot string) (*foundParent, string, workspace.
 	default:
 		return nil, authority.ParentSourceNone, cwdInstance, cwdInInstance, nil
 	}
-	own, found, err := workspace.ReadAuthorityRecord(instance)
-	if err != nil {
+	rec, rootCopy, found, err := dispatchmode.InstanceRecord(workspaceRoot, instance)
+	var unusable *dispatchmode.RecordError
+	switch {
+	case errors.As(err, &unusable) && unusable.RootCopy:
+		return nil, "", cwdInstance, cwdInInstance, refuse("the workspace root's copy of the authority record of the dispatching instance %s can't be used: %v; refusing to dispatch", instance, err)
+	case err != nil:
 		return nil, "", cwdInstance, cwdInInstance, refuse("the dispatching instance %s has an authority record that can't be used: %v; refusing to dispatch rather than record no parent", instance, err)
-	}
-	if !found {
+	case !found:
 		return nil, authority.ParentSourceNone, cwdInstance, cwdInInstance, nil
 	}
-	rec, found, err := workspace.ReadAuthorityCopy(workspaceRoot, own.DispatchID)
-	if err == nil && found && rec.DispatchID != own.DispatchID {
-		err = errors.New("it names another dispatch")
-	}
-	if err != nil {
-		return nil, "", cwdInstance, cwdInInstance, refuse("the workspace root's copy of the authority record of the dispatching instance %s can't be used: %v; refusing to dispatch", instance, err)
-	}
-	if !found {
-		return &foundParent{Record: authority.Record{DispatchID: own.DispatchID}, noRootCopy: true}, source, cwdInstance, cwdInInstance, nil
-	}
-	return &foundParent{Record: rec}, source, cwdInstance, cwdInInstance, nil
+	return &foundParent{Record: rec, noRootCopy: !rootCopy}, source, cwdInstance, cwdInInstance, nil
 }
 
 // dispatcherCap finds what this dispatch's dispatcher holds, the most the

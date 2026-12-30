@@ -11,6 +11,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 )
 
+// ResourceAttributes is the variable a worker's telemetry reads its resource
+// attributes from.
+const ResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
+
 // lineageNamespace is the prefix niwa owns. An inherited entry under it is
 // replaced by niwa's own value, or dropped when niwa sets none, so a worker
 // never carries a stale lineage attribute from whatever launched niwa.
@@ -114,7 +118,7 @@ func UserSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(
 		}
 		return refuse(InheritedInvalidJSON)
 	}
-	raw, ok := doc.Env["OTEL_RESOURCE_ATTRIBUTES"]
+	raw, ok := doc.Env[ResourceAttributes]
 	if !ok {
 		return "", nil
 	}
@@ -202,4 +206,34 @@ func ComposeResourceAttributes(settingsValue, envValue string, own []string) (st
 	}
 	out = append(out, own...)
 	return strings.Join(out, ","), nil
+}
+
+// ProgramAttributes is ComposeResourceAttributes for a launch a program starts
+// itself. envValue is one of the program's variables, so it may go into the
+// launch's variables and into no file: inEnv is the value for the first and
+// inFiles the one for its settings file and record.
+//
+// Claude Code lets a settings file's value win over its environment. So without
+// a settingsValue the files have a value only when envValue brings nothing. With
+// one, the files have to hold it beside niwa's, envValue is left out as Claude
+// Code itself would, and dropped says whether that lost anything.
+//
+// With an error there is nothing to send, as there.
+func ProgramAttributes(settingsValue, envValue string, own []string) (inEnv, inFiles string, dropped bool, err error) {
+	if strings.TrimSpace(settingsValue) != "" {
+		value, err := ComposeResourceAttributes(settingsValue, "", own)
+		if err != nil {
+			return "", "", false, err
+		}
+		with, err := ComposeResourceAttributes(settingsValue, envValue, own)
+		return value, value, err != nil || with != value, nil
+	}
+	inEnv, err = ComposeResourceAttributes("", envValue, own)
+	if err != nil {
+		return "", "", false, err
+	}
+	if inFiles = strings.Join(own, ","); inFiles != inEnv {
+		inFiles = ""
+	}
+	return inEnv, inFiles, false, nil
 }

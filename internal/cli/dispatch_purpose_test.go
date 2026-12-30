@@ -22,7 +22,7 @@ func withPurpose(value string) func(t *testing.T) {
 
 // TestDispatchPurposeContract pins what readers match on: the flag and its
 // two values in the help, the variable's name, its place among the names
-// niwa owns in a launch's settings env, and the attribute's name and place.
+// niwa owns in a launch's settings env, and the attribute's name.
 func TestDispatchPurposeContract(t *testing.T) {
 	f := dispatchCmd.Flags().Lookup("purpose")
 	if f == nil || f.Value.Type() != "string" || f.DefValue != "" {
@@ -50,8 +50,8 @@ func TestDispatchPurposeContract(t *testing.T) {
 	if err := config.ValidateSessionEnvName(config.DispatchPurposeEnv); err == nil {
 		t.Errorf("[session.dispatch_env] may declare %s", config.DispatchPurposeEnv)
 	}
-	if launchplan.AttrDispatchPurpose != "niwa.dispatch.purpose" || launchplan.AttributeNames[len(launchplan.AttributeNames)-1] != launchplan.AttrDispatchPurpose {
-		t.Errorf("purpose attribute = %q, last of %q", launchplan.AttrDispatchPurpose, launchplan.AttributeNames)
+	if launchplan.AttrDispatchPurpose != "niwa.dispatch.purpose" || !slices.Contains(launchplan.AttributeNames, launchplan.AttrDispatchPurpose) {
+		t.Errorf("purpose attribute = %q, names %q", launchplan.AttrDispatchPurpose, launchplan.AttributeNames)
 	}
 }
 
