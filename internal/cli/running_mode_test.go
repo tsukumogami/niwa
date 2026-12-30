@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
@@ -214,20 +215,20 @@ func dispatchUnderNewID(t *testing.T, launched, host, flag, seen string) modeDis
 // session's own does as soon as one dispatcher's launch mode calls for it, and
 // two dispatchers launched in modes that don't compare still leave plan.
 func TestRunningMode_CountsAsDefault(t *testing.T) {
-	unsure := runningMode{seen: "auto", unsure: "it was resumed"}
+	unsure := dispatchmode.Running{Seen: "auto", Unsure: "it was resumed"}
 	for _, tt := range []struct {
 		name string
 		c    modeCap
 		want string
 	}{
-		{"may be out of date", modeCap{dispatchers: []dispatcherMode{{mode: "default", running: unsure}}}, "default"},
-		{"own, one launched in default", modeCap{dispatchers: []dispatcherMode{{mode: "bypassPermissions"}, {mode: "default"}}, own: unsure}, "default"},
-		{"own, the other first", modeCap{dispatchers: []dispatcherMode{{unknown: "no record"}, {mode: "bypassPermissions"}}, own: runningMode{seen: "dontAsk"}}, "default"},
-		{"own, launched in bypassPermissions", modeCap{dispatchers: []dispatcherMode{{mode: "bypassPermissions"}}, own: unsure}, "auto"},
-		{"two launch modes that don't compare", modeCap{dispatchers: []dispatcherMode{{mode: "auto"}, {mode: "acceptEdits"}}}, "plan"},
+		{"may be out of date", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Mode: "default", Running: unsure}}}, "default"},
+		{"own, one launched in default", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Mode: "bypassPermissions"}, {Mode: "default"}}, Own: unsure}, "default"},
+		{"own, the other first", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Unknown: "no record"}, {Mode: "bypassPermissions"}}, Own: dispatchmode.Running{Seen: "dontAsk"}}, "default"},
+		{"own, launched in bypassPermissions", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Mode: "bypassPermissions"}}, Own: unsure}, "auto"},
+		{"two launch modes that don't compare", modeCap{Dispatchers: []dispatchmode.Dispatcher{{Mode: "auto"}, {Mode: "acceptEdits"}}}, "plan"},
 	} {
-		tt.c.rankSeen()
-		if got := modecap.Widest(tt.c.modes()); got != tt.want {
+		tt.c.asHeld().RankSeen()
+		if got := modecap.Widest(tt.c.asHeld().Modes()); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
 	}
@@ -336,7 +337,7 @@ func TestRunningMode_DamagedRecordSaysSo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace.RunningModeDir(root), callerSessionID+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r.seen != "" || !strings.Contains(r.unsure, "can't be read") {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r.Seen != "" || !strings.Contains(r.Unsure, "can't be read") {
 		t.Errorf("a damaged record reads as %+v", r)
 	}
 }
@@ -356,13 +357,13 @@ func TestRunningMode_ResumedUnderANewID(t *testing.T) {
 	if err := workspace.RecordRunningMode(w.root, showSessionA, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != (runningMode{seen: "plan", unsure: "it was resumed, and its gate hook has recorded no mode since"}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != (dispatchmode.Running{Seen: "plan", Unsure: "it was resumed, and its gate hook has recorded no mode since"}) {
 		t.Errorf("before the resumed session is seen: %+v", r)
 	}
 	if err := workspace.RecordRunningMode(w.root, resumedSessionID, "auto", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, id := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != (runningMode{seen: "auto"}) || id != resumedSessionID {
+	if r, id := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != (dispatchmode.Running{Seen: "auto"}) || id != resumedSessionID {
 		t.Errorf("once it is: %+v, under %s", r, id)
 	}
 }
@@ -390,7 +391,7 @@ func TestRunningMode_ResumedWithADamagedRecord(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(workspace.RunningModeDir(w.root), resumedSessionID+".json"), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		want := runningMode{seen: before, unsure: "it was resumed, and the record of its mode since can't be read"}
+		want := dispatchmode.Running{Seen: before, Unsure: "it was resumed, and the record of its mode since can't be read"}
 		if r, id := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != want || id != resumedSessionID {
 			t.Errorf("seen in %q before the resume: %+v, under %s", before, r, id)
 		}
@@ -418,7 +419,7 @@ func TestRunningMode_ResumedByTheRecordsReadOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace.SessionsDir(w.root), showSessionA+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r, id := readRunningMode(records, showDispatchA, ""); r != (runningMode{seen: "plan"}) || id != resumedSessionID {
+	if r, id := readRunningMode(records, showDispatchA, ""); r != (dispatchmode.Running{Seen: "plan"}) || id != resumedSessionID {
 		t.Errorf("%+v, under %s", r, id)
 	}
 }
@@ -648,10 +649,10 @@ func TestRunningMode_IDUnknown(t *testing.T) {
 	if err := workspace.RecordRunningMode(root, callerSessionID, "auto", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r.seen != "auto" || !strings.Contains(r.unsure, "whether it was resumed") {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r.Seen != "auto" || !strings.Contains(r.Unsure, "whether it was resumed") {
 		t.Errorf("read %+v", r)
 	}
-	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, callerSessionID); r != (runningMode{seen: "auto"}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, callerSessionID); r != (dispatchmode.Running{Seen: "auto"}) {
 		t.Errorf("as the calling session: %+v", r)
 	}
 }
@@ -663,7 +664,7 @@ func TestRunningMode_UnknownWordOnRecord(t *testing.T) {
 	if err := workspace.RecordRunningMode(root, callerSessionID, "yolo", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r := lastSeenMode(root, callerSessionID); r != (runningMode{seen: workspace.RunningModeUnrecognized}) {
+	if r := dispatchmode.LastSeen(root, callerSessionID); r != (dispatchmode.Running{Seen: workspace.RunningModeUnrecognized}) {
 		t.Errorf("read %+v", r)
 	}
 }
@@ -671,7 +672,7 @@ func TestRunningMode_UnknownWordOnRecord(t *testing.T) {
 // With no launch mode and no running mode, dispatch says what it held the
 // worker to.
 func TestRunningMode_NothingKnown(t *testing.T) {
-	c := &modeCap{dispatchers: []dispatcherMode{{dispatchID: parentDispatchID, unknown: "its launch record is missing", running: runningMode{unsure: "its gate hook has recorded none"}}}}
+	c := &modeCap{Dispatchers: []dispatchmode.Dispatcher{{DispatchID: parentDispatchID, Unknown: "its launch record is missing", Running: dispatchmode.Running{Unsure: "its gate hook has recorded none"}}}}
 	var warn strings.Builder
 	c.noteRunningUnknown(&warn)
 	requireAll(t, warn.String(), "so dispatch went by default, since it has no permission mode on record (its launch record is missing)\n")
@@ -681,8 +682,8 @@ func TestRunningMode_NothingKnown(t *testing.T) {
 // session was last seen in, and the line about that mode names both.
 func TestRunningMode_SeenBesideADispatcherNotNamed(t *testing.T) {
 	c := &modeCap{
-		dispatchers: []dispatcherMode{{unknown: "no Claude Code session record names the calling session"}},
-		own:         runningMode{seen: "acceptEdits", unsure: "it changed, and the change couldn't be recorded"},
+		Dispatchers: []dispatchmode.Dispatcher{{Unknown: "no Claude Code session record names the calling session"}},
+		Own:         dispatchmode.Running{Seen: "acceptEdits", Unsure: "it changed, and the change couldn't be recorded"},
 	}
 	var warn strings.Builder
 	c.noteRunningUnknown(&warn)
@@ -724,11 +725,11 @@ func TestRunningMode_CallersLineNamesTheDispatchersModes(t *testing.T) {
 
 	// A dispatcher with a line of its own isn't named again in this one.
 	c := &modeCap{
-		dispatchers: []dispatcherMode{
-			{dispatchID: parentDispatchID, unknown: "its launch record is missing", running: runningMode{unsure: "its gate hook has recorded none"}},
-			{dispatchID: showDispatchA, mode: "default", running: runningMode{seen: "default"}},
+		Dispatchers: []dispatchmode.Dispatcher{
+			{DispatchID: parentDispatchID, Unknown: "its launch record is missing", Running: dispatchmode.Running{Unsure: "its gate hook has recorded none"}},
+			{DispatchID: showDispatchA, Mode: "default", Running: dispatchmode.Running{Seen: "default"}},
 		},
-		own: runningMode{seen: "acceptEdits", unsure: "it changed, and the change couldn't be recorded"},
+		Own: dispatchmode.Running{Seen: "acceptEdits", Unsure: "it changed, and the change couldn't be recorded"},
 	}
 	var warn strings.Builder
 	c.noteRunningUnknown(&warn)
@@ -744,43 +745,43 @@ func TestRunningMode_LastLineNamesTheOtherDispatchersModes(t *testing.T) {
 		notNamed  = "no Claude Code session record names the calling session"
 		byDefault = "by default, since the calling session has no permission mode on record (" + notNamed + ")"
 	)
-	withLine := func(id, mode string) dispatcherMode {
-		return dispatcherMode{dispatchID: id, mode: mode, running: runningMode{unsure: unsure}}
+	withLine := func(id, mode string) dispatchmode.Dispatcher {
+		return dispatchmode.Dispatcher{DispatchID: id, Mode: mode, Running: dispatchmode.Running{Unsure: unsure}}
 	}
 	line := func(id, by string) string {
 		return "niwa dispatch: niwa can't tell which permission mode dispatch " + id + " runs in now (" + unsure + "), so dispatch went by " + by + "\n"
 	}
 	for name, c := range map[string]struct {
-		dispatchers []dispatcherMode
-		own         runningMode
+		dispatchers []dispatchmode.Dispatcher
+		own         dispatchmode.Running
 		want        string
 	}{
 		"one dispatcher": {
-			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions")},
+			dispatchers: []dispatchmode.Dispatcher{withLine(parentDispatchID, "bypassPermissions")},
 			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions"),
 		},
 		"the calling session counts as default": {
-			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions"), {unknown: notNamed}},
+			dispatchers: []dispatchmode.Dispatcher{withLine(parentDispatchID, "bypassPermissions"), {Unknown: notNamed}},
 			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions, and "+byDefault),
 		},
 		"the calling session was seen too": {
-			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions"), {unknown: notNamed}},
-			own:         runningMode{seen: "acceptEdits"},
+			dispatchers: []dispatchmode.Dispatcher{withLine(parentDispatchID, "bypassPermissions"), {Unknown: notNamed}},
+			own:         dispatchmode.Running{Seen: "acceptEdits"},
 			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions, and by the one niwa last saw the calling session in, acceptEdits, and "+byDefault),
 		},
 		"another dispatch, before the one with a line": {
-			dispatchers: []dispatcherMode{{dispatchID: showDispatchA, mode: "acceptEdits", running: runningMode{seen: "default"}}, withLine(parentDispatchID, "bypassPermissions")},
+			dispatchers: []dispatchmode.Dispatcher{{DispatchID: showDispatchA, Mode: "acceptEdits", Running: dispatchmode.Running{Seen: "default"}}, withLine(parentDispatchID, "bypassPermissions")},
 			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions, and by the one dispatch "+showDispatchA+" was launched with, acceptEdits, and by the one niwa last saw dispatch "+showDispatchA+" in, default"),
 		},
 		"two lines": {
-			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions"), {unknown: notNamed}, withLine(showDispatchA, "acceptEdits")},
+			dispatchers: []dispatchmode.Dispatcher{withLine(parentDispatchID, "bypassPermissions"), {Unknown: notNamed}, withLine(showDispatchA, "acceptEdits")},
 			want: line(parentDispatchID, "the one it was launched with, bypassPermissions") +
 				line(showDispatchA, "the one it was launched with, acceptEdits, and "+byDefault),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var warn strings.Builder
-			(&modeCap{dispatchers: c.dispatchers, own: c.own}).noteRunningUnknown(&warn)
+			(&modeCap{Dispatchers: c.dispatchers, Own: c.own}).noteRunningUnknown(&warn)
 			if warn.String() != c.want {
 				t.Errorf("printed\n%s\nwant\n%s", warn.String(), c.want)
 			}
@@ -823,15 +824,15 @@ func TestRunningMode_LaunchRecordMissing(t *testing.T) {
 	if err := workspace.RecordRunningMode(w.root, showSessionA, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, showSessionA); r != (runningMode{seen: "plan"}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, showSessionA); r != (dispatchmode.Running{Seen: "plan"}) {
 		t.Errorf("read %+v", r)
 	}
-	d := dispatcherMode{dispatchID: parentDispatchID, unknown: "its launch record is missing", running: runningMode{seen: "plan"}}
-	c := &modeCap{dispatchers: []dispatcherMode{d}}
-	if c.permits("default") || !c.permits("plan") {
-		t.Errorf("held to %v", c.modes())
+	d := dispatchmode.Dispatcher{DispatchID: parentDispatchID, Unknown: "its launch record is missing", Running: dispatchmode.Running{Seen: "plan"}}
+	c := &modeCap{Dispatchers: []dispatchmode.Dispatcher{d}}
+	if c.asHeld().Permits("default") || !c.asHeld().Permits("plan") {
+		t.Errorf("held to %v", c.asHeld().Modes())
 	}
-	requireAll(t, d.describe(), "has no permission mode on record", "counts as default, and niwa last saw it in plan")
+	requireAll(t, d.Describe(), "has no permission mode on record", "counts as default, and niwa last saw it in plan")
 }
 
 // A Codex session has no permission mode to switch, so nothing is said of one.
@@ -845,7 +846,7 @@ func TestRunningMode_CodexDispatcherHasNone(t *testing.T) {
 	if err := workspace.RecordRunningMode(root, callerSessionID, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r != (runningMode{}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r != (dispatchmode.Running{}) {
 		t.Errorf("a Codex dispatcher runs in %+v", r)
 	}
 }
@@ -858,13 +859,13 @@ func TestRunningMode_CodexWorker(t *testing.T) {
 	if !ok {
 		t.Fatal("no Codex launch spec")
 	}
-	held := func(r runningMode) *modeCap {
-		return &modeCap{dispatchers: []dispatcherMode{{dispatchID: parentDispatchID, mode: modecap.Bypass, running: r}}}
+	held := func(r dispatchmode.Running) *modeCap {
+		return &modeCap{Dispatchers: []dispatchmode.Dispatcher{{DispatchID: parentDispatchID, Mode: modecap.Bypass, Running: r}}}
 	}
-	if err := held(runningMode{seen: "auto"}).refuseWider("", agent.AgentCodex, spec.Flags); err == nil || !strings.Contains(err.Error(), "last saw it in auto") {
+	if err := held(dispatchmode.Running{Seen: "auto"}).refuseWider("", agent.AgentCodex, spec.Flags); err == nil || !strings.Contains(err.Error(), "last saw it in auto") {
 		t.Errorf("err = %v", err)
 	}
-	c := held(runningMode{unsure: "its gate hook has recorded none"})
+	c := held(dispatchmode.Running{Unsure: "its gate hook has recorded none"})
 	if err := c.refuseWider("", agent.AgentCodex, spec.Flags); err != nil {
 		t.Errorf("refused: %v", err)
 	}
@@ -1037,4 +1038,9 @@ func TestRunningMode_CallerOfAnotherWorkspace(t *testing.T) {
 		}
 		requireAll(t, stderr, "the calling session runs in now (this workspace has no record of its mode)")
 	}
+}
+
+// readRunningMode is dispatchmode.ReadOne over a dispatch's own records.
+func readRunningMode(records *dispatchRecords, dispatchID, callerID string) (dispatchmode.Running, string) {
+	return dispatchmode.ReadOne(records.root, records.lookup, dispatchID, callerID)
 }

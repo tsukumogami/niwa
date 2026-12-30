@@ -134,6 +134,36 @@ func TestMissingMarks_AnotherLaunch(t *testing.T) {
 	wantReason(t, err, clidoc.ReasonHoldEnded)
 }
 
+// A report that isn't the empty private file a hook leaves confirms nothing. The
+// refusal names it and says what to do.
+func TestMissingMarks_UnusableReport(t *testing.T) {
+	r := registered(t)
+	must(t, r.mark(aStart, PlaceFolder))
+	must(t, r.mark(aStart, PlaceLaunch))
+	path := markPath(r.Root, r.SessionID, aStart, PlaceLaunch)
+	for name, put := range map[string]func() error{
+		"a link":           func() error { return os.Symlink(markPath(r.Root, r.SessionID, aStart, PlaceFolder), path) },
+		"a file with text": func() error { return os.WriteFile(path, []byte("x"), 0o600) },
+		"a file others can read": func() error {
+			return errors.Join(os.WriteFile(path, nil, 0o600), os.Chmod(path, 0o644))
+		},
+		"a folder": func() error { return os.Mkdir(path, 0o700) },
+	} {
+		must(t, os.Remove(path))
+		must(t, put())
+		missing, err := r.missing(aStart)
+		if err == nil {
+			t.Errorf("%s in a report's place: the marks missing are %q", name, missing)
+			continue
+		}
+		says := err.Error()
+		if !strings.HasPrefix(says, "niwa can't read the report of a start hook: ") || !strings.Contains(says, path) ||
+			!strings.HasSuffix(says, ". Remove it, then start the session again") {
+			t.Errorf("%s in a report's place gives\n%s", name, says)
+		}
+	}
+}
+
 // Neither the hooks nor the reader use a folder somebody else could have written
 // in, and none is made private again.
 func TestMarks_FolderThatCannotBeTrusted(t *testing.T) {

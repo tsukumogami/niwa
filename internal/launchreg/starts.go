@@ -58,6 +58,10 @@ func markPath(root, sessionID, startID string, place Place) string {
 // link, isn't a folder, or belongs to another user or can be written by one. One
 // that isn't there passes. Where niwa makes the loose mode of its other stores
 // private again, it refuses this one: a mark already in it could be anyone's.
+//
+// The rule about the mode belongs with the others for these folders, in
+// internal/workspace. It waits here until a second store needs it: move it there
+// then, and don't copy it.
 func checkStarts(root string) error {
 	const why = "niwa can't trust the reports of its start hooks: "
 	if err := workspace.CheckStoreDirs(root, StartsDirName); err != nil {
@@ -145,7 +149,7 @@ func MissingMarks(root, instance, sessionID, dispatchID, startID string) ([]Plac
 		if errors.Is(err, fs.ErrNotExist) {
 			missing = append(missing, p)
 		} else if err != nil {
-			return nil, fmt.Errorf("niwa can't read the report of a start hook: %w", err)
+			return nil, fmt.Errorf("niwa can't read the report of a start hook: %w. Remove it, then start the session again", err)
 		}
 	}
 	return missing, nil

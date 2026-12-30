@@ -249,7 +249,7 @@ func TestConfirmHooksRefuses(t *testing.T) {
 	if documented := reasonsIn(t, "confirm.go", "ConfirmHooks"); !slices.Equal(reasons, documented) {
 		t.Errorf("the call gives the reasons %q, and its documentation lists %q", reasons, documented)
 	}
-	if listed := listedReasons(string(contents(t, libraryPage)), "ConfirmHooks"); !slices.Equal(reasons, listed) {
+	if listed := listedReasons(string(contents(t, filepath.Join(niwa.Checkout, libraryPage))), "ConfirmHooks"); !slices.Equal(reasons, listed) {
 		t.Errorf("the call gives the reasons %q, and the guide lists %q", reasons, listed)
 	}
 }

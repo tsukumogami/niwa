@@ -17,7 +17,7 @@ import (
 // TakeLimit is the time TakeWrites may take over one line, and maxTakeEntries
 // the files and folders it may look at. Whichever comes first ends the look,
 // and the line is then refused.
-const TakeLimit = 500 * time.Millisecond
+const TakeLimit = TreeLimit
 
 var maxTakeEntries = 100_000
 
@@ -139,6 +139,8 @@ type takeLook struct {
 	// clear are the folders looked through without a find, so a second
 	// command on the same folder doesn't count its entries again.
 	clear map[clearLook]bool
+	// tree looks through a folder named by itself, once there is one.
+	tree *treeLook
 }
 
 // clearLook is one look: where it started, whether that is the repository's
@@ -151,7 +153,8 @@ type clearLook struct {
 // look returns the protected path w removes when git runs in dir, with
 // ReasonTakes, or the folder it couldn't look through, with
 // ReasonTakesUnread. Outside a repository git removes nothing. A file or
-// folder w names by itself is judged as rm -r of it is, no further down.
+// folder w names by itself is judged as rm -r of it is, with treeLook's
+// reasons.
 func (l *takeLook) look(dir string, w shellops.Take) (found, why string) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -177,7 +180,13 @@ func (l *takeLook) look(dir string, w shellops.Take) (found, why string) {
 	}
 	if named && !within(splitFold(dir), splitFold(start)) {
 		if !protectedRemoval(start, l.env) {
-			return "", ""
+			if !info.IsDir() {
+				return "", ""
+			}
+			if l.tree == nil {
+				l.tree = newTreeLook(l.env, l.until, maxTreeEntries)
+			}
+			return l.tree.look(start, !l.tree.short(start), w.Nested)
 		}
 		if n := protectedIn(start); n != "" && info.IsDir() {
 			start = filepath.Join(start, n)
@@ -320,7 +329,7 @@ func (l *takeLook) walk(dir, rel string, top, nested bool) (found, why string) {
 			}
 		}
 		if time.Now().After(l.until) {
-			return dir, ReasonTakesUnread
+			return dir, ReasonTreeTime
 		}
 		if err == io.EOF {
 			break
@@ -334,7 +343,7 @@ func (l *takeLook) walk(dir, rel string, top, nested bool) (found, why string) {
 		p := filepath.Join(dir, name)
 		if !nested && nestedRepo(p) {
 			if time.Now().After(l.until) {
-				return dir, ReasonTakesUnread
+				return dir, ReasonTreeTime
 			}
 			continue
 		}

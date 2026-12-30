@@ -47,7 +47,9 @@ func NamedStartHook(link string) []any {
 }
 
 // namedResumedHook is NamedStartHook as launches were composed with it before
-// it ran at a first start. Only CheckRecordedHooks still needs it.
+// it ran at a first start. No release wrote this form, only builds of main made
+// before ConfirmHooks was added. CheckRecordedHooks alone still needs it, and
+// says until when.
 func namedResumedHook(link string) []any {
 	return resumedHook(ResumedHookMatcher, workspace.NamedNiwaHookCommand(link, resumedHookSuffix))
 }

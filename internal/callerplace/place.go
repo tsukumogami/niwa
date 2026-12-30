@@ -28,20 +28,6 @@ var (
 // /dev/tty opens.
 func Terminal() bool { return terminal() }
 
-// OwnAgentVariable is the name of a variable an agent's session sets that this
-// process's own environment holds, even with an empty value, and "" when it
-// holds none. niwa's caller key counts as one, and so does CodexThreadEnv,
-// which Place doesn't look at. It never gives a value.
-func OwnAgentVariable() string {
-	if n := agentVariableName(lookupEnv); n != "" {
-		return n
-	}
-	if _, ok := lookupEnv(CodexThreadEnv); ok {
-		return CodexThreadEnv
-	}
-	return ""
-}
-
 // Place composes the caller key, the ancestor walk and the terminal check
 // into an attribution for niwa's caller.
 //

@@ -187,7 +187,6 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 		{"an agent's variable", "inside-agent-session", func(o *niwa.PrepareOptions) { setenv(o, "CLAUDECODE", "planted-other") }, "CLAUDECODE"},
 		{"a caller key", "inside-agent-session", func(o *niwa.PrepareOptions) { setenv(o, config.CallerKeyEnv, "planted-other") }, config.CallerKeyEnv},
 		{"an agent above", "inside-agent-session", func(*niwa.PrepareOptions) { above = callerplace.AncestryAgent }, "process 7"},
-		{"a process above that can't be read", "caller-unplaced", func(*niwa.PrepareOptions) { above = callerplace.AncestryUnknown }, "process 7"},
 		// The person's GitHub token goes to this address, and the workspace has
 		// an organization to ask it about.
 		{"a password in GitHub's address", "github-api-url-invalid", server("https://planted-user:planted-other@HOST/planted-path"), "NIWA_GITHUB_API_URL"},

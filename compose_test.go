@@ -308,7 +308,7 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	if documented := reasonsIn(t, "compose.go", "ComposeLaunch"); !slices.Equal(reasons, documented) {
 		t.Errorf("the call gave the reasons %q, and its documentation lists %q", reasons, documented)
 	}
-	if listed := listedReasons(string(contents(t, libraryPage)), "ComposeLaunch"); !slices.Equal(reasons, listed) {
+	if listed := listedReasons(string(contents(t, filepath.Join(niwa.Checkout, libraryPage))), "ComposeLaunch"); !slices.Equal(reasons, listed) {
 		t.Errorf("the call gave the reasons %q, and the guide lists %q", reasons, listed)
 	}
 }
@@ -316,7 +316,7 @@ func TestComposeLaunchRefuses(t *testing.T) {
 // reasonsIn is the reasons in the documentation of call in file, sorted.
 func reasonsIn(t *testing.T, file, call string) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments|parser.SkipObjectResolution)
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(niwa.Checkout, file), nil, parser.ParseComments|parser.SkipObjectResolution)
 	must(t, err)
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == call {

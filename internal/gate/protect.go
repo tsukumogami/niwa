@@ -38,6 +38,9 @@ type PathEnv struct {
 	// session records from whatever HOME says. Its .config/niwa and
 	// .claude/sessions are protected beside Home's.
 	AccountHome string
+	// SessionID is the calling session's id, as the hook's input gives it. It
+	// names the session's own scratch folder (sessionTemp).
+	SessionID string
 	// ParallelConfigDirs are the config directories GNU parallel takes from
 	// the hook's environment: $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel and
 	// each $XDG_CONFIG_DIRS entry's parallel.
@@ -769,11 +772,12 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 && i != c.Dest {
 				continue
 			}
-			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes})
+			fate := shellops.FateOf(c.Argv, c.Patterns, i)
+			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes, Fate: fate})
 			if c.NamesIn != "" && !filepath.IsAbs(c.Patterns[i]) {
 				// The command runs elsewhere: the names the pattern gives
 				// in Dir are written there too.
-				out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes, NameIn: c.NamesIn, NameRel: true})
+				out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes, Fate: fate, NameIn: c.NamesIn, NameRel: true})
 			}
 		}
 	}
@@ -846,8 +850,11 @@ var (
 	fHooks    = foldKey("hooks")
 	fConfig   = foldKey("config")
 	fSettings = foldKey("settings")
-	fJSON     = foldKey(".json")
-	fNiwaBin  = foldKey("niwa")
+	// fRemoteSettings is the settings file Claude Code keeps an account's
+	// settings in.
+	fRemoteSettings = foldKey(remoteSettings)
+	fJSON           = foldKey(".json")
+	fNiwaBin        = foldKey("niwa")
 	// GNU parallel's config names: it reads options from config and
 	// profiles in ~/.parallel and $XDG_CONFIG_HOME/parallel, and from
 	// ~/.parallelrc.
@@ -881,8 +888,11 @@ func isClaudeDir(c string) bool {
 	return false
 }
 
+// remoteSettings is one of Claude Code's settings files, beside settings*.json.
+const remoteSettings = "remote-settings.json"
+
 func isSettings(c string) bool {
-	return strings.HasPrefix(c, fSettings) && strings.HasSuffix(c, fJSON)
+	return strings.HasPrefix(c, fSettings) && strings.HasSuffix(c, fJSON) || c == fRemoteSettings
 }
 
 // parallelNamed matches the names of GNU parallel's configuration: a
@@ -1042,9 +1052,9 @@ func couldBeClaudeDir(c string) bool {
 	return false
 }
 
-// couldBeSettings reports whether c could be a settings*.json name: it is
+// couldBeSettings reports whether c could be a name isSettings knows: it is
 // one, or it is a pattern whose part before its first glob character and
-// "settings" could start the same name.
+// "settings", or remoteSettings, could start the same name.
 func couldBeSettings(c string) bool {
 	if isSettings(c) {
 		return true
@@ -1053,7 +1063,7 @@ func couldBeSettings(c string) bool {
 		return false
 	}
 	lit := c[:strings.IndexAny(c, "*?[")]
-	return strings.HasPrefix(fSettings, lit) || strings.HasPrefix(lit, fSettings)
+	return strings.HasPrefix(fSettings, lit) || strings.HasPrefix(lit, fSettings) || strings.HasPrefix(fRemoteSettings, lit)
 }
 
 // openNiwaDir reports whether c, a folded component directly under a .niwa
@@ -1570,6 +1580,7 @@ func (a *anchors) concreteFiles() []string {
 		if m, err := filepath.Glob(filepath.Join(dir, "settings*.json")); err == nil {
 			out = append(out, m...)
 		}
+		out = append(out, filepath.Join(dir, remoteSettings))
 	}
 	for _, d := range a.pathDirs {
 		out = append(out, filepath.Join(d, "niwa"))

@@ -362,8 +362,44 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 		t.Errorf("the linked worktree gave no finding; the worktree parity check proves nothing")
 	}
 	for _, f := range append(findingsOf(got), worktreeFindingsOf(got)...) {
-		if strings.Contains(f, "scratch") {
+		if scratchCopyFailure(f) {
 			t.Errorf("the question's scan failed on its scratch copy: %q", f)
+		}
+	}
+}
+
+// scratchCopyFailure matches diagnostics emitted when the read-only scan
+// cannot make its scratch copy, not the name of a path quoted by git.
+func scratchCopyFailure(detail string) bool {
+	for _, diagnostic := range []string{
+		"scratch directory check:",
+		"scratch directory unusable:",
+		"no scratch directory",
+		"creating the scratch copy of the objects:",
+		"copying the repository's objects:",
+		"the repository's objects are too large to copy for a read-only scan",
+	} {
+		if strings.Contains(detail, diagnostic) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestScratchCopyFailure(t *testing.T) {
+	for _, tc := range []struct {
+		detail string
+		want   bool
+	}{
+		{"error: object directory /tmp/scratch-demo/gone does not exist; check .git/objects/info/alternates", false},
+		{"error: object directory /tmp/gone does not exist", false},
+		{"checking whether the commits landed on origin failed: scratch directory check: stat /tmp/missing: no such file or directory", true},
+		{"creating the scratch copy of the objects: permission denied", true},
+		{"copying the repository's objects: permission denied", true},
+		{"no scratch directory", true},
+	} {
+		if got := scratchCopyFailure(tc.detail); got != tc.want {
+			t.Errorf("scratchCopyFailure(%q) = %v, want %v", tc.detail, got, tc.want)
 		}
 	}
 }
@@ -398,7 +434,7 @@ func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 	items := removalpass.QuestionItems(res.Scan, res.Findings)
 	found := false
 	for _, c := range items {
-		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "scratch") {
+		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "scratch directory check:") {
 			found = true
 		}
 	}

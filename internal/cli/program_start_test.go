@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // niwa's two start hooks mark a start of a session a program holds, each for
@@ -36,6 +40,7 @@ func TestStartHooksMarkAHeldSessionsStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	both := []launchreg.Place{launchreg.PlaceFolder, launchreg.PlaceLaunch}
+	var marks []string // every file the hooks should have left so far
 	for i, c := range []struct {
 		session, source string
 		noID, marked    bool
@@ -59,6 +64,19 @@ func TestStartHooksMarkAHeldSessionsStarts(t *testing.T) {
 			if err != nil || !slices.Equal(missing, want) {
 				t.Errorf("%s of %s: after %s the marks missing are %q, %v; want %q", c.source, c.session, hook, missing, err, want)
 			}
+			// A mark left by mistake can be under any name.
+			entries, err := os.ReadDir(filepath.Join(workspace.LaunchDir(f.root), launchreg.StartsDirName))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			var found []string
+			for _, e := range entries {
+				found = append(found, e.Name())
+			}
+			slices.Sort(marks)
+			if !slices.Equal(found, marks) {
+				t.Errorf("%s of %s: after %s the marks are %q, want %q", c.source, c.session, hook, found, marks)
+			}
 		}
 		said := runInstanceContextCmd(t, inst, instanceHookPayload{HookEventName: "SessionStart", SessionID: c.session, Cwd: inst, Source: c.source})
 		if strings.Contains(said, startID) {
@@ -66,6 +84,7 @@ func TestStartHooksMarkAHeldSessionsStarts(t *testing.T) {
 		}
 		if c.marked {
 			want = both[1:]
+			marks = append(marks, c.session+"."+startID+".folder")
 		}
 		check("the folder's hook")
 		var out bytes.Buffer
@@ -76,6 +95,7 @@ func TestStartHooksMarkAHeldSessionsStarts(t *testing.T) {
 		}
 		if c.marked {
 			want = nil
+			marks = append(marks, c.session+"."+startID+".launch")
 		}
 		check("the launch's hook")
 		if _, resumed := hookLedger(t, f.root, c.session); resumed != (i >= 1) && c.session == lifecycleNewID {

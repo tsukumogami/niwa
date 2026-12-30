@@ -46,8 +46,8 @@ type EndHoldOptions struct {
 //   - hold-unreadable: niwa can't read whether one has.
 //   - held-by-program: another program, or another copy, has the session.
 //   - not-instance-root: InstancePath isn't a path an instance can have.
-//   - request-invalid, session-id-invalid, inside-agent-session,
-//     caller-unplaced and failed.
+//   - request-invalid, session-id-invalid, inside-agent-session (as for
+//     PrepareInstance) and failed.
 //
 // Several goroutines may call it at once.
 func EndHold(ctx context.Context, opts EndHoldOptions) error {

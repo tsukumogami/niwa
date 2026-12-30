@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -186,7 +186,7 @@ func (r *dispatchRecords) keySession(key string) (id, reason string, err error) 
 // resolved.
 func (r *dispatchRecords) naming(instance string) (workspace.SessionMapping, bool, error) {
 	mappings, _ := r.list()
-	if m, ok := dispatchMappingNaming(mappings, instance); ok {
+	if m, ok := dispatchmode.Naming(mappings, instance); ok {
 		return m, true, nil
 	}
 	return workspace.SessionMapping{}, false, r.notFound("names the instance "+instance, "name this instance")
@@ -199,17 +199,6 @@ func (r *dispatchRecords) newest(instance string) (string, error) {
 		return id, nil
 	}
 	return "", r.notFound("names the instance "+instance, "name this instance")
-}
-
-// dispatchMappingNaming finds a dispatch-written session mapping whose
-// instance is instance, symlinks resolved.
-func dispatchMappingNaming(mappings []workspace.SessionMapping, instance string) (workspace.SessionMapping, bool) {
-	for _, m := range mappings {
-		if m.Origin == workspace.MappingOriginDispatch && removalpass.MappingNamesInstance(m, instance) {
-			return m, true
-		}
-	}
-	return workspace.SessionMapping{}, false
 }
 
 // callerRecords is where atRootIn looks a caller up. Its errors end the
