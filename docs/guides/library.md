@@ -298,9 +298,12 @@ covers the commits. Nothing is remembered between calls, so the next call asks
 GitHub again. After a `rate-limit`, wait before you ask about another instance.
 `credentials` doesn't clear by waiting: the login has to be fixed first.
 
-A verdict says what was true when it was read. Hold the lock from before you
-ask until you have acted, or the answer can go stale. Without a lock the call
-still answers, and an instance another holder has locked gives
+A verdict says what was true when it was read. Hold the lock from before you ask
+until you have acted, or the answer can go stale. The lock doesn't stop a session
+or a process that starts in the instance while the call runs, and the call looks
+for those near its beginning, so it can miss one. To remove the instance, prefer
+to release the lock and run `niwa destroy`, which judges it again first. Without
+a lock the call still answers, and an instance another holder has locked gives
 `AnswerCouldNotCheck`. In a workspace with a `[session.over]` command, a call
 without a lock takes the lock itself while it judges, which can be minutes. A
 `LockInstance` or a second verdict of your own program finds it held until then.

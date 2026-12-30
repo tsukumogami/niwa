@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -171,10 +172,11 @@ func TestUnrecordedSession_AnEarlyAnswerStillCounts(t *testing.T) {
 	}
 }
 
-// What changes while the check lists Claude Code's sessions keeps the instance in a
-// pass and in a reset, whichever of the check's listings it is: no other reading is
-// left behind it that isn't taken again.
-func TestUnrecordedSession_WhatChangesDuringAnyListingIsReadInAPassAndAReset(t *testing.T) {
+// A process that starts, in a pass, or a worktree that is locked, in a reset, while the
+// check lists Claude Code's sessions keeps the instance. When nothing changes, the
+// instance goes and the check has listed the sessions once, so no later listing of its
+// own made either reading older.
+func TestUnrecordedSession_WhatChangesDuringItsOneListingIsReadInAPassAndAReset(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// make gives the change, what the refusal names of it, and the command, which
@@ -210,20 +212,61 @@ func TestUnrecordedSession_WhatChangesDuringAnyListingIsReadInAPassAndAReset(t *
 				}
 		}},
 	} {
-		for look := 1; look <= 3; look++ {
-			t.Run(fmt.Sprintf("%s, listing %d", tc.name, look), func(t *testing.T) {
-				change, want, run := tc.make(t)
-				changed := duringLook(t, look, change)
-				letGo, said := run()
-				switch {
-				case *changed && (letGo || !strings.Contains(said, want)):
-					t.Errorf("%q doesn't keep the instance (let go: %v): %s", want, letGo, said)
-				case !*changed && look == 1:
-					t.Errorf("the check listed no sessions: %s", said)
-				case !*changed && !letGo:
-					t.Errorf("nothing changed, and the instance stays: %s", said)
-				}
-			})
+		t.Run(tc.name, func(t *testing.T) {
+			change, want, run := tc.make(t)
+			changed := duringTheCheck(t, change)
+			if letGo, said := run(); !*changed || letGo || !strings.Contains(said, want) {
+				t.Errorf("listed: %v, let go: %v; want %q to keep the instance: %s", *changed, letGo, want, said)
+			}
+		})
+		t.Run(tc.name+", not this time", func(t *testing.T) {
+			_, _, run := tc.make(t)
+			once, twice := duringLook(t, 1, func() {}), duringLook(t, 2, func() {})
+			if letGo, said := run(); !*once || *twice || !letGo {
+				t.Errorf("listed: %v, a second time: %v, let go: %v; want one listing and the instance let go: %s", *once, *twice, letGo, said)
+			}
+		})
+	}
+}
+
+// A pass over two instances reads the processes again for the second one after the
+// check has listed the sessions for it: one that starts in it during that listing keeps
+// it, though the first instance has been judged and removed by then.
+func TestUnrecordedSession_AProcessThatStartsDuringTheSecondInstancesListingKeepsIt(t *testing.T) {
+	f := newPassFixture(t)
+	lockTestHome(t)
+	removed := realRemoval(t)
+	insts := []string{f.inst, makeReapInstance(t, f.root, "test-ws-second")}
+	mapEphemeral(t, f.root, secondSessionID, insts[1], true)
+	launchOnly(t, f.root, besideID, filepath.Base(insts[0]))
+	launchOnly(t, f.root, otherSID, filepath.Base(insts[1]))
+
+	var procs []removal.Process
+	prev := removalpass.ListProcessesFunc
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		return &removal.Listing{Procs: slices.Clone(procs)}
+	}
+	var second string
+	changed := duringLook(t, 2, func() {
+		for _, inst := range insts {
+			if exists(inst) {
+				second = inst
+				procs = append(procs, removal.Process{PID: 4242, PPID: 1, Cwd: inst})
+			}
 		}
+	})
+	again := duringLook(t, 3, func() {})
+
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := fmt.Sprintf("%+v", res.Outcomes)
+	if !*changed || *again || len(procs) != 1 {
+		t.Fatalf("listed for a second instance: %v, a third time: %v, instances there at the second listing: %d; want true, false and 1: %s", *changed, *again, len(procs), said)
+	}
+	if !exists(second) || len(*removed) != 1 || !strings.Contains(said, "process 4242") {
+		t.Errorf("the second instance is there: %v, removed: %v; want it kept for process 4242: %s", exists(second), *removed, said)
 	}
 }
