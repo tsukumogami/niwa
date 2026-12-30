@@ -45,8 +45,9 @@ type Launch struct {
 	Settings string
 	// PermissionMode is also in Args. Empty: Claude Code's own default.
 	PermissionMode string
-	// PermissionModeFrom is what set PermissionMode: request, machine or
-	// workspace. It's empty when nothing did.
+	// PermissionModeFrom is what set PermissionMode: request, machine, workspace
+	// or dispatcher, as in PreparedInstance. It's empty when nothing did. A later
+	// release may add a value, so show one you don't know as it is.
 	PermissionModeFrom string
 	// Model is also in Args. Empty: Claude Code's own default.
 	Model string
@@ -58,7 +59,8 @@ type Launch struct {
 	// NIWA_START_ID.
 	StartID string
 	// Warnings are what this launch does without that a niwa dispatch's could
-	// have. No variable's value is in one.
+	// have, and, when PermissionModeFrom is dispatcher, why the mode isn't the
+	// one the settings give. No variable's value is in one.
 	Warnings []string
 
 	// composed is what ConfirmHooks needs. It stays the last field: String cuts it
@@ -325,6 +327,9 @@ func planLaunch(i *PreparedInstance, opts PrepareOptions, of workedOut) *launchi
 		modeFrom: i.PermissionModeFrom,
 	}
 	warn := func(s string) { p.warnings = append(p.warnings, s) }
+	if of.narrowed != "" {
+		warn(of.narrowed)
+	}
 	if on := of.global.Global.AcceptSessionMessagesOnDispatch; on != nil && *on {
 		warn("the machine's accept_session_messages_on_dispatch isn't applied: a program's session can't accept other sessions' messages yet")
 	}
@@ -392,4 +397,5 @@ type workedOut struct {
 	global                *config.GlobalConfig
 	state                 *workspace.InstanceState
 	plugins               []string
+	narrowed              string // why the mode isn't the settings', empty when it is
 }

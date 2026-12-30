@@ -105,8 +105,8 @@ func (e *VariableError) Error() string {
 // PermissionModeError refuses a session's permission mode. Its reason is
 // permission-mode-unsupported or permission-mode-too-loose.
 type PermissionModeError struct {
-	// Allowed is the modes a request may name in this workspace, strictest
-	// first. It's empty when there are none.
+	// Allowed is the modes a request may name instead, strictest first. It's
+	// empty when there are none.
 	Allowed []string
 
 	detail string

@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"strconv"
 	"strings"
 
@@ -12,10 +10,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/modecap"
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The permission mode cap: a dispatched worker's permission mode is always
@@ -23,7 +20,7 @@ import (
 // level and grant caps and names its dispatchers the same way (callerCap),
 // but it reads the mode from each dispatch's launch record, which is where
 // niwa writes the mode a worker was last launched with. The mode the session
-// was last seen in is compared beside it (running_mode.go).
+// was last seen in is compared beside it (internal/dispatchmode).
 //
 // A mode that a flag asked for is refused, before anything is created: the
 // caller named it, so launching with another would ignore what it said. A
@@ -31,95 +28,32 @@ import (
 // so: nobody typed it, and refusing would stop every dispatch on a machine
 // whose setting is wider than one session's mode.
 //
-// Which modes are within which is internal/modecap's to say. This file finds
-// the dispatchers, decides which have no known mode, and words what is printed.
+// Which modes are within which is internal/modecap's to say, and what mode a
+// dispatch runs in internal/dispatchmode's, which niwa's library asks too. This
+// file finds the dispatchers and words what is printed.
 
-// dispatcherMode is the permission mode of one dispatcher this dispatch is
-// held to.
-type dispatcherMode struct {
-	// dispatchID is the dispatch whose launch record gave the mode, "" for a
-	// calling session niwa can't name and for an instance's dispatch it can't.
-	dispatchID string
-	// madeInstance tells those two apart: it is set for the instance's.
-	madeInstance bool
-	// mode is the mode it was last launched with, "" when none was passed.
-	mode string
-	// unknown is why niwa has no mode for it, "" when it has one. It then
-	// counts as default (modecap.Dispatcher).
-	unknown string
-	// running is what niwa knows of the mode the session is in now.
-	running runningMode
-}
+// modeCap is every dispatcher a dispatch's permission mode is held to
+// (dispatchmode.Held), for what niwa dispatch refuses and prints.
+type modeCap dispatchmode.Held
 
-// describe names the dispatcher and its mode for a message.
-func (d dispatcherMode) describe() string {
-	who := "the calling session"
-	switch {
-	case d.dispatchID != "":
-		who = "dispatch " + d.dispatchID
-	case d.madeInstance:
-		who = "the dispatch that made the instance"
-	}
-	if d.running.tellsMore(d.mode) {
-		return d.describeRunning(who)
-	}
-	switch {
-	case d.unknown != "":
-		return fmt.Sprintf("%s has no permission mode on record (%s), so it counts as %s", who, d.unknown, modecap.Default)
-	case d.mode == "":
-		return fmt.Sprintf("%s was launched with no permission mode, which counts as %s", who, modecap.Default)
-	}
-	return fmt.Sprintf("%s runs in %s", who, d.mode)
-}
-
-// modeCap is every dispatcher a dispatch's permission mode is held to. The
-// zero value, or nil, is a dispatch with none, which nothing here changes.
-type modeCap struct {
-	dispatchers []dispatcherMode
-	// unplaced is why niwa can't say who started the calling session, when
-	// nothing about it points to a dispatch. It limits nothing.
-	unplaced string
-	// own is the mode the calling session was last seen in, when its id is
-	// no dispatcher's, or only why niwa knows none (readRunning).
-	own runningMode
-}
-
-// modes is what the rule compares: the mode each dispatcher was launched in,
-// the one it was last seen in and the calling session's own, without the text
-// about them.
-func (c *modeCap) modes() []modecap.Dispatcher {
-	if c == nil {
-		return nil
-	}
-	var out []modecap.Dispatcher
-	for _, d := range c.dispatchers {
-		out = append(out, d.launched())
-		out = append(out, d.running.compared()...)
-	}
-	return append(out, c.own.compared()...)
-}
-
-// permits reports whether every dispatcher's mode has mode within it.
-func (c *modeCap) permits(mode string) bool {
-	return modecap.Permits(c.modes(), mode)
-}
+func (c *modeCap) asHeld() *dispatchmode.Held { return (*dispatchmode.Held)(c) }
 
 // why names every mode the rule compares, and what a person can do about it.
 // A session can't widen its own mode, so each way out is a person's.
 func (c *modeCap) why(wanted string) string {
 	var modes []string
 	unknown := false
-	for _, d := range c.dispatchers {
+	for _, d := range c.Dispatchers {
 		// d is a copy, so this changes only what is said. The calling session
 		// may be this dispatcher's, whose old id's mode is then out of date.
-		if c.own.seen != "" && d.running.seen != "" && d.running.unsure == "" {
-			d.running.unsure = "the calling session runs under another id"
+		if c.Own.Seen != "" && d.Running.Seen != "" && d.Running.Unsure == "" {
+			d.Running.Unsure = "the calling session runs under another id"
 		}
-		modes = append(modes, d.describe())
-		unknown = unknown || d.unknown != ""
+		modes = append(modes, d.Describe())
+		unknown = unknown || d.Unknown != ""
 	}
-	if c.own != (runningMode{}) {
-		modes = append(modes, c.own.describeOwn())
+	if c.Own != (dispatchmode.Running{}) {
+		modes = append(modes, describeOwn(c.Own))
 	}
 	terminal := "run this dispatch from a terminal outside any agent session, at the workspace root"
 	if wanted != "" {
@@ -138,17 +72,17 @@ func (c *modeCap) why(wanted string) string {
 // can't compare with one, unless every mode the rule compares is
 // bypassPermissions. It runs before anything is created.
 func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.LaunchFlags) error {
-	if c == nil || len(c.dispatchers) == 0 {
+	if c == nil || len(c.Dispatchers) == 0 {
 		return nil
 	}
 	if !authcheck.TakesClaudeModes(flags) {
-		if c.permits(modecap.Bypass) {
+		if c.asHeld().Permits(modecap.Bypass) {
 			return nil
 		}
 		return refuse("only a dispatcher in %s can start a %s worker, since niwa can't compare that agent's sandbox with a permission mode: %s",
 			modecap.Bypass, ag, c.why(""))
 	}
-	if explicit == "" || c.permits(explicit) {
+	if explicit == "" || c.asHeld().Permits(explicit) {
 		return nil
 	}
 	return refuse("--permission-mode %s isn't within the dispatcher's own permission mode, and a worker's never goes past it: %s",
@@ -168,26 +102,23 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 // the mode last seen is why.
 // When no limit applies because niwa can't place the caller, one line says so.
 func (c *modeCap) narrow(warn io.Writer, mode string, source launchplan.PermissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, launchplan.PermissionSource) {
-	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
-		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
+	if c != nil && c.Unplaced != "" && len(c.Dispatchers) == 0 {
+		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.Unplaced)
 	}
 	if c == nil || !authcheck.TakesClaudeModes(flags) {
 		c.noteRunningUnknown(warn)
 		return mode, source
 	}
-	if mode == "" && c.permits(mode) && c.launchedInBypass() && !c.permits(modecap.Bypass) {
+	if mode == "" && c.asHeld().Permits(mode) && c.asHeld().LaunchedInBypass() && !c.asHeld().Permits(modecap.Bypass) {
 		fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, though no permission mode is set for it, because a worker's mode is held within its dispatcher's: %s\n",
 			modecap.Default, c.why(""))
 		return modecap.Default, source
 	}
-	if c.permits(mode) {
+	if c.asHeld().Permits(mode) {
 		c.noteRunningUnknown(warn)
-		if mode == "" && !c.permits(modecap.Bypass) {
-			return modecap.Default, source
-		}
-		return mode, source
+		return c.asHeld().Hold(mode), source
 	}
-	capped := modecap.Widest(c.modes())
+	capped := c.asHeld().Hold(mode)
 	from := fmt.Sprintf("not in %s, which a worker with no permission mode set starts in", modecap.Default)
 	switch source {
 	case launchplan.PermissionSourceFlag:
@@ -228,58 +159,21 @@ func dispatcherModes(records *dispatchRecords, caller callerSession, cap, anchor
 		return nil
 	}
 	c := &modeCap{}
-	switch {
-	case anchored == nil:
-	case anchored.DispatchID == "":
-		// The record naming the instance holds no dispatch id.
-		c.dispatchers = append(c.dispatchers, dispatcherMode{madeInstance: true, unknown: "niwa can't tell which dispatch made the instance this runs in"})
-	default:
-		c.dispatchers = append(c.dispatchers, launchedMode(records.root, anchored.DispatchID))
+	if anchored != nil {
+		c.Dispatchers = append(c.Dispatchers, dispatchmode.Made(records.root, anchored.DispatchID))
 	}
 	switch {
 	case cap.Stripped == "":
 		if anchored == nil || cap.DispatchID != anchored.DispatchID {
-			c.dispatchers = append(c.dispatchers, launchedMode(records.root, cap.DispatchID))
+			c.Dispatchers = append(c.Dispatchers, dispatchmode.Launched(records.root, cap.DispatchID))
 		}
 	default:
 		origin := placeUnkeyedCaller(records, caller)
-		c.unplaced = origin.unplaced
+		c.Unplaced = origin.unplaced
 		if origin.unknown != "" {
-			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})
+			c.Dispatchers = append(c.Dispatchers, dispatchmode.Dispatcher{Unknown: origin.unknown})
 		}
 	}
-	c.readRunning(records, caller)
+	c.asHeld().ReadRunning(records.root, records.lookup, modeSessionID(caller))
 	return c
-}
-
-// launchedMode reads the mode dispatchID's worker was last launched with, by
-// the checks resume and `niwa authority check` read it with. A mode the
-// worker's person switched to inside the session is readRunning's to find.
-func launchedMode(root, dispatchID string) dispatcherMode {
-	d := dispatcherMode{dispatchID: dispatchID}
-	if err := workspace.CheckLaunchStore(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		d.unknown = "the workspace's launch records can't be read"
-		return d
-	}
-	rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID)
-	if err != nil {
-		d.unknown = "its launch record is missing or fails its checks"
-		return d
-	}
-	ag, err := agent.ParseAgent(rec.Agent)
-	if err != nil {
-		d.unknown = "its launch record names an agent niwa doesn't know"
-		return d
-	}
-	if spec, ok := enginebase.DispatchLaunchSpec(ag); !ok || !authcheck.TakesClaudeModes(spec.Flags) {
-		d.unknown = fmt.Sprintf("it is a %s session, which has no permission mode", ag)
-		return d
-	}
-	perm := authcheck.RecordLaunchPermission(rec)
-	if !perm.Found {
-		d.unknown = "its launch record holds a mode its agent doesn't have"
-		return d
-	}
-	d.mode = perm.Mode
-	return d
 }

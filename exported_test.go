@@ -4,17 +4,27 @@ import (
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
 
+// Checkout is the folder the tests start in, which holds this package's source.
+var Checkout = func() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	return dir
+}()
+
 // ExportedCalls names the functions this package exports, methods left out,
 // sorted.
 func ExportedCalls(t *testing.T) []string {
 	t.Helper()
-	paths, err := filepath.Glob("*.go")
+	paths, err := filepath.Glob(filepath.Join(Checkout, "*.go"))
 	must(t, err)
 	var names []string
 	for _, p := range paths {

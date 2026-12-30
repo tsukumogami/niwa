@@ -30,8 +30,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// prepareHere is a fixture this process can call the library on: its
-// environment is the fixture's until the test ends, and no agent is above it.
+// prepareHere is a fixture this process can call the library on: until the
+// test ends its environment is the fixture's, no agent is above it, and it runs
+// in the fixture's folder, since the checkout can be in an instance of niwa's.
 func prepareHere(t *testing.T) (*launchFixture, niwa.PrepareOptions) {
 	t.Helper()
 	return prepareKind(t, recordedKind{name: "skips"})
@@ -41,6 +42,7 @@ func prepareHere(t *testing.T) (*launchFixture, niwa.PrepareOptions) {
 func prepareKind(t *testing.T, kind recordedKind) (*launchFixture, niwa.PrepareOptions) {
 	t.Helper()
 	w := newLaunchFixture(t, buildNiwa(t), buildStandIn(t), kind)
+	t.Chdir(w.base)
 	before := os.Environ()
 	set := func(env []string) {
 		os.Clearenv()
@@ -338,7 +340,7 @@ func reasonOf(t *testing.T, err error) string {
 // sorted.
 func documentedReasons(t *testing.T) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "prepare.go", nil, parser.ParseComments|parser.SkipObjectResolution)
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(niwa.Checkout, "prepare.go"), nil, parser.ParseComments|parser.SkipObjectResolution)
 	must(t, err)
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "PrepareInstance" {

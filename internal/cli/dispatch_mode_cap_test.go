@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/dispatchmode"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/modecap"
@@ -241,8 +242,8 @@ func TestDispatchModeCap_FlagWithinBeatsWiderSetting(t *testing.T) {
 }
 
 // heldUnder is the widest mode a worker under d alone gets.
-func heldUnder(d dispatcherMode) string {
-	return modecap.Widest((&modeCap{dispatchers: []dispatcherMode{d}}).modes())
+func heldUnder(d dispatchmode.Dispatcher) string {
+	return modecap.Widest((&modeCap{Dispatchers: []dispatchmode.Dispatcher{d}}).asHeld().Modes())
 }
 
 // A launch record that fails its checks is no record, whatever mode it holds.
@@ -277,11 +278,11 @@ func TestDispatchModeCap_FailingRecordIsUnknown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root, _ := authorityWorkspace(t, r8aExample, "")
 			recordLaunchMode(t, root, parentDispatchID, "bypassPermissions")
-			if d := launchedMode(root, parentDispatchID); heldUnder(d) != "bypassPermissions" {
+			if d := dispatchmode.Launched(root, parentDispatchID); heldUnder(d) != "bypassPermissions" {
 				t.Fatalf("the intact record reads as %+v", d)
 			}
 			damage(t, root)
-			if d := launchedMode(root, parentDispatchID); d.unknown == "" || heldUnder(d) != "default" {
+			if d := dispatchmode.Launched(root, parentDispatchID); d.Unknown == "" || heldUnder(d) != "default" {
 				t.Errorf("the damaged record reads as %+v", d)
 			}
 		})
@@ -375,7 +376,7 @@ func TestDispatchModeCap_CodexWorkerNeedsABypassDispatcher(t *testing.T) {
 			}
 			root, _ := authorityWorkspace(t, r8aExample, "")
 			recordLaunchMode(t, root, parentDispatchID, dispatcher)
-			c := &modeCap{dispatchers: []dispatcherMode{launchedMode(root, parentDispatchID)}}
+			c := &modeCap{Dispatchers: []dispatchmode.Dispatcher{dispatchmode.Launched(root, parentDispatchID)}}
 			err := c.refuseWider("", agent.AgentCodex, spec.Flags)
 			if dispatcher == "bypassPermissions" {
 				if err != nil {
@@ -413,7 +414,7 @@ func TestDispatchModeCap_CodexDispatcherIsUnknown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if d := launchedMode(root, parentDispatchID); d.unknown == "" || !strings.Contains(d.unknown, "codex") {
+	if d := dispatchmode.Launched(root, parentDispatchID); d.Unknown == "" || !strings.Contains(d.Unknown, "codex") {
 		t.Errorf("a Codex dispatcher reads as %+v", d)
 	}
 }
@@ -423,7 +424,7 @@ func TestDispatchModeCap_CodexDispatcherIsUnknown(t *testing.T) {
 // what launchplan.DerivePermissionMode gives, untouched.
 func TestDispatchModeCap_UnchangedCommandLines(t *testing.T) {
 	flags := claudeLaunchSpec().Flags
-	for _, c := range []*modeCap{nil, {}, {dispatchers: []dispatcherMode{{dispatchID: parentDispatchID, mode: "bypassPermissions"}}}} {
+	for _, c := range []*modeCap{nil, {}, {Dispatchers: []dispatchmode.Dispatcher{{DispatchID: parentDispatchID, Mode: "bypassPermissions"}}}} {
 		for _, explicit := range append([]string{"", "notAMode"}, config.DispatchPermissionModes...) {
 			for _, host := range append([]string{""}, config.DispatchPermissionModes...) {
 				for _, posture := range []string{"", "ask", "bypass"} {
@@ -457,7 +458,7 @@ func TestDispatchModeCap_GrandchildIsHeldToo(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("the worker has no authority record: %v", err)
 	}
-	if d := launchedMode(child.root, rec.DispatchID); d.unknown != "" || d.mode != "auto" {
+	if d := dispatchmode.Launched(child.root, rec.DispatchID); d.Unknown != "" || d.Mode != "auto" {
 		t.Fatalf("the worker's launch record reads as %+v, want auto", d)
 	}
 	resetParentFrom(t)
@@ -478,7 +479,7 @@ func TestDispatchModeCap_GrandchildIsHeldToo(t *testing.T) {
 func TestDispatchModeCap_DispatchLeavesItsDispatchersRecord(t *testing.T) {
 	for _, flag := range []string{"", "bypassPermissions", "plan"} {
 		got := dispatchUnder(t, "auto", "bypassPermissions", flag, true)
-		if d := launchedMode(got.root, parentDispatchID); d.mode != "auto" {
+		if d := dispatchmode.Launched(got.root, parentDispatchID); d.Mode != "auto" {
 			t.Errorf("after a dispatch with --permission-mode %q the dispatcher's record reads %+v", flag, d)
 		}
 	}

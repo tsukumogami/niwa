@@ -547,9 +547,11 @@ writes it to a file. A program's session can't have a level or a grant, so leave
 which model a category or the machine's setting stands for.
 
 `PermissionMode` is the mode the session will start in, and is empty for Claude
-Code's own default. `PermissionModeFrom` says what set it: `request`, `machine` or
-`workspace`. A request can name a stricter mode than the machine and the
-workspace settle on, and never a looser one.
+Code's own default. `PermissionModeFrom` says what set it: `request`, `machine`,
+`workspace` or `dispatcher`. A later release may add a value, so show one your
+program doesn't know as it is. A request can name a stricter mode than the machine
+and the workspace settle on, and never a looser one. In a dispatch's instance
+[that dispatch's mode](#a-program-inside-a-dispatchs-instance) limits it too.
 
 Next, [register the session](#holding-an-instance) and
 [compose its launch](#starting-the-session). A later removal can take an instance
@@ -561,14 +563,20 @@ niwa on the `PATH`.
 
 `Warnings` holds what a command would print to standard error and what only this
 call has to say, one text for each. A long name in one can be cut or taken for a
-secret and replaced; `Path` and `Name` have the instance's exactly. Two of them are
+secret and replaced; `Path` and `Name` have the instance's exactly. Some of them are
 about the session:
 
 - The folder is untrusted in Claude Code. A person has to trust it, or the
-  workspace has to set `trust_instances = true` under `[claude]`.
+  workspace has to set `trust_instances = true` under `[claude]`. `niwa dispatch`
+  refuses most such workspaces before it creates anything
+  ([when](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)).
 - The workspace's default dispatch profile isn't applied, because a program's
   session can't use one. Set `Request.NoProfile` to say that you know. It silences
   this warning and no other.
+- The permission mode isn't the one the settings give, because of the dispatch your
+  program runs under. Or niwa couldn't tell what that dispatch's mode is now, or
+  whether there is such a dispatch. See
+  [below](#a-program-inside-a-dispatchs-instance).
 
 A step in `StepFailures`, such as a setup script that failed, didn't stop the
 create. Show it to the person: the instance may lack what the script adds.
@@ -596,6 +604,73 @@ itself use your process's own, so the two can't differ:
 
 `claude` has to be in an absolute folder of the `PATH` in `Env`.
 
+### Whose call it is
+
+A call is the person's, with or without a terminal, unless an agent's session is
+found behind your program. That's the rule `niwa dispatch` takes its caller by, with
+one difference, below. `PrepareInstance`, `RegisterSession` and `EndHold` all follow
+it. A program started by a login item, a timer or a desktop works, and so does one
+below a process niwa can't read.
+
+An agent's session is found when `NIWA_CALLER_KEY` or a variable an agent sets for
+what it runs isn't empty in your program's environment. It's also found when a
+process above yours is an agent, or was started with `NIWA_CALLER_KEY` or a variable
+Claude Code sets, even an empty one. All three calls then give
+`inside-agent-session`, also when niwa can't tell which session it is.
+
+A `CLAUDE_CODE_SESSION_ID` left over from a session is enough for that. This is where
+`niwa dispatch` differs: at a terminal outside every instance, when it can read every
+process above it and none is a sign of an agent, it looks the id up. It holds the
+caller to the dispatched session the id names, or takes it as the person when the id
+names none. The library doesn't look the id up, so it refuses.
+
+### A program inside a dispatch's instance
+
+When your program's working folder is in a dispatch's instance, the session's
+permission mode is held to that dispatch's. This goes for every instance with a
+session niwa has a dispatch record for, a `niwa watch` review's among them. It also
+goes for an instance your program prepared itself, once its session is registered.
+
+niwa looks at the mode the dispatch was launched in and at the one its session was
+last seen in, as `niwa dispatch` does ([the rule](dispatch-permission-mode.md)).
+With no launch mode on record it takes `default`. A session a program registered has
+one once `ComposeLaunch` has recorded its launch, and that mode then counts. Until
+then it counts as `default`, whatever mode the program started it in. When niwa can't
+tell what mode the session is in now, it goes by what it has on record and warns. The
+folder decides, and not `WorkspaceRoot`, which can name another workspace.
+
+- With no `Request.PermissionMode` the session gets the loosest mode that is
+  allowed. When that isn't the one the machine and the workspace settle on,
+  `PermissionModeFrom` is `dispatcher` and a warning says why.
+- A looser mode in the request is refused, and `Allowed` holds what is left.
+- A dispatch launched in `auto` or `dontAsk`, or launched in `bypassPermissions` and
+  last seen in one of them, leaves only `plan`. A request has to name it, unless the
+  settings already give it. One launched in `auto` or `dontAsk` and last seen in any
+  other mode but `bypassPermissions` gives the session `plan` without a request.
+- When the machine's own `dispatch_permission_mode` is `auto` or `dontAsk`, a call
+  without a request is refused in any folder. With `auto` a request can still name
+  what is left; with `dontAsk` none can be used.
+
+A person can start your app from any terminal, one inside such an instance included,
+and the app keeps that folder. Then every session it prepares is held so. Have the app
+set its own working folder to one outside every instance when it starts, such as the
+person's home folder. When `PermissionModeFrom` is `dispatcher` all the same, show the
+person the warning: it names the instance and the mode. `ComposeLaunch` gives it
+again among the `Launch`'s own.
+
+When niwa can't find out the working folder, the call goes on without this limit and
+warns; `niwa dispatch` refuses there. The create can still fail: `git` can't clone
+from a folder that was removed. The call also goes on and warns when the instance has
+lost its authority record and niwa can't read every session record of the workspace.
+An authority record that is there and can't be used gives `failed`, before anything is
+created. When the workspace of that instance was left partway through a configuration
+refresh, the call gives `mid-refresh`, also when `WorkspaceRoot` names another one.
+
+`niwa dispatch` refuses in two more places where the library goes on, held to the
+dispatch's mode: in the instance of a session with no right to dispatch, as one made
+with `--no-dispatch` or one a program composed the launch of, and in a folder reached
+through a symbolic link into an instance.
+
 ### Why PrepareInstance refuses
 
 | Reason | What to do |
@@ -608,7 +683,6 @@ itself use your process's own, so the two can't differ:
 | `github-api-url-invalid` | Correct or unset `NIWA_GITHUB_API_URL` in your process |
 | `claude-not-found` | Install Claude Code, or put its folder in the `PATH` in `Env` |
 | `inside-agent-session` | Run your program outside an agent's session |
-| `caller-unplaced` | niwa couldn't tell whether an agent runs your program, and the message says why. Start your program another way, such as from a terminal of your own |
 | `folder-missing` | Correct `WorkspaceRoot`: nothing is there |
 | `not-workspace-root` | Name the folder that holds `.niwa/workspace.toml` |
 | `mid-refresh` | Run a niwa command in the workspace, which puts its configuration back, and call again |
@@ -619,7 +693,7 @@ itself use your process's own, so the two can't differ:
 | `global-config-invalid` | Correct niwa's own `config.toml` where the message says |
 | `disk-floor` | Free some room. The error is a `*LowDiskError` that says where, and how much is needed |
 | `permission-mode-unsupported` | Name a mode from the `Allowed` of the `*PermissionModeError`. When that is empty, change the machine's `dispatch_permission_mode` first |
-| `permission-mode-too-loose` | Name a mode from the `Allowed` of the `*PermissionModeError`, or none |
+| `permission-mode-too-loose` | Name a mode from the `Allowed` of the `*PermissionModeError`. Naming none works too, unless `auto` or `dontAsk` is what the settings or the dispatch your program runs under would give |
 | `failed` | Read the message: it is anything else, an ended context included. When a program niwa ran is what failed, the error is a `*StepError` |
 
 `errors.As` takes one of those types out of the error. For every reason but
@@ -754,7 +828,6 @@ holds that lock from `LockInstance`.
 | `request-invalid` | both | Correct the name in `Holder`: 1 to 64 ASCII letters, digits or any of `.`, `_` and `-` |
 | `session-id-invalid` | both | Give a lowercase UUID |
 | `inside-agent-session` | both | Run your program outside an agent's session |
-| `caller-unplaced` | both | niwa couldn't tell whether an agent runs your program. Start it another way, such as from a terminal of your own |
 | `instance-gone` | `RegisterSession` | Prepare another instance: this one isn't there, or another is at its path |
 | `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
 | `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one, or its launch was composed in another instance |
