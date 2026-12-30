@@ -789,9 +789,15 @@ if err != nil {
 if err := cmd.Start(); err != nil {
 	return err
 }
-if err := niwa.ConfirmHooks(ctx, l); err != nil {
+waiting, stop := context.WithCancel(ctx)
+ended := make(chan error, 1)
+go func() {
+	ended <- cmd.Wait()
+	stop() // a process that ended runs no more hooks
+}()
+if err := niwa.ConfirmHooks(waiting, l); err != nil {
 	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	<-ended
 	return err
 }
 var sent error
@@ -806,7 +812,8 @@ if l.FirstMessage != "" {
 		"parent_tool_use_id": nil,
 	})
 }
-return errors.Join(sent, in.Close(), cmd.Wait())
+_ = in.Close() // the end of the process closes it too
+return errors.Join(sent, <-ended)
 ```
 
 `ComposeLaunch` takes the `*Registration` your process got from `RegisterSession`,
@@ -889,8 +896,9 @@ its context ends.
 
 On any error, end the process and show the person the message. It says what is
 wrong and what to look at. When the process ends by itself before the call
-returns, cancel the call's context and show what the process printed, since the
-hooks may not be at fault.
+returns, cancel the call's context, as the example in
+[Starting the session](#starting-the-session) does, and show what the process
+printed, since the hooks may not be at fault.
 
 Neither a failed start nor an error from `ConfirmHooks` ends the hold. If your program
 won't start the session again, end the process and then call `EndHold`. Until the hold
