@@ -2088,7 +2088,9 @@ A `decided/` that holds no decision is an unfinished run's: decide removes it,
 with any export, and starts over. When koto can't list the decisions in
 `decided/`, or lists one it can't read, niwa can't tell what is recorded there.
 Decide then stops with `koto-failed`, and removes, stops and records nothing:
-fix the cause it names and run it again. The one exception is a copy that broke off before it reached the staged
+fix the cause it names and run it again. A damaged decision file has to be
+restored first; it's in the staged session's `ctx/koto/decisions/` in
+`decided/`. The one exception is a copy that broke off before it reached the staged
 session's state file. koto can't list that one either, but no decision can be
 in it, so decide starts over. It takes `decided/` for such a copy only when the
 state file is missing and the session's `ctx/koto/decisions/` is missing or
@@ -2117,8 +2119,10 @@ recorded the decision and stopped before marking the record. The pass then
 treats the draft as decided: it removes `live/`, keeps `decided/`, the record
 and the instance, and says to run `niwa watch decide <handle>` again, which
 finishes the run and reports `already-decided`, or `koto-failed` as above. When koto can't say, nothing
-is removed until a later pass can. That includes a copy that broke off, which
-stays until decide runs again.
+is removed until a later pass can. That includes a decision koto lists but
+can't read, where the pass names the decision and koto's reason, and a copy
+that broke off before the staged session's state file, which stays until decide
+runs again.
 
 A document staging that fails once its instance is provisioned (the
 workflow plugin refused, Claude Code refusing the launch, or any other step
@@ -2226,7 +2230,8 @@ has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
-decision. A discarded document stays staged in `documents.json`, so no later
+decision. When koto lists a decision it can't read, discard keeps the same and
+names the decision and koto's reason: fix that first. A discarded document stays staged in `documents.json`, so no later
 pass stages it again unless the document leaves Accepted and is accepted again
 in a new commit.
 

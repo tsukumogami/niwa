@@ -1220,6 +1220,8 @@ func decideCloneRel(root, inst, owner, repo string) (string, error) {
 // listedDecision is an accept decision koto lists for the staged session.
 type listedDecision struct {
 	ID, Outcome, Time string
+	// Unread is koto's reason when it can't read the decision's file.
+	Unread string
 }
 
 // parseListedDecisions reads koto decisions list's v1 document. One without a
@@ -1228,6 +1230,7 @@ func parseListedDecisions(out []byte) ([]listedDecision, bool) {
 	var doc struct {
 		Decisions *[]struct {
 			ID       string `json:"id"`
+			Detail   string `json:"detail"`
 			Decision struct {
 				ID      string `json:"id"`
 				Kind    string `json:"kind"`
@@ -1245,7 +1248,7 @@ func parseListedDecisions(out []byte) ([]listedDecision, bool) {
 		if id == "" {
 			id = e.ID
 		}
-		got = append(got, listedDecision{ID: id, Outcome: e.Decision.Outcome, Time: e.Decision.Time})
+		got = append(got, listedDecision{ID: id, Outcome: e.Decision.Outcome, Time: e.Decision.Time, Unread: e.Detail})
 	}
 	return got, true
 }
@@ -1335,15 +1338,23 @@ func readDecidedDecision(ctx context.Context, bin string, env kotoEnv, staged st
 	if len(got) == 0 {
 		return listedDecision{}, false, nil
 	}
-	if !kotoArgForm.MatchString(got[0].ID) {
-		return listedDecision{}, false, fmt.Errorf("koto decisions list named a decision id niwa can't use")
-	}
 	// koto lists a decision whose file it can't read with exit 0, whatever its
 	// kind, and without an outcome. Taking that for a discard would turn an
 	// accepted draft into a discarded one.
 	for _, l := range got {
-		if l.Outcome != "accepted" && l.Outcome != "rejected" {
-			return listedDecision{}, false, fmt.Errorf("koto decisions list names a decision without an outcome niwa knows, as it does for one it can't read")
+		known := l.Outcome == "accepted" || l.Outcome == "rejected"
+		usable := kotoArgForm.MatchString(l.ID)
+		switch {
+		case known && usable:
+		case !known && l.Unread != "" && usable:
+			return listedDecision{}, false, fmt.Errorf("koto can't read decision %s: %s", l.ID, watch.SanitizeErrorLine(l.Unread))
+		case !known && l.Unread != "":
+			// The whole decisions folder, say, which has no id.
+			return listedDecision{}, false, fmt.Errorf("koto can't read a decision: %s", watch.SanitizeErrorLine(l.Unread))
+		case !usable:
+			return listedDecision{}, false, fmt.Errorf("koto decisions list named a decision id niwa can't use")
+		default:
+			return listedDecision{}, false, fmt.Errorf("koto lists decision %s without an outcome niwa knows", l.ID)
 		}
 	}
 	return got[0], true, nil

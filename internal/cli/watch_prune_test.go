@@ -567,6 +567,31 @@ func TestPruneDocument_UnreadableDecidedKeepsEverything(t *testing.T) {
 	}
 }
 
+// unreadableDecisionList is what koto prints, with exit 0, when it can't read
+// the file of the one decision a store holds.
+const unreadableDecisionList = `{"decisions":[{"detail":"can't be opened as a regular file: Permission denied (os error 13)","id":"0000000004","reason":"integrity","session":"s","status":"unreadable"}],"session":"s","v":1}`
+
+// A decision koto lists but can't read isn't one the pass acts on: everything
+// stays, live/ too, and the line says which decision it is and why.
+func TestPruneDocument_ADecisionKotoCantReadKeepsEverything(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 accepted")
+	f.koto.outOn["decisions list"] = unreadableDecisionList
+
+	out := f.prunePass(t, false)
+	if !f.hasRecord(t) || pathGone(f.inst) || pathGone(f.store.Live) || pathGone(f.store.Decided()) || len(*destroyed) != 0 {
+		t.Errorf("the pass removed something (destroyed %v):\n%s", *destroyed, out)
+	}
+	want := "holds a decision can't be read (koto can't read decision 0000000004: can't be opened as a regular file: Permission denied (os error 13)); nothing is removed until it can"
+	if !strings.Contains(out, want) {
+		t.Errorf("the pass doesn't say %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "to finish it") {
+		t.Errorf("the pass says that decide can finish it:\n%s", out)
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

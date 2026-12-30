@@ -101,11 +101,14 @@ func TestDecideCantListTheDecisions(t *testing.T) {
 		"no list in the document": {func(k *fakeDecideKoto) { k.outOn["decisions list"] = `{"v":1}` }, "a document niwa can't read"},
 		// What koto prints, with exit 0, for a decision file it can't read.
 		"a decision koto can't read": {func(k *fakeDecideKoto) {
-			k.outOn["decisions list"] = `{"decisions":[{"detail":"body doesn't parse","id":"` + finishDecisionID + `","reason":"integrity","session":"s","status":"unreadable"}],"session":"s","v":1}`
-		}, "a decision without an outcome niwa knows"},
+			k.outOn["decisions list"] = `{"decisions":[{"detail":"can't be opened as a regular file: Permission denied\u001b[2J","id":"` + finishDecisionID + `","reason":"integrity","session":"s","status":"unreadable"}],"session":"s","v":1}`
+		}, "koto can't read decision " + finishDecisionID + ": can't be opened as a regular file: Permission denied[2J; nothing"},
+		"a decisions folder koto can't read": {func(k *fakeDecideKoto) {
+			k.outOn["decisions list"] = `{"decisions":[{"detail":"Permission denied","id":null,"reason":"integrity","session":"s","status":"unreadable"}],"session":"s","v":1}`
+		}, "koto can't read a decision: Permission denied"},
 		"one of two koto can't read": {func(k *fakeDecideKoto) {
 			k.outOn["decisions list"] = `{"v":1,"decisions":[{"id":"000000000001","decision":{"id":"000000000001","outcome":"accepted"}},{"id":"000000000002","status":"unreadable"}]}`
-		}, "a decision without an outcome niwa knows"},
+		}, "koto lists decision 000000000002 without an outcome niwa knows"},
 		"an unusable id": {func(k *fakeDecideKoto) {
 			k.outOn["decisions list"] = `{"v":1,"decisions":[{"id":"--x","decision":{"id":"--x","outcome":"accepted"}}]}`
 		}, "a decision id niwa can't use"},
