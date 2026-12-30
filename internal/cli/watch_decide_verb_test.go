@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -310,4 +311,153 @@ func TestDecideRefusesMoreThanOneDecision(t *testing.T) {
 			t.Errorf("decision = %+v, want it unchanged", dec)
 		}
 	})
+}
+
+// printedDecideCommand is the niwa command said gives to run again.
+func printedDecideCommand(t *testing.T, said string) []string {
+	t.Helper()
+	_, rest, found := strings.Cut(said, "; run ")
+	line, _, ended := strings.Cut(rest, " again to finish")
+	args := strings.Fields(line)
+	if !found || !ended || len(args) == 0 || args[0] != "niwa" {
+		t.Fatalf("no niwa command to run again in: %s", said)
+	}
+	return args[1:]
+}
+
+// runPrinted runs a printed command's arguments the way niwa reads them: it
+// finds the subcommand, parses its flags and checks its arguments. The root
+// command's own hooks don't run.
+func runPrinted(t *testing.T, args []string) error {
+	t.Helper()
+	cmd, rest, err := rootCmd.Find(args)
+	if err != nil || cmd != watchDecideCmd {
+		t.Fatalf("niwa %v runs %v (%v), want niwa watch decide", args, cmd.CommandPath(), err)
+	}
+	if err := cmd.ParseFlags(rest); err != nil {
+		t.Fatalf("niwa %v: %v", args, err)
+	}
+	if err := cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
+		t.Fatalf("niwa %v is refused: %v", args, err)
+	}
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetContext(context.Background())
+	defer func() {
+		cmd.SetOut(nil)
+		cmd.SetErr(nil)
+	}()
+	return cmd.RunE(cmd, cmd.Flags().Args())
+}
+
+// Where decide has recorded the decision but not finished, it prints the
+// command to run again. That command, as printed, finishes the decide.
+func TestDecideNamesTheVerbToRunAgain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads and writes a folder whatever its mode")
+	}
+	// atAnswer changes a folder's mode once the decision is recorded, and
+	// returns what puts it back.
+	atAnswer := func(t *testing.T, dir string, mode os.FileMode) func() {
+		run := decideRunKoto
+		decideRunKoto = func(ctx context.Context, bin string, env kotoEnv, args ...string) ([]byte, int, error) {
+			if kotoVerb(args) == "decisions answer" {
+				if err := os.Chmod(dir, mode); err != nil {
+					t.Error(err)
+				}
+			}
+			return run(ctx, bin, env, args...)
+		}
+		mend := func() {
+			decideRunKoto = run
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		return mend
+	}
+	for _, tc := range []struct {
+		name, says string
+		// breaks makes the step fail and returns what mends it.
+		breaks func(t *testing.T, f *watchDecideFixture) func()
+		// done reports whether the step is done.
+		done func(t *testing.T, f *watchDecideFixture) bool
+	}{
+		{
+			"the record can't be saved", "couldn't be marked",
+			func(t *testing.T, f *watchDecideFixture) func() {
+				return atAnswer(t, filepath.Join(f.root, ".niwa", "watch"), 0o500)
+			},
+			func(t *testing.T, f *watchDecideFixture) bool { return f.loadRec(t).Decided != nil },
+		},
+		{
+			"koto can't pin", "koto couldn't pin",
+			func(_ *testing.T, f *watchDecideFixture) func() {
+				f.koto.fail["session pin"] = 1
+				return func() {
+					delete(f.koto.fail, "session pin")
+					f.koto.calls = nil
+				}
+			},
+			func(_ *testing.T, f *watchDecideFixture) bool {
+				return f.koto.fail["session pin"] == 0 && len(f.koto.callsOf("session pin")) == 2
+			},
+		},
+		{
+			"live/ can't be sealed", "live/ couldn't be sealed",
+			func(t *testing.T, f *watchDecideFixture) func() {
+				return atAnswer(t, filepath.Join(f.store.Live, "sessions"), 0)
+			},
+			func(t *testing.T, f *watchDecideFixture) bool {
+				fi, err := os.Stat(f.store.Live)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fi.Mode().Perm() == 0o500
+			},
+		},
+	} {
+		for _, verb := range []string{"accept", "discard"} {
+			t.Run(tc.name+", "+verb, func(t *testing.T) {
+				f := setupDecide(t)
+				mend := tc.breaks(t, f)
+				_, said, err := runDecide(t, false, decideTestHandle, verb)
+				if err != nil {
+					said += err.Error()
+				}
+				if !strings.Contains(said, tc.says) {
+					t.Fatalf("decide said %q, want it to say %q", said, tc.says)
+				}
+				if tc.done(t, f) {
+					t.Fatalf("the step is done already")
+				}
+				mend()
+				if err := runPrinted(t, printedDecideCommand(t, said)); decideWord(err) != decideAlreadyDecided {
+					t.Fatalf("the printed command: err = %v, want already-decided", err)
+				}
+				if !tc.done(t, f) {
+					t.Errorf("the printed command didn't finish the step")
+				}
+				want := map[string]string{"accept": watch.DecisionAccepted, "discard": watch.DecisionDiscarded}[verb]
+				if dec := f.loadRec(t).Decided; dec == nil || dec.Outcome != want {
+					t.Errorf("decision = %+v, want %s", dec, want)
+				}
+			})
+		}
+	}
+}
+
+// The copy is checked as live/ is: an entry aimed at a question is refused.
+func TestCopyDecidedChecksTheCopy(t *testing.T) {
+	f := setupDecide(t)
+	writeDecideFile(t, filepath.Join(f.store.Live, "sessions", decideTestRaiser, "ctx", "koto", "aimed", "a1"), "{}")
+	d := &decideRun{ctx: context.Background(), rec: f.rec, store: f.store}
+	err := d.copyDecided(openQuestion{})
+	if decideWord(err) != decideStoreTampered || !strings.Contains(err.Error(), "checking deciding/") {
+		t.Fatalf("err = %v, want store-tampered from the check of deciding/", err)
+	}
+	if !pathGone(f.store.Decided()) {
+		t.Errorf("the copy took the name decided/")
+	}
 }

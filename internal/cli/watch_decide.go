@@ -403,7 +403,7 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 	// Step 10: the mark, then the pins and the seal.
 	d.rec.Decided = dec
 	if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
-		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
+		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s %s again to finish", dec.DecisionID, err, d.handle, d.verb)
 	}
 	d.pinAndSeal(dec.Raiser)
 	// This run stopped the session, so its settings file goes now. A run that
@@ -1564,7 +1564,7 @@ func (d *decideRun) pinAndSeal(raiser string) {
 			continue
 		}
 		if _, code, err := d.kotoIn(d.store.Decided(), "session", "pin", "--reason", reason, s); err != nil || code != 0 {
-			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s again to finish\n", s, kotoOutcome(code, err), d.handle)
+			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s %s again to finish\n", s, kotoOutcome(code, err), d.handle, d.verb)
 		}
 	}
 	// A live/ prune already removed (its decided/ held the decision) has
@@ -1573,7 +1573,7 @@ func (d *decideRun) pinAndSeal(raiser string) {
 		return
 	}
 	if err := watch.SealTree(d.store.Live); err != nil {
-		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s again to finish\n", err, d.handle)
+		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s %s again to finish\n", err, d.handle, d.verb)
 	}
 }
 
