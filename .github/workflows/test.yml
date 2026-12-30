@@ -545,11 +545,11 @@ jobs:
   # still exists; here a name that's gone only warns. Each shard checks before
   # its tests run that its two halves hold its part's tests exactly once.
   # scripts/ci/macos-beside-packages.txt names the packages that run beside a
-  # part or alone, and scripts/ci/macos-packages.sh reads it for all five shards:
-  # the fifth runs the ones named there to run alone, and then `go list ./...`
-  # minus internal/cli and minus every name there, so a package added later lands
-  # in that second run. unit-suite.sh checks that split on Linux too. Each shard
-  # prints what it ran out of the total. The
+  # part, alone or first, and scripts/ci/macos-packages.sh reads it for all five
+  # shards: the fifth runs the ones named there to run alone, and then the ones
+  # named to go first with `go list ./...` minus internal/cli and minus every name
+  # there, so a package added later lands in that second run. unit-suite.sh checks
+  # that split on Linux too. Each shard prints what it ran out of the total. The
   # release requires these jobs by name: rename or add one in
   # prepare-release.yml too. The number of parts is in this matrix, in both calls
   # of cli-shard.sh below (the part's and the halves') and in unit-suite.sh, and

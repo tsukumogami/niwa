@@ -562,6 +562,36 @@ expect "a package in neither run of the last macOS job fails before any test run
   'No test ran.$'
 
 setup
+beside "first example.com/niwa/internal/cliextra"
+suite
+expect "a package the last macOS job starts with counts once" 0 5 \
+  '^packages, macOS jobs: 2 \+ 1 \+ 2 = 5, each in exactly one part$'
+
+setup
+beside "first example.com/niwa/internal/cliextra" "2 example.com/niwa/internal/cliextra"
+suite
+expect "a package beside a part and on a first line fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$' \
+  '^  example.com/niwa/internal/cliextra$' \
+  'No test ran.$'
+
+setup
+beside "first example.com/niwa/internal/cliextra" "alone example.com/niwa/internal/cliextra"
+suite
+expect "a package alone and on a first line fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$' \
+  '^  example.com/niwa/internal/cliextra$' \
+  'No test ran.$'
+
+setup
+beside "first example.com/niwa/internal/gone"
+suite
+expect "a package on a first line that's gone fails before any test runs" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the full list lacks these:$' \
+  '^  example.com/niwa/internal/gone$' \
+  'No test ran.$'
+
+setup
 echo "2,3 example.com/niwa/internal/removal" > "$tree/scripts/ci/macos-beside-packages.txt"
 suite
 expect "no package to run alone fails before any test runs" 1 0 \

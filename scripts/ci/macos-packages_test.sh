@@ -2,10 +2,11 @@
 # macos-packages_test.sh -- checks scripts/ci/macos-packages.sh.
 #
 # Each part gets the packages its index names, "alone" the ones that word names,
-# and "other" the ones the file doesn't, a new one included. A name is printed as
-# the file gives it, so unit-suite.sh's check sees one that is there twice, gone,
-# or given a part that doesn't exist. A malformed line, a file that names nothing
-# or can't be read, and bad arguments exit 2.
+# and "other" the ones on "first" lines and then the ones the file doesn't name, a
+# new one included. A name is printed as the file gives it, so unit-suite.sh's
+# check sees one that is there twice, gone, or given a part that doesn't exist. A
+# malformed line, a file that names nothing or can't be read, and bad arguments
+# exit 2.
 #
 # Usage: scripts/ci/macos-packages_test.sh   (exit 0 when every case passes)
 
@@ -62,6 +63,14 @@ expect "a package named for a part and alone goes to both, second; a name that's
 printf '%s\n' "0 m/gate" "alnoe m/a" > "$work/beside"
 expect "a misspelled alone puts its package in no run, first" 0 "" alone "$work/list" "$work/beside"
 expect "a misspelled alone puts its package in no run, second" 0 "m/new m/removal m/z" other "$work/list" "$work/beside"
+
+printf '%s\n' "0 m/gate" "first m/z" "alone m/a" "first m/new" > "$work/beside"
+expect "other gets the first ones first, in the file's order" 0 "m/z m/new m/removal" other "$work/list" "$work/beside"
+expect "the first ones go to other only, not to alone" 0 m/a alone "$work/list" "$work/beside"
+expect "the first ones go to other only, not to a part" 0 m/gate beside 0 "$work/beside"
+printf '%s\n' "0 m/gate" "first m/gate" "first m/gone" "first m/z" "first m/z" > "$work/beside"
+expect "a first one that's named twice or gone is printed as the file gives it" 0 \
+  "m/gate m/gone m/z m/z m/a m/new m/removal" other "$work/list" "$work/beside"
 
 printf '%s\n' "0 m/gate" "2 m/gate" "4 m/z" "1 m/gone" > "$work/beside"
 expect "a package named twice goes to both parts, first" 0 m/gate beside 0 "$work/beside"

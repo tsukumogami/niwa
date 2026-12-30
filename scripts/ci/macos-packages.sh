@@ -9,13 +9,15 @@
 #   <index>         the internal/cli part the job runs, 0 to 3 (CLI_INDEX in
 #                   .github/workflows/test.yml)
 #   <package-list>  every package but internal/cli, one import path per line
-#   <beside-file>   "<index> <import path>" and "alone <import path>" lines
+#   <beside-file>   "<index> <import path>", "alone <import path>" and
+#                   "first <import path>" lines
 #                   (scripts/ci/macos-beside-packages.txt); "#" starts a comment
 #
 # "beside" prints the packages that run beside that part, or nothing when it
 # has none. The other two are for the job "other packages": "alone" prints the
-# ones it runs first, with nothing beside them, and "other" the packages of the
-# list that the file doesn't name, which it runs after that.
+# ones it runs first, with nothing beside them, and "other" the ones it runs after
+# that: those on "first" lines, then the packages of the list that the file
+# doesn't name. go test starts packages in the order it's given them.
 #
 # This doesn't check that the jobs hold every package once. unit-suite.sh does,
 # on Linux and before any test, with this script and the same file. So a name
@@ -48,7 +50,10 @@ case "$what" in
     index=alone
     list=$2
     ;;
-  other) list=$2 ;;
+  other)
+    index=first
+    list=$2
+    ;;
   *) usage ;;
 esac
 for f in "$list" "$beside"; do
@@ -68,13 +73,13 @@ BEGIN {
     sub(/[ \t]+$/, "", line)
     if (line == "") continue
     if (split(line, f, /[ \t]+/) != 2) {
-      print "::error::macos-packages.sh: line " lineno " of " beside " is not \"<index> <import path>\" or \"alone <import path>\"" > "/dev/stderr"
+      print "::error::macos-packages.sh: line " lineno " of " beside " is not \"<index> <import path>\", \"alone <import path>\" or \"first <import path>\"" > "/dev/stderr"
       bad = 1
       exit 2
     }
     named[f[2]] = 1
     names++
-    if (what != "other" && f[1] == k) print f[2]
+    if (f[1] == k) print f[2]
   }
   close(beside)
   if (!names) {
