@@ -948,7 +948,9 @@ Claude Code checks workspace trust before it resolves any hook source. In a
 directory where neither the directory itself nor anything above it is trusted,
 it runs none of the root hooks: no worktree integration, no guard, no context.
 It also won't start a background session there, so a `niwa dispatch` worker
-that's running at all is under a trusted directory.
+that's running at all is under a trusted directory. When dispatch can tell that
+Claude Code would refuse the worker, it
+[refuses before it creates an instance](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace).
 
 niwa doesn't change your trust records to work around this. Instead, after it
 writes the integration into a root, it reads Claude Code's user config
@@ -961,7 +963,8 @@ warning: /home/me/ws/rs is untrusted in Claude Code, so it won't run niwa's work
 The instance-root check runs on every create and apply of an instance; the
 workspace-root check runs on `niwa init` and on `niwa apply` from the workspace
 root. If the config can't be read or parsed, niwa says nothing rather than
-guess.
+guess. When `niwa dispatch` couldn't start a Claude Code worker there yet,
+`niwa init` says that too, with the command that trusts the root.
 
 There are two fixes. Trusting the workspace root in Claude Code covers it and
 every instance under it. Setting `trust_instances = true` has niwa mark each

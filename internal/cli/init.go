@@ -834,6 +834,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// it; re-running init without the flag installs it. Failure is non-fatal:
 	// the workspace is fully usable without the root config, and `niwa apply`
 	// from the root re-converges it.
+	var trustWarnings []string
 	if !initNoEphemeralSessions && rootConfigInstalls(mode) {
 		rootDelegation, delegationErr := rootWorktreeDelegation(result.Config, workspace.ProbeHarness(contextOrBackground(cmd.Context())))
 		if delegationErr != nil {
@@ -850,10 +851,19 @@ func runInit(cmd *cobra.Command, args []string) error {
 			// the user's home is the one Claude Code itself reads.
 			if home, err := os.UserHomeDir(); err == nil {
 				if w := workspace.RootTrustWarning(home, workspaceRoot); w != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+					trustWarnings = append(trustWarnings, w)
 				}
 			}
 		}
+	}
+	if rootConfigInstalls(mode) {
+		if note := initTrustNote(workspaceRoot); note != "" {
+			trustWarnings = append(trustWarnings, note)
+		}
+	}
+	// One line, since both are about the same missing trust.
+	if len(trustWarnings) > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", strings.Join(trustWarnings, ". "))
 	}
 
 	// Rebind confirmation warning (after success). Prominent on stderr

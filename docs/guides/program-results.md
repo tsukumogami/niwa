@@ -700,11 +700,14 @@ command line, so it gives `failed`. `--no-mcp-server` beside `--mcp-server`
 gives `usage` too. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
-`--skip-admission` launches anyway. An `--environment` document niwa can't
-read or use, a PATH or plugin directory in it that can't be used, and an
-`--environment` given for an agent that can't carry one give
-`environment-unusable`; so does, under `[claude] leave_user_config`, a
-launch plugin list that is missing or can't be trusted, a declared plugin it
+`--skip-admission` launches anyway. A workspace whose root Claude Code
+doesn't trust gives `workspace-untrusted` before an instance is created, unless
+`[claude] trust_instances` is on (see
+[instance trust](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)).
+An `--environment` document niwa can't read or use, a PATH or plugin directory
+in it that can't be used, and an `--environment` given for an agent that can't
+carry one give `environment-unusable`; so does, under `[claude] leave_user_config`,
+a launch plugin list that is missing or can't be trusted, a declared plugin it
 doesn't resolve, or a copy that can't be used. The `--environment`
 refusals come before anything is created; the launch plugin list ones come
 after the instance exists, and the rollback removes it. Every other refusal gives
@@ -2905,6 +2908,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
 | `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch, stop and wake nothing |
+| `workspace-untrusted` | dispatch | Claude Code trusts neither the workspace root nor a directory above it, and the workspace doesn't set `[claude] trust_instances`, so Claude Code would refuse the worker; no instance was created. The detail names the root and what a person runs to trust it |
 | `github-api-url-invalid` | dispatch, resume, workspace make, workspace retry | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so niwa won't send GitHub a request there; nothing was made or changed |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse, or it is past niwa's limits on size and nesting |

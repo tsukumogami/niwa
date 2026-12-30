@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -191,4 +192,42 @@ func HeadSHA(ctx context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("reading HEAD SHA: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// SyncOverlay brings the overlay provisioning would use for a new instance of
+// the workspace at workspaceRoot up to date, picking it as runPipeline's
+// overlay step does. A workspace with no recorded overlay may have one at the
+// address its source's name gives. When nothing can be cloned from there, the
+// workspace has no overlay, and that isn't an error.
+func SyncOverlay(ctx context.Context, workspaceRoot, configSourceURL string, fetcher FetchClient, reporter *Reporter) error {
+	state, err := LoadState(workspaceRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if state == nil {
+		state = &InstanceState{}
+	}
+	if state.NoOverlay {
+		return nil
+	}
+	url := state.OverlayURL
+	if url == "" {
+		convention, ok := config.DeriveOverlayURL(configSourceURL)
+		if configSourceURL == "" || !ok {
+			return nil
+		}
+		url = convention
+	}
+	dir, err := config.OverlayDir(url)
+	if err != nil {
+		if state.OverlayURL == "" {
+			return nil
+		}
+		return err
+	}
+	fresh, _, err := EnsureOverlaySnapshot(ctx, url, dir, fetcher, reporter)
+	if err != nil && fresh && state.OverlayURL == "" {
+		return nil
+	}
+	return err
 }
