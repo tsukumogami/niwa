@@ -1456,8 +1456,9 @@ func (d *decideRun) pinAndSeal(raiser string) {
 // finishes it as decider, one who passed the same caller check.
 //
 // A record that names its answer has no question left, so koto isn't asked for
-// one. One an older niwa marked without an answer gets the question and the
-// answer added when the question is still open, and keeps everything else.
+// one. One marked without an answer, as an older niwa did after a failed read,
+// gets the question and the answer added when the question is still open, and
+// keeps everything else.
 func (d *decideRun) finish(listed listedDecision) error {
 	decided := d.store.Decided()
 	raiser := ""
@@ -1489,6 +1490,8 @@ func (d *decideRun) finish(listed listedDecision) error {
 	if dec := d.rec.Decided; dec != nil && answerID != "" {
 		dec.Raiser, dec.QuestionIdentity, dec.AnswerID = raiser, q.Identity, answerID
 		if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
+			// No later run learns who asked, so the asker is pinned now.
+			d.pinAndSeal(raiser)
 			return fmt.Errorf("niwa watch decide: the question about the draft is answered (answer %s, decision %s), but the staged record couldn't be updated to name it: %w", answerID, listed.ID, err)
 		}
 	}
@@ -1548,7 +1551,7 @@ func (d *decideRun) stillOpen(decisionID, outcome string) (openQuestion, bool, e
 			cause = "koto decisions open printed a document niwa can't read"
 		}
 	}
-	return openQuestion{}, false, refuseDecide(decideKotoFailed, "decision %s, %s, stands, but the question about the draft may still be open: %s; run niwa watch decide %s again to try once more", decisionID, outcome, cause, d.handle)
+	return openQuestion{}, false, refuseDecide(decideKotoFailed, "decision %s, %s, stands, but the question about the draft may still be open: %s; run niwa watch decide %s %s again to try once more", decisionID, outcome, cause, d.handle, d.verb)
 }
 
 // report prints the recorded decision.

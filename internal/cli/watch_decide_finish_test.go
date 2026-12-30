@@ -59,14 +59,15 @@ func (f *watchDecideFixture) assertUnfinished(t *testing.T) {
 	}
 }
 
-// assertSealedAndPinned checks the last steps of a finished decide.
-func (f *watchDecideFixture) assertSealedAndPinned(t *testing.T) {
+// assertSealedAndPinned checks the last steps of a finished decide: live/ is
+// sealed, and exactly the sessions in want are pinned.
+func (f *watchDecideFixture) assertSealedAndPinned(t *testing.T, want ...string) {
 	t.Helper()
 	var pinned []string
 	for _, c := range f.koto.callsOf("session pin") {
 		pinned = append(pinned, c.Args[len(c.Args)-1])
 	}
-	if got, want := strings.Join(pinned, " "), decideTestRaiser+" "+f.rec.StagedSession; got != want {
+	if got, want := strings.Join(pinned, " "), strings.Join(want, " "); got != want {
 		t.Errorf("pinned %q, want %q", got, want)
 	}
 	if fi, err := os.Stat(f.store.Live); err != nil || fi.Mode().Perm() != 0o500 {
@@ -113,7 +114,7 @@ func assertCantTell(t *testing.T, out string, err error, cause string) {
 		"decision " + finishDecisionID + ", accepted, stands",
 		"the question about the draft may still be open",
 		cause,
-		"run niwa watch decide " + decideTestHandle + " again to try once more",
+		"run niwa watch decide " + decideTestHandle + " accept again to try once more",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal doesn't say %q: %v", want, err)
@@ -154,7 +155,7 @@ func TestDecideFinishSaysWhenTheQuestionMayBeOpen(t *testing.T) {
 			if n := len(f.koto.callsOf("decisions record")); n != 0 {
 				t.Errorf("a new decision was recorded")
 			}
-			f.assertSealedAndPinned(t)
+			f.assertSealedAndPinned(t, decideTestRaiser, f.rec.StagedSession)
 		})
 	}
 }
@@ -176,6 +177,7 @@ func TestDecideFinishWithNoOpenQuestion(t *testing.T) {
 	if dec := f.loadRec(t).Decided; dec == nil || dec.DecisionID != finishDecisionID || dec.QuestionIdentity != "" || dec.AnswerID != "" {
 		t.Errorf("decision = %+v", dec)
 	}
+	f.assertSealedAndPinned(t, f.rec.StagedSession)
 }
 
 // A record an older niwa marked without its question.
@@ -190,7 +192,7 @@ func TestDecideFinishRepairsAMarkedRecordWithoutAnAnswer(t *testing.T) {
 		if dec := f.loadRec(t).Decided; dec == nil || *dec != want {
 			t.Errorf("decision = %+v, want %+v", dec, want)
 		}
-		f.assertSealedAndPinned(t)
+		f.assertSealedAndPinned(t, decideTestRaiser, f.rec.StagedSession)
 	})
 
 	for name, tc := range cantTellOpen("niwa-staged-" + decideTestHandle) {
@@ -220,13 +222,16 @@ func TestDecideFinishRepairsAMarkedRecordWithoutAnAnswer(t *testing.T) {
 		if dec := f.loadRec(t).Decided; dec == nil || *dec != want {
 			t.Errorf("decision = %+v, want it unchanged", dec)
 		}
+		f.assertSealedAndPinned(t, f.rec.StagedSession)
 	})
 
 	t.Run("the record can't be saved after the answer", func(t *testing.T) {
 		f := setupFinish(t)
 		want := f.markWithoutAnswer(t)
 		// A directory in the record's place, from the answer on, refuses the
-		// save whoever runs the test.
+		// save whoever runs the test. The stand-in can't read the record then, so
+		// it doesn't check the mark at a pin.
+		f.koto.f = nil
 		path := filepath.Join(f.root, ".niwa", "watch", decideTestHandle+".json")
 		kept := filepath.Join(t.TempDir(), "record.json")
 		run := decideRunKoto
@@ -250,6 +255,7 @@ func TestDecideFinishRepairsAMarkedRecordWithoutAnAnswer(t *testing.T) {
 			!strings.Contains(msg, "couldn't be updated") || strings.Contains(msg, "may still be open") {
 			t.Errorf("err = %v, want it to say the question is answered and only the record is behind", err)
 		}
+		f.assertSealedAndPinned(t, decideTestRaiser, f.rec.StagedSession)
 
 		// The next run finds no open question and leaves the record's fields
 		// empty.
@@ -271,6 +277,30 @@ func TestDecideFinishRepairsAMarkedRecordWithoutAnAnswer(t *testing.T) {
 	})
 }
 
+// A discard that is finished later is answered as a discard, whatever verb the
+// later run is given.
+func TestDecideFinishOfADiscard(t *testing.T) {
+	f := setupDecide(t)
+	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), finishDecisionID+" rejected")
+	f.koto.fail["decisions open"] = 4
+	_, _, err := runDecide(t, false, decideTestHandle, "discard")
+	if decideWord(err) != decideKotoFailed || !strings.Contains(err.Error(), "decision "+finishDecisionID+", discarded, stands") ||
+		!strings.Contains(err.Error(), "run niwa watch decide "+decideTestHandle+" discard again") {
+		t.Fatalf("err = %v, want koto-failed about a discard", err)
+	}
+	clear(f.koto.fail)
+	if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
+		t.Fatalf("second run: err = %v, want already-decided", err)
+	}
+	answers := f.koto.callsOf("decisions answer")
+	if len(answers) != 1 || argAfter(answers[0].Args, "--text") != watch.DecisionDiscarded {
+		t.Errorf("answers = %v, want one that says discarded", answers)
+	}
+	if dec := f.loadRec(t).Decided; dec == nil || dec.Outcome != watch.DecisionDiscarded || dec.KotoOutcome != "rejected" || dec.AnswerID == "" {
+		t.Errorf("decision = %+v, want an answered discard", dec)
+	}
+}
+
 func TestDecideFinishDoesntAskAboutAnAnsweredQuestion(t *testing.T) {
 	f := setupDecide(t)
 	if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
@@ -287,7 +317,7 @@ func TestDecideFinishDoesntAskAboutAnAnsweredQuestion(t *testing.T) {
 	if calls := f.koto.callsOf("decisions open"); len(calls) != 0 {
 		t.Errorf("koto was asked for open questions: %v", calls)
 	}
-	f.assertSealedAndPinned(t)
+	f.assertSealedAndPinned(t, decideTestRaiser, f.rec.StagedSession)
 	if dec := f.loadRec(t).Decided; dec == nil || *dec != first {
 		t.Errorf("the decision changed: %+v, was %+v", dec, first)
 	}

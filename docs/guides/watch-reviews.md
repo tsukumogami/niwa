@@ -2109,7 +2109,7 @@ as decide does, whether `decided/` holds a decision. One there means a decide
 recorded the decision and stopped before marking the record. The pass then
 treats the draft as decided: it removes `live/`, keeps `decided/`, the record
 and the instance, and says to run `niwa watch decide <handle>` again, which
-finishes the run and reports `already-decided`. When koto can't say, nothing
+finishes the run and reports `already-decided`, or `koto-failed` as above. When koto can't say, nothing
 is removed until a later pass can.
 
 A document staging that fails once its instance is provisioned (the

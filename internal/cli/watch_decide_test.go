@@ -835,6 +835,12 @@ func TestDecideNotWaiting(t *testing.T) {
 			if decideWord(err) != decideNotWaiting {
 				t.Fatalf("err = %v, want not-waiting", err)
 			}
+			switch name {
+			case "no question", "another addressee", "two questions", "unparsable output":
+				if !strings.Contains(err.Error(), "no open question is addressed to "+staged) {
+					t.Errorf("err = %v, want it to say that no question is open", err)
+				}
+			}
 			if name == "no question" && !strings.Contains(err.Error(), "it won't ask. In that case: "+discardDocumentAdvice(f.rec)) {
 				t.Errorf("the refusal doesn't say how to end a session that won't ask: %v", err)
 			}
