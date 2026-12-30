@@ -120,6 +120,9 @@ const (
 	// file that can hold a secret (SecretFileWrite), so its reason says not
 	// to print it whole.
 	ReasonSecretsFile = "secrets-file"
+	// ReasonServersFile marks a gate-write whose target is an .mcp.json, so its
+	// reason names the reads that print names only.
+	ReasonServersFile = "servers-file"
 )
 
 // Fixed reasons.
@@ -134,6 +137,14 @@ const (
 	// reasonSecretsWrite is reasonGateWrite for the other protected files that
 	// can hold a secret. They have no one form, so it names no command.
 	reasonSecretsWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; it can hold secrets, so don't print it whole: read only the key you need; to change it, ask a person to do it from a terminal"
+	// reasonServersWrite is reasonGateWrite for an .mcp.json, with the reads
+	// reasonServersRead names.
+	reasonServersWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; it can hold secrets; for the names in it, use jq keys <file> or jq '.mcpServers | keys' <file>; to change it, ask a person"
+	// reasonSettingsRead and reasonServersRead are for a read of a file that can
+	// hold a secret (SecretReads). They name the forms let through for it, and
+	// each is a whole command once <file> is filled in.
+	reasonSettingsRead = "secret-read: {path} can hold secrets, so the gate refuses a command or tool that prints it, in every session; use jq keys <file>, jq '.env | keys' <file>, or jq '.<key>' <file> for one plain key but env"
+	reasonServersRead  = "secret-read: {path} can hold secrets, so the gate refuses a command or tool that prints it, in every session; for the names in it, use jq keys <file> or jq '.mcpServers | keys' <file>"
 	reasonWakeWrite    = "gate-write: {path} is one of the wake pass's files (its switch, a wake record or the needed stamp); only niwa writes them, and no role lifts that; to see their state, run niwa wake status"
 	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
 	// Claude Code's session-env or sessions directory, under home's .claude,
@@ -195,6 +206,8 @@ const (
 	// reasonSettingsInterpreter is that reason for one of Claude Code's
 	// settings files, with reasonSettingsWrite's read.
 	reasonSettingsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; use jq keys <file>, then jq '.<key>' <file>, but not env; to change it, ask a person"
+	// reasonServersInterpreter is that reason for an .mcp.json.
+	reasonServersInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; use jq keys <file> or jq '.mcpServers | keys' <file>; to change it, ask a person"
 	// reasonSecretsInterpreter is that reason for the other protected files
 	// that can hold a secret.
 	reasonSecretsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; it can hold secrets, so read only the key you need; to change it, ask a person"

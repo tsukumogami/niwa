@@ -115,6 +115,7 @@ var catalog = map[shellops.Kind]catalogEntry{
 	shellops.RepoDelete:      {def: Deny, floor: Deny, denyOnly: true},
 	shellops.ForgeSettings:   {def: Deny, floor: Deny, denyOnly: true},
 	shellops.GateWrite:       {def: Deny, floor: Deny, denyOnly: true},
+	shellops.SecretRead:      {def: Deny, floor: Deny, denyOnly: true},
 }
 
 // ScriptDefault is the verdict a session niwa didn't dispatch gets for a run
@@ -141,7 +142,7 @@ func Default(k shellops.Kind) (Decision, bool) {
 }
 
 // Accepts reports whether the operation may be mapped to d. repo-delete,
-// forge-settings and gate-write accept only deny.
+// forge-settings, gate-write and secret-read accept only deny.
 func Accepts(k shellops.Kind, d Decision) bool {
 	e, ok := catalog[k]
 	if !ok {

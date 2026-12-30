@@ -74,6 +74,8 @@ func opGuard(op *shellops.Operation, p Policy) guard {
 			g.fixed = reasonUnlistedScript
 		}
 	case op.Kind == shellops.GateWrite:
+	case op.Kind == shellops.SecretRead:
+		g.fixed = withPath(secretReadReason(op), "")
 	default:
 		if d, ok := p.mapping(op.Kind); ok {
 			if a, isAuth := d.Authority(); isAuth {
@@ -231,12 +233,12 @@ func (g guard) grantWords(r reading) string {
 // Left out are the three reason...Liftable ones, which tell a person how to
 // set a role up: the record says recordWriteLiftable for all of them.
 var writeSentences = []string{
-	reasonGateWrite, reasonSettingsWrite, reasonSecretsWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
+	reasonGateWrite, reasonSettingsWrite, reasonSecretsWrite, reasonServersWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
 	reasonParallelConfig, reasonParallelUnplaced, reasonTakes, reasonTakesUnread, reasonTakesMany,
 	reasonTree, reasonTreeRepo, reasonTreeTied, reasonTreeInstance, reasonTreeMount, reasonTreeUnread,
 	reasonTreeMany, reasonTreeTime, reasonLinkUnread, reasonParallelName,
 	reasonLineDir, reasonLineBounds, reasonUnknownName, reasonNamesUnread, reasonGateWriteEncloses,
-	reasonGateWriteInterpreter, reasonSettingsInterpreter, reasonSecretsInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
+	reasonGateWriteInterpreter, reasonSettingsInterpreter, reasonSecretsInterpreter, reasonServersInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
 	reasonGateWriteTilde, reasonGateWriteSpace, reasonGateWriteFullPath, reasonGlobOver,
 }
 

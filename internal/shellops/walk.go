@@ -83,6 +83,8 @@ type classifier struct {
 	ops         []Operation
 	opSeen      map[string]bool
 	cmds        []Command
+	// reads are Result.Reads.
+	reads []Command
 	// captured counts the pipes' left sides, substitutions, compound
 	// commands with an output redirect and lists after a bare exec with
 	// one, that the walk is inside: a command's output there is read by the
@@ -392,6 +394,7 @@ func (c *classifier) result() Result {
 		Operations: c.ops,
 		Gone:       c.gone(),
 		Commands:   dedupeCommands(c.cmds),
+		Reads:      dedupeCommands(c.reads),
 		Writes: dedupe(withoutFate(c.writes), func(x WriteTarget) string {
 			// Removes is in the key: the same path removed by name and
 			// written through stays two targets.
@@ -2058,8 +2061,11 @@ func (c *classifier) walkRedirects(s *syntax.Stmt, sc *scope, depth int, via str
 				c.homeRedirect(r.Word, s, sc, depth, via)
 				c.pwdRedirect(r.Word, sc, depth, via)
 			}
-		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrIn:
-			// Here-documents, here-strings and input files: stmtStdin.
+		case syntax.RdrIn:
+			// What the file holds: stmtStdin.
+			c.readRedirect(r.Word, s, sc, depth, via)
+		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+			// Here-documents and here-strings: stmtStdin.
 		default:
 			c.unmodelled(sc, via)
 		}
@@ -2526,7 +2532,8 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	items = known
 	part := func(w WriteTarget) bool { return holds(w, findMatch) && (len(filled) > 0 || !whole(w, findMatch)) }
 	if c.tripped || len(items) == 0 || !namesVar("HOME", cmd) && !namesVar("PWD", cmd) && !slices.ContainsFunc(first.writes, part) &&
-		!slices.ContainsFunc(first.redirectGlobs, part) && !slices.ContainsFunc(first.cmds, globsMatch) {
+		!slices.ContainsFunc(first.redirectGlobs, part) && !slices.ContainsFunc(first.cmds, globsMatch) &&
+		!slices.ContainsFunc(slices.Concat(first.cmds, first.reads), func(x Command) bool { return readsMatch(x, findMatch) }) {
 		return !c.tripped
 	}
 	loops := c.loopDepth + 1
@@ -2608,6 +2615,7 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	all = all && (len(cmds) == 0 || len(literal) == len(items))
 	from := len(c.cmds)
 	c.fillGlobsAt(cmds, mark, literal)
+	c.fillReads(sub, mark, items)
 	for i := range c.cmds[from:] {
 		c.cmds[from+i].LoopItem = true
 	}

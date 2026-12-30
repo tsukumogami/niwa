@@ -49,7 +49,7 @@ func summary(r Result) string {
 }
 
 // all is the whole-catalog could-be set as summary renders it.
-const all = "?force-push,forge-settings,gate-write,issue-close,pr-close,pr-merge,protected-push,release-create,release-workflow,repo-delete,script,tag-push"
+const all = "?force-push,forge-settings,gate-write,issue-close,pr-close,pr-merge,protected-push,release-create,release-workflow,repo-delete,script,secret-read,tag-push"
 
 const ghAll = "?force-push,forge-settings,issue-close,pr-close,pr-merge,protected-push,release-create,release-workflow,repo-delete,tag-push"
 
