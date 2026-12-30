@@ -167,7 +167,7 @@ Feature: niwa trusts the instances it creates in Claude Code
     And the Claude config in HOME trusts the dispatch instance, recorded with mode "created"
 
   @critical
-  Scenario: dispatch refuses before it creates anything while the root is untrusted, and works once trust_instances is merged
+  Scenario: dispatch refuses before it creates an instance while the root is untrusted, and works once trust_instances is merged
     Given a clean niwa environment
     And a local git server is set up
     And the Claude Code configuration in HOME holds a hand-made trust entry, settings and a stale marketplace entry

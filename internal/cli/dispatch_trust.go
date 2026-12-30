@@ -31,8 +31,9 @@ const (
 	rootTrustUnknown rootTrust = iota
 	// rootTrustNoConfig: there is no configuration yet.
 	rootTrustNoConfig
-	// rootTrustElsewhere: none of them is trusted, but the root is inside a
-	// linked git worktree, where trust on the clone it belongs to may count.
+	// rootTrustElsewhere: neither the root nor a directory above it is trusted,
+	// but the root is inside a linked git worktree, where trust on the clone it
+	// belongs to may count.
 	rootTrustElsewhere
 	// rootTrusted: the root or a directory above it is trusted. That covers an
 	// instance beneath it, except perhaps where the root is itself inside a git
@@ -84,8 +85,10 @@ func insideLinkedWorktree(dir string) bool {
 // checkWorkspaceTrust refuses a dispatch Claude Code would refuse at the
 // launch: its user configuration trusts neither the workspace root nor a
 // directory above it, and the workspace doesn't have niwa trust the instances
-// it makes. It only reads the user configuration, and where that is missing or
-// can't be read it lets the dispatch go on, since Claude Code then decides.
+// it makes. It only reads the user configuration. Where that is missing or
+// can't be read, or the root is in a linked git worktree, it lets the dispatch
+// go on, since Claude Code then decides. It does so too when the refresh below
+// returns an error, which provisioning then reports.
 //
 // cfg and overlay are the copies on disk. Provisioning refreshes both before
 // it reads trust_instances, so before refusing this does the same: a setting
@@ -128,7 +131,9 @@ var refreshTrustLayers = refreshedTrustLayers
 // refreshedTrustLayers brings the workspace's configuration and overlay up to
 // date the way provisioning is about to, and loads them.
 func refreshedTrustLayers(ctx context.Context, warn io.Writer, workspaceRoot string, cfg *config.ParseResult, gc *config.GlobalConfig) (authcheck.PolicyLayers, error) {
-	reporter := workspace.NewReporter(warn)
+	// No spinner: only a later log line would end one, and the next thing on
+	// the terminal may be the prompt.
+	reporter := workspace.NewReporterWithTTY(warn, false)
 	fetcher, err := newSourceFetcher(source.Source{})
 	if err != nil {
 		return authcheck.PolicyLayers{}, err
@@ -169,7 +174,7 @@ func leavesUserConfig(base *config.WorkspaceConfig, overlay *config.WorkspaceOve
 // trustRootRemedy is what a person does so Claude Code trusts root, and with
 // it every instance beneath it.
 func trustRootRemedy(root string) string {
-	return "A person has to trust the workspace root once: run `cd " + shellword.Token(root) + " && claude`, accept the trust prompt and leave Claude Code"
+	return "A person can trust the workspace root once: run `cd " + shellword.Token(root) + " && claude`, accept the trust prompt and leave Claude Code"
 }
 
 // withTrustRemedy adds to err, a failed launch, what to trust when Claude Code

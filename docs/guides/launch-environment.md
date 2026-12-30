@@ -337,13 +337,12 @@ the reason `workspace-untrusted` before it creates an instance (see
 When the user config is missing or can't be read, dispatch goes on, and if
 Claude Code refuses the launch, niwa removes the instance it created. Trust the
 workspace root once, by starting `claude` there and accepting the trust prompt.
-Outside a git repository Claude Code doesn't ask
-again beneath a directory you've trusted (see
-[instance trust](instance-trust.md)), and an instance root isn't a git
-repository, so that one answer covers every instance niwa creates under the
-root. niwa's warning that a directory is untrusted in Claude Code is the sign
-you haven't done it yet. It's printed at init, create and apply, and at a
-dispatch that goes on without a user config.
+Outside a git repository Claude Code doesn't ask again beneath a directory
+you've trusted (see [instance trust](instance-trust.md)), and an instance root
+isn't a git repository, so that one answer covers every instance niwa creates
+under the root. niwa's warning that a directory is untrusted in Claude Code is
+the sign you haven't done it yet. It's printed at init, create and apply, and at
+a dispatch that goes on although nothing from the root up is trusted.
 
 The workspace root's own settings document follows `workspace.toml` alone, as
 its other settings do. Set only in the overlay, the setting covers every

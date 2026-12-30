@@ -327,7 +327,7 @@ func TestWorkspaceRootTrust_AnotherLetterCase(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(typed); err != nil || workspace.CanonicalPath(typed) != root {
+	if _, err := os.Stat(typed); err != nil {
 		t.Skip("paths that differ in letter case are different paths here")
 	}
 	body := `{"projects":{"` + root + `":{"hasTrustDialogAccepted":true}}}`

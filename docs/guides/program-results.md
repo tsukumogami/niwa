@@ -704,10 +704,10 @@ disk under this machine's launch floor gives `disk-floor`, and
 doesn't trust gives `workspace-untrusted` before an instance is created, unless
 `[claude] trust_instances` is on (see
 [instance trust](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)).
-An `--environment` document niwa can't read or use, a PATH or plugin directory in it that can't be used, and an
-`--environment` given for an agent that can't carry one give
-`environment-unusable`; so does, under `[claude] leave_user_config`, a
-launch plugin list that is missing or can't be trusted, a declared plugin it
+An `--environment` document niwa can't read or use, a PATH or plugin directory
+in it that can't be used, and an `--environment` given for an agent that can't
+carry one give `environment-unusable`; so does, under `[claude] leave_user_config`,
+a launch plugin list that is missing or can't be trusted, a declared plugin it
 doesn't resolve, or a copy that can't be used. The `--environment`
 refusals come before anything is created; the launch plugin list ones come
 after the instance exists, and the rollback removes it. Every other refusal gives

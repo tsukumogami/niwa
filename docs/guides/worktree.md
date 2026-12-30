@@ -963,8 +963,8 @@ warning: /home/me/ws/rs is untrusted in Claude Code, so it won't run niwa's work
 The instance-root check runs on every create and apply of an instance; the
 workspace-root check runs on `niwa init` and on `niwa apply` from the workspace
 root. If the config can't be read or parsed, niwa says nothing rather than
-guess. On `niwa init`, the same line also says so when `niwa dispatch` couldn't
-start a Claude Code worker there yet, with the command that trusts the root.
+guess. When `niwa dispatch` couldn't start a Claude Code worker there yet,
+`niwa init` says that too, with the command that trusts the root.
 
 There are two fixes. Trusting the workspace root in Claude Code covers it and
 every instance under it. Setting `trust_instances = true` has niwa mark each
