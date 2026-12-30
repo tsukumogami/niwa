@@ -401,10 +401,10 @@ func globLiftRoot(w shellops.WriteTarget, env PathEnv) string {
 	}
 	pattern := w.Path
 	if !filepath.IsAbs(pattern) {
-		pattern = joinRaw(env.Cwd, pattern)
+		pattern = joinRaw(escapeGlob(env.Cwd), pattern)
 	}
 	pattern = filepath.Clean(pattern)
-	if globMayProtect(splitFold(pattern)) || !readPartClean(pattern, starBefore, env) {
+	if globMayProtect(splitFold(pattern)) || !readPartClean(pattern, pl.at, starBefore, env) {
 		return ""
 	}
 	return strings.Join(rel, "/")
@@ -456,18 +456,18 @@ func liftShape(p string) (ok, before bool) {
 	return true, before
 }
 
-// readPartClean expands pattern again, keeping what it reads, and reports
-// whether no entry read is a protected name (holdsName) or a symbolic link
-// to a path ProtectedWrite protects. A link elsewhere, such as an npm .bin
-// entry, is no hit: rm takes a link off by its name. With a ** before the
-// last name (starBefore), which is a * where bash's globstar is off and the
-// gate can't tell whether it is, a link directly in the directory the
-// pattern starts in is gone through, so each must lead to a directory below
-// that one.
-func readPartClean(pattern string, starBefore bool, env PathEnv) bool {
+// readPartClean expands pattern, which starts in the directory root, again,
+// keeping what it reads, and reports whether no entry read is a protected name
+// (holdsName) or a symbolic link to a path ProtectedWrite protects. A link
+// elsewhere, such as an npm .bin entry, is no hit: rm takes a link off by its
+// name. With a ** before the last name (starBefore), which is a * where bash's
+// globstar is off and the gate can't tell whether it is, a link directly in
+// root is gone through, so each must lead to a directory below root. A folder on
+// the way to root with a pattern character in its name is looked up in the
+// folder above it, whose entries then count too.
+func readPartClean(pattern, root string, starBefore bool, env PathEnv) bool {
 	g := newGlobReader()
 	expandGlobWith(pattern, g)
-	root := filepath.Clean(globBase(pattern))
 	for d, r := range g.read {
 		atRoot := starBefore && filepath.Clean(d) == root
 		for _, e := range r.list {

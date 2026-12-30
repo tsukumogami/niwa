@@ -104,8 +104,13 @@ const (
 	ReasonTreeTime     = "tree-time"
 	// ReasonLinkUnread marks a gate-write whose target has another name, where
 	// there are too many launch record copies to tell whether it is one of
-	// theirs (LinkUnread), so its reason doesn't say it is protected.
+	// theirs, or a folder of settings files that can't be listed
+	// (LinkUnread), so its reason doesn't say it is protected.
 	ReasonLinkUnread = "link-unread"
+	// ReasonSettingsUnread marks a gate-write that counts only for its
+	// settings file's name, while a .claude folder can't be listed
+	// (anchors.settingsUnread).
+	ReasonSettingsUnread = "settings-unread"
 	// ReasonSessionEnv marks a gate-write whose target is in Claude Code's
 	// session-env directory, so its reason names those scripts.
 	ReasonSessionEnv = "session-env"
@@ -149,7 +154,10 @@ const (
 	// nobody knows, which counts by its name alone.
 	reasonParallelUnplaced = "gate-write: {path} may be GNU parallel's configuration, which shapes later parallel runs: the gate can't tell its folder; nothing lifts that for a session; if it's another file, write its full path; if not, ask a person to change it"
 	// reasonLinkUnread is for a file with another name (ReasonLinkUnread).
-	reasonLinkUnread = "gate-write: {path} has another name (a hard link), and there are too many launch record copies to tell whether it is one of theirs; no role lifts that; write to a new file instead"
+	reasonLinkUnread = "gate-write: {path} has another name (a hard link), and niwa can't tell whether it is one of the launch record copies or a settings file; no role lifts that; write to a new file instead"
+	// reasonSettingsUnread is for a file with a settings file's name
+	// (ReasonSettingsUnread).
+	reasonSettingsUnread = "gate-write: {path} has the name of a settings file, and niwa can't list a .claude folder to see whether a link there leads to it; no role lifts that; ask a person to make that folder readable"
 	// reasonTakes, reasonTakesUnread and reasonTakesMany are for git clean with
 	// -x or -X and git stash with --all.
 	reasonTakes       = "gate-write: this git command removes ignored files too, and {path}, which the gate protects, is in what it covers; no role lifts that; for git clean, name only files or folders without it; for git stash, use -u, or commit"

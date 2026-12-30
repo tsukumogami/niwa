@@ -155,7 +155,7 @@ func TestRecordCopyWalkFailsClosed(t *testing.T) {
 	// Its refusal says what niwa couldn't tell, not that it is protected.
 	b := bound(authority.Autonomous, authority.PermissionModeNone)
 	v := decideHookLine("echo y > repo/linked.txt", "/bin/bash", inst, env, b)
-	wantVerdict(t, "a file with another name", v, VerdictDeny, "too many launch record copies to tell")
+	wantVerdict(t, "a file with another name", v, VerdictDeny, "can't tell whether it is one of the launch record copies or a settings file")
 	if strings.Contains(v.Reason, "the gate protects") {
 		t.Errorf("reason %q says the file is protected", v.Reason)
 	}

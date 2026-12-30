@@ -1545,6 +1545,18 @@ for any unresolved operation, a dispatched session is refused and one no
 dispatch started is asked. Parallel's `will-cite` marker and its working
 directories stay free.
 
+To know which files a settings file links to, or shares its contents with
+through a hard link, the gate lists the `.claude` folders of the instance and
+the workspace root and Claude Code's user directory. A folder that isn't there
+has no settings files. While one can't be listed, for example for its
+permissions, the gate can't tell, so it refuses two kinds of write that it
+otherwise lets through: one to a file with a second name (a hard link), with
+the reason `link-unread`, and, when it is the instance's or the workspace
+root's folder, one to any file with a settings file's name, such as
+`.vscode/settings.json`, with the reason `settings-unread`. A few refusals then
+still call such a path protected, although the gate only can't tell. Making the
+folder readable again ends both.
+
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
 them, so a session may write them. The directory itself, and everything else
@@ -2791,9 +2803,10 @@ the home directory is shown as `~`. Another variable's value shows only where
 the line itself gives it (`N=notes`), and a command's output never does.
 
 A reason says that a path is protected, or what a folder holds, only where the
-gate found it. Where it couldn't finish looking (a pattern with too many matches,
-a folder known only at run time, a hard link among too many record copies), it
-says what it couldn't tell and that the path may be protected.
+gate found it, but for a few refusals while a `.claude` folder can't be listed.
+Where it couldn't finish looking (a pattern with too many matches, a folder known
+only at run time, a hard link among too many record copies, a settings folder it
+can't list), it says what it couldn't tell and that the path may be protected.
 
 A character that doesn't print or shows as nothing, and a double quote, is
 shown as `?`. A path over 72 bytes keeps its first 20 and about its last 49,
