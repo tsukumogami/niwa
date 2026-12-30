@@ -282,6 +282,8 @@ func TestDamagedRecord_ForcedDestroyWarns(t *testing.T) {
 			t.Errorf("destroy --force warns about a record that can't be this instance's:\n%s", stderr)
 		}
 
+		// Last: with its instance gone, nothing places the damaged record any more,
+		// and it would be warned about for every other instance.
 		stderr = quietDestroyCmd()
 		if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
 			t.Fatalf("destroy --force: %v\n%s", err, stderr)

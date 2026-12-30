@@ -132,6 +132,7 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 				// item says so already, in a run that has a List.
 				unasked[dir] = true
 				if r.List == nil {
+					// Without one nothing else would keep the instance.
 					items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: UnreadMayName(mappings, unreadRecords, dir), Answer: clidoc.AnswerCouldNotCheck})
 				}
 				continue

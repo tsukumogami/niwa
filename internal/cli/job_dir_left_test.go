@@ -722,8 +722,9 @@ func TestDestroyWorkspaceAsksWhetherTheRecordIsStillNeeded(t *testing.T) {
 
 // damageLate has the record of session id gone, and back as a damaged one once
 // destroy --workspace has asked what keeps the workspace: before that, a damaged
-// one that may name an instance in it refuses the destroy.
-func damageLate(t *testing.T, root, id string) {
+// one that may name an instance in it refuses the destroy. then changes what else
+// is on disk at that point; nil changes nothing.
+func damageLate(t *testing.T, root, id string, then func()) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(workspace.SessionsDir(root), id+".json")); err != nil {
 		t.Fatal(err)
@@ -731,6 +732,9 @@ func damageLate(t *testing.T, root, id string) {
 	prev := destroyRemoveSchedule
 	destroyRemoveSchedule = func(context.Context, io.Writer, io.Writer, string) error {
 		writeTestFile(t, filepath.Join(workspace.SessionsDir(root), id+".json"), "{")
+		if then != nil {
+			then()
+		}
 		return nil
 	}
 	t.Cleanup(func() { destroyRemoveSchedule = prev })
@@ -773,12 +777,6 @@ func TestDestroyWorkspaceNamesTheJobDirectoryOfADamagedRecord(t *testing.T) {
 		}, "session record notes.json"},
 	} {
 		for _, instances := range []bool{true, false} {
-			if instances && (strings.Contains(tc.want, "is unknown") || strings.Contains(tc.want, "notes.json")) {
-				// The readable records' directories can't be looked for either,
-				// which stops the destroy before the damaged record matters. And a
-				// record is damaged late under the name it has.
-				continue
-			}
 			t.Run(fmt.Sprintf("%s, instances %v", tc.name, instances), func(t *testing.T) {
 				root, jobDir, fake := destroyVetSetup(t, false, instances, "")
 				fake.rows = nil
@@ -792,11 +790,11 @@ func TestDestroyWorkspaceNamesTheJobDirectoryOfADamagedRecord(t *testing.T) {
 					}
 				}
 				if instances {
-					damageLate(t, root, ownerSID)
+					damageLate(t, root, ownerSID, func() { tc.arrange(t, root, jobDir) })
 				} else {
 					writeTestFile(t, filepath.Join(workspace.SessionsDir(root), ownerSID+".json"), "{")
+					tc.arrange(t, root, jobDir)
 				}
-				tc.arrange(t, root, jobDir)
 				stderr := quietDestroyCmd()
 
 				if err := runDestroy(destroyCmd, nil); err != nil {
@@ -847,7 +845,7 @@ func TestDamagedRecordsWithoutAFileNameGetALine(t *testing.T) {
 func TestDestroyWorkspaceNamesADamagedRecordsDirectoryWhenItStopsPartWay(t *testing.T) {
 	root, jobDir, fake := destroyVetSetup(t, false, true, "testws")
 	fake.rows = nil
-	damageLate(t, root, ownerSID)
+	damageLate(t, root, ownerSID, nil)
 	mapNamedSession(t, root, resumedRunID, filepath.Join(root, "alpha"), "again")
 	mapNamedSession(t, root, otherMappedID, filepath.Join(root, "beta"), "two")
 	fake.rows = []removalpass.ClaudeSessionRow{{ID: resumedRunID[:8], SessionID: resumedRunID}}

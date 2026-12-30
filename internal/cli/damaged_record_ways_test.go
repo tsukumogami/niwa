@@ -251,8 +251,8 @@ func TestDamagedRecordWays_AnotherInstancesRecord(t *testing.T) {
 	})
 }
 
-// A path to no instance places nothing, so a repair that got it wrong can't let the
-// instance of a file still damaged go.
+// A path to no instance places nothing, so neither a repair that got it wrong nor
+// an instance renamed by hand lets the instance of a file still damaged go.
 func TestDamagedRecordWays_APathToNoInstance(t *testing.T) {
 	eachTwoSessions(t, func(t *testing.T, _ string, s twoSessions) {
 		writeTestFile(t, s.record(), fmt.Sprintf(`{"session_id":%q,"instance_path":%q,"ephemeral":"yes"}`, besideID, filepath.Join(s.root, "no-such-instance")))
