@@ -30,7 +30,10 @@ import (
 // A unit the rule lets go is still in use until it is gone, so the pass
 // decides first and removes after: every read that can keep the unit runs
 // before the first thing is removed, and once removal starts nothing but
-// the destructive steps' own guards can stop it. In order:
+// the destructive steps' own guards can stop it. A session started for the
+// unit that has no session record (UnrecordedSessionWhy) is looked for before
+// the rule judges the unit, and never again: that listing can take a while, and
+// not everything read before it is read once more. In order:
 //
 //  1. the gate: the workspace's [session.before_remove] command;
 //  2. the re-read: liveness again, a fresh process listing, and every
@@ -42,7 +45,8 @@ import (
 //     shared claude agents listing (taken once, for every unit). A listing
 //     that failed, or a mapped session the listing holds, keeps the unit:
 //     a session Claude Code lists still exists, stopped or running, and
-//     its instance goes only once the session is deleted. The reap removes
+//     its instance goes only once the session is deleted. What the look for a
+//     session without a record found keeps the unit here too. The reap removes
 //     no Claude session itself, except for a unit on its retire mark, whose
 //     stopped sessions it removes at step 9b, each vetted here first;
 //  4. the worktrees inside the instance, each linked worktree niwa's walk
@@ -444,6 +448,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		}
 		return out
 	}
+	var unrecorded KeepWhy
 	if !a.verdictOnly {
 		// Under the lock and before any judgment: an earlier removal's
 		// staged remains and begun worktree removals are finished, and
@@ -454,6 +459,11 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 			out.Outcome.Kind, out.Outcome.Reason, out.Outcome.ReasonClass = OutcomeKept, reason, answer
 			out.kept = []KeptUnit{{Name: name, Reason: reason, Class: answer}}
 			return out
+		}
+		// Before anything the judgment reads, so its listing makes none of that
+		// older. A command that names its unit has asked before its own readings.
+		if !steps.ByName {
+			unrecorded = a.unrecordedSession(t)
 		}
 	}
 	if t.backstop && BackstopMapped(a.Root, t.InstancePath) {
@@ -646,7 +656,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
-	return a.actReap(t, unit, policy, dirs, verdict, steps, rec, out, created, records)
+	return a.actReap(t, unit, policy, dirs, verdict, steps, rec, out, created, records, unrecorded)
 }
 
 // KeptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
@@ -681,7 +691,7 @@ func KeptUnitLines(name string, v removal.Verdict) []KeptUnit {
 // (RemovalRecordStays).
 //
 // p is the policy v was judged under, for the second look at the instance.
-func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dirs UnitJobDirs, v removal.Verdict, steps UnitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records) unitTake {
+func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dirs UnitJobDirs, v removal.Verdict, steps UnitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records, unrecorded KeepWhy) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
 	// the step gives: held, or could-not-check for a check that couldn't run.
@@ -723,9 +733,6 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 		// to say, so it is read before the gate hears the sessions ended. The
 		// session step below reads the same listing again.
 		if marked {
-			if why := a.unrecordedSession(t); why.Reason != "" {
-				return keepFor(why)
-			}
 			if _, why := a.MarkedSessions(t); why.Reason != "" {
 				return keepFor(why)
 			}
@@ -770,8 +777,8 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	// or running, still exists, and its instance stays. On a mark, the
 	// stopped sessions are the ones the reap removes, each vetted now.
 	var chosen []ClaudeSessionRow
-	if why := a.unrecordedSession(t); why.Reason != "" {
-		return keepFor(why)
+	if unrecorded.Reason != "" {
+		return keepFor(unrecorded)
 	}
 	if marked {
 		rows, why, vet := a.markedRemovals(t)
@@ -844,10 +851,6 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 				postFlip = KeepWhy{Reason: worktreeConfigReason(w, reason), Answer: ConfigAnswer(key)}
 				return errors.New(postFlip.Reason)
 			}
-		}
-		if why := a.unrecordedSession(t); why.Reason != "" {
-			postFlip = why
-			return errors.New(why.Reason)
 		}
 		if why := lastCheck(t); why.Reason != "" {
 			postFlip = why

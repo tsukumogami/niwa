@@ -381,7 +381,7 @@ Code has it no more. A stopped one can still be woken or resumed.
 | Command | When the other session is running | When it is stopped |
 |---------|-----------------------------------|--------------------|
 | `niwa retire`, `niwa cleanup` | Refuse with `instance-shared` and name it. | Refuse with `instance-shared` and name it. |
-| `niwa destroy` | Refuses and names it, when Claude Code lists it. | Removes the instance and both sessions. It first names every session that Claude Code still lists. |
+| `niwa destroy` | Refuses and names it, when Claude Code lists it. | Removes the instance and the sessions Claude Code still lists for it. It first names each of them. |
 | `niwa reap` | Keeps the instance. | Keeps the instance, unless the whole unit is over. |
 
 `retire` and `cleanup` end one session, so they leave an instance another session

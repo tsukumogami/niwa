@@ -633,7 +633,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 		state, err := workspace.LoadState(c.InstancePath)
 		plan.removalBegan = err == nil && state.EffectiveLifecycle() == workspace.LifecycleRemoving
 	}
+	// Asked before the readings below, which aren't all taken again before the
+	// removal: its listing can take a while, and they would be that much older.
+	unrecorded := removalpass.UnrecordedSessionWhy(ctx, c.WorkspaceRoot, c.InstancePath, c.SessionID)
 	others := readCleanupSharing(c)
+	others.unrecorded = unrecorded
 	listing, runningID := cleanupReadEntry(ctx, c, spec, others, &plan, b)
 	// Every removal below is of this one session, listed under runningID.
 	ctx = removalpass.WithContinuedRemovalSession(ctx, c.SessionID, runningID)
@@ -647,10 +651,12 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 
 // cleanupSharing is the workspace's session records, read once: the other
 // ones that name the instance, by its name or its stored path, or err when
-// they can't all be read or placed.
+// they can't all be read or placed. unrecorded is the reason a listed session
+// without a record keeps the instance, read before them.
 type cleanupSharing struct {
-	mappings []workspace.SessionMapping
-	err      error
+	mappings   []workspace.SessionMapping
+	err        error
+	unrecorded string
 }
 
 func readCleanupSharing(c sessionlist.Candidate) cleanupSharing {
@@ -849,7 +855,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
 	}
-	if why := removalpass.UnrecordedSessionWhy(ctx, c.WorkspaceRoot, c.InstancePath, c.SessionID); why != "" {
+	if why := others.unrecorded; why != "" {
 		b.refuse(retaskStateUnknown, "%s; %s", removal.ScrubEvidence(why, removalpass.UnitEvidenceMax), cleanupRunAgain)
 		return nil
 	}

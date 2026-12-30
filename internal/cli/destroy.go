@@ -1019,6 +1019,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if err := owedWakesInWorkspace(workspaceRoot, instances); err != nil {
 		return err
 	}
+	// Before anything is judged or renamed: a damaged state file would stop its
+	// instance's removal later, with others already gone, so it stops the command
+	// here, naming the file.
 	for _, inst := range instances {
 		if err := markerUnreadableError(inst); err != nil {
 			return err

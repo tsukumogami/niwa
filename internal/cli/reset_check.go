@@ -118,13 +118,12 @@ func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) (
 // recheckReset is what an unforced reset reads again after the flip to
 // removing and before its first removal: the worktrees it judged, whether a
 // session runs in the instance now, and whether a stopped one's process still
-// does.
+// does. A listed session without a session record isn't looked for again: the
+// preflight asked for one before every other reading (checkReset), and its
+// listing here would make what judgeReset read older.
 func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *removalpass.DestroyWorktrees) error {
 	if err := worktrees.Recheck(ctx); err != nil {
 		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
-	}
-	if why := removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir); why != "" {
-		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: %s", why), clidoc.AnswerCouldNotCheck)
 	}
 	if _, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir); len(items) > 0 {
 		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
@@ -257,7 +256,7 @@ func forcedResetRecords(workspaceRoot, instanceDir string) error {
 // counts once Claude Code's listing shows it and the session's process has
 // exited. Whether or not one was listed as running, no Claude Code process may
 // be left of the instance's sessions (checkClaudeExited). The caller holds the
-// instance's lock.
+// instance's lock, and has asked for a listed session without a record.
 //
 // Any reading or stop that fails is an error, and the caller deletes nothing.
 // So is a running session that is the caller's own, since ending it would end
@@ -265,9 +264,6 @@ func forcedResetRecords(workspaceRoot, instanceDir string) error {
 func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, place attribution.Attribution) error {
 	name, refuse := filepath.Base(instanceDir), forcedResetRefused
 
-	if why := removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir); why != "" {
-		return removalpass.WithAnswer(refuse(errors.New(why)), clidoc.AnswerCouldNotCheck)
-	}
 	running, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
 	for _, it := range items {
 		if it.Answer == clidoc.AnswerCouldNotCheck {

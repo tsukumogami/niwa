@@ -92,6 +92,20 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		unreadRecords []error
 		storeErr      error
 	)
+	// The sessions without a record come before every other reading, since their
+	// listing can take a while and what is read here isn't all read again before
+	// the removal. What it finds is listed after the command was asked, so that
+	// the command hears what it heard without this.
+	unrecorded := map[string]string{}
+	if r.List != nil {
+		ctx := r.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		for _, d := range instanceDirs {
+			unrecorded[filepath.Clean(d)] = UnrecordedSessionWhy(WithClaudeCalls(ctx, r.Calls), workspaceRoot, d)
+		}
+	}
 	damaged, damagedWhys, unasked := map[string]string{}, map[string]string{}, map[string]bool{}
 	recorded, unreadHere, readErr := workspace.ReadSessionStore(workspaceRoot)
 	for _, d := range instanceDirs {
@@ -163,15 +177,10 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		}
 	}
 
-	// After the command was asked, so that it hears what it heard without this.
-	if r.List != nil && storeErr == nil {
-		ctx := r.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
+	if storeErr == nil {
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			if why := UnrecordedSessionWhy(WithClaudeCalls(ctx, r.Calls), workspaceRoot, dir); why != "" {
+			if why := unrecorded[dir]; why != "" {
 				items[dir] = append(items[dir], PreflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 			}
 		}
