@@ -101,11 +101,12 @@ own, and goes on.
 Set `trust_instances = true` to have niwa trust the clones in the instances it
 makes, in the config's own repository if it comes from one. Read
 [what trust lets Claude Code do](#what-trust-lets-claude-code-do) first. The
-worker you've just dispatched doesn't get it from that. For its instance, either
-run `claude` in the clone, accept the trust prompt and leave, or run `niwa apply`
-there once the worker has stopped. An apply can pull new commits into a clone
-that is clean and on its default branch, so don't run one under a working
-session.
+setting doesn't help where Claude Code reads a legacy `.config.json` (see
+[What niwa writes](#what-niwa-writes)), and it doesn't reach the worker you've
+just dispatched. For that worker's instance, either run `claude` in the clone,
+accept the trust prompt and leave, or run `niwa apply` there once the worker has
+stopped. An apply can pull new commits into a clone that is clean and on its
+default branch, so don't run one under a working session.
 
 A workspace with `[claude] leave_user_config` can't turn the setting on. The
 warning says there to trust each clone by hand, and every dispatch makes new
@@ -121,12 +122,16 @@ Dispatch says nothing about a clone when:
 - The worker can't call `EnterWorktree`, because its
   [dispatch profile](dispatch-profiles.md) drops the tool, or it's a Codex
   worker, which doesn't read Claude Code's trust.
-- Claude Code's user config doesn't exist yet or can't be read.
+- Claude Code's user config doesn't exist yet or can't be read, or niwa can't
+  read the workspace's configuration or the instance's state.
 
-`niwa resume` and `niwa retask` don't print it: they make no clones, and they
+`niwa retask` doesn't print it, because it makes no clones. `niwa resume` doesn't
+either, though a resume that restores a destroyed instance clones every
+repository again: a call by name from that instance's root may wait there too,
+unless the clones are trusted. Both
 [refuse a start in a worktree](ephemeral-session-instances.md#the-trust-a-start-in-a-worktree-needs)
-whose repository isn't trusted. Neither does `niwa watch`, because niwa never
-trusts [a review's clones](#review-instances), whatever the setting.
+whose repository isn't trusted. `niwa watch` prints nothing about it, because
+niwa never trusts [a review's clones](#review-instances), whatever the setting.
 
 ## What niwa writes
 
