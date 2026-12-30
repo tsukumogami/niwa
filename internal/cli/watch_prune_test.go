@@ -534,7 +534,7 @@ func TestPruneDocument_CrashAfterRecordingKeptAsDecided(t *testing.T) {
 		t.Errorf("prune's decision read = %+v, want one list in decided/", calls)
 	}
 	f.assertKotoEnv(t)
-	assertStdoutLine(t, out, "niwa watch: kept "+pruneDocLabel+" (handle "+decideTestHandle+"): "+f.store.Decided()+" holds decision 0000000004, but the record isn't marked decided; run niwa watch decide "+decideTestHandle+" to finish it")
+	assertStdoutLine(t, out, "niwa watch: kept "+pruneDocLabel+" (handle "+decideTestHandle+"): "+f.store.Decided()+" holds decision 0000000004, but the record isn't marked decided; "+finishHint(watch.DecisionDiscarded, "discard"))
 
 	_, _, err := runDecide(t, false, decideTestHandle, "discard")
 	if decideWord(err) != decideAlreadyDecided {
@@ -548,6 +548,117 @@ func TestPruneDocument_CrashAfterRecordingKeptAsDecided(t *testing.T) {
 	if f.hasRecord(t) || !containsString(*destroyed, f.inst) {
 		t.Errorf("the finished discarded draft wasn't cleaned up:\n%s", out)
 	}
+}
+
+// finishHint is what a pass, niwa watch discard and a decide with the other verb
+// say about a recorded decision whose record isn't marked: its outcome, and the
+// command that finishes it if that outcome is the person's.
+func finishHint(outcome, verb string) string {
+	return "it holds the outcome " + outcome + "; if that is your decision, run niwa watch decide " + decideTestHandle + " " + verb + " to finish it"
+}
+
+func TestPruneDocument_NamesTheRecordedOutcome(t *testing.T) {
+	for _, tc := range []struct{ koto, outcome, verb string }{
+		{"accepted", watch.DecisionAccepted, "accept"},
+		{"rejected", watch.DecisionDiscarded, "discard"},
+	} {
+		hint := finishHint(tc.outcome, tc.verb)
+		t.Run("a pass, "+tc.outcome, func(t *testing.T) {
+			f := setupDecide(t)
+			destroyed := stubDestroyAll(t)
+			writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 "+tc.koto)
+			out := f.prunePass(t, false)
+			if !strings.Contains(out, hint) {
+				t.Errorf("the pass doesn't say %q:\n%s", hint, out)
+			}
+			if !f.hasRecord(t) || len(*destroyed) != 0 {
+				t.Errorf("the draft was cleaned up (destroyed %v)", *destroyed)
+			}
+			f.assertDecisionKept(t, tc.koto)
+		})
+		t.Run("niwa watch discard, "+tc.outcome, func(t *testing.T) {
+			f := setupDecide(t)
+			d, _, destroyed, _ := documentDiscarder(t, f)
+			writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 "+tc.koto)
+			// With the instance gone the removal rule has nothing to keep.
+			if err := os.RemoveAll(f.inst); err != nil {
+				t.Fatal(err)
+			}
+			if reason := d.discard(f.discardRow()); !strings.Contains(reason, "in "+f.store.Decided()+": "+hint) {
+				t.Errorf("reason = %q, want it to name decided/ and say %q", reason, hint)
+			}
+			if !f.hasRecord(t) || len(*destroyed) != 0 {
+				t.Errorf("the draft was cleaned up (destroyed %v)", *destroyed)
+			}
+			f.assertDecisionKept(t, tc.koto)
+		})
+	}
+}
+
+// With more than one decision in decided/ there is no outcome to name: a pass
+// and niwa watch discard keep everything and name the guide's section.
+func TestPruneDocument_MoreThanOneDecision(t *testing.T) {
+	check := func(t *testing.T, f *watchDecideFixture, said string, destroyed []string) {
+		t.Helper()
+		for _, want := range []string{f.store.Decided(), "it holds more than one decision", finishSection} {
+			if !strings.Contains(said, want) {
+				t.Errorf("%q isn't in: %s", want, said)
+			}
+		}
+		if strings.Contains(said, "run niwa watch decide") {
+			t.Errorf("it gives a decide command: %s", said)
+		}
+		if !f.hasRecord(t) || len(destroyed) != 0 {
+			t.Errorf("the draft was cleaned up (destroyed %v)", destroyed)
+		}
+		f.assertDecisionKept(t, "accepted")
+	}
+	t.Run("a pass", func(t *testing.T) {
+		f := setupDecide(t)
+		destroyed := stubDestroyAll(t)
+		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 accepted")
+		f.koto.outOn["decisions list"] = twoDecisions
+		out := f.prunePass(t, false)
+		check(t, f, out, *destroyed)
+	})
+	t.Run("niwa watch discard", func(t *testing.T) {
+		f := setupDecide(t)
+		d, _, destroyed, _ := documentDiscarder(t, f)
+		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 accepted")
+		f.koto.outOn["decisions list"] = twoDecisions
+		if err := os.RemoveAll(f.inst); err != nil {
+			t.Fatal(err)
+		}
+		reason := d.discard(f.discardRow())
+		check(t, f, reason, *destroyed)
+	})
+}
+
+// A deciding/ holds no decision: koto isn't asked about it, and it goes with
+// the store of a draft that ended without an answer.
+func TestPruneDocument_RemovesAnUnfinishedCopyWithTheStore(t *testing.T) {
+	f := setupDecide(t)
+	makeJobsDir(t)
+	stubDestroyAll(t)
+	f.rec.SessionID = reapDeadSessionID
+	if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+		t.Fatal(err)
+	}
+	f.plantDeciding(t)
+	writeDecideFile(t, filepath.Join(f.decidingDir(), "stub-decision"), "0000000004 accepted")
+	// As above, an instance that is gone is the case the removal rule passes.
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
+
+	out := f.prunePass(t, false)
+	if f.hasRecord(t) || !pathGone(f.store.Dir()) {
+		t.Errorf("the ended draft's record or store is still there:\n%s", out)
+	}
+	if n := len(f.koto.calls); n != 0 {
+		t.Errorf("koto ran %d times, want none: %v", n, f.koto.calls)
+	}
+	assertStdoutLine(t, out, "niwa watch: discarding "+pruneDocLabel+" (handle "+decideTestHandle+"): its session ended without an answer")
 }
 
 // When decided/ is there but koto can't say what it holds, nothing is

@@ -132,6 +132,7 @@ func TestLaunchSettingsOfAnInstanceThatStays(t *testing.T) {
 			f := setupDecide(t)
 			writeTestFile(t, launchSettingsOf(t, f.inst), `{}`)
 			writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000005 accepted")
+			f.plantExport(t)
 			if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
 				t.Fatalf("err = %v, want already-decided", err)
 			}

@@ -1634,8 +1634,8 @@ func endStagedDocument(ctx context.Context, out io.Writer, root, h string, rec w
 			if !removeDocumentLive(out, label, h, store) {
 				return
 			}
-			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s holds decision %s, but the record isn't marked decided; run niwa watch decide %s to finish it\n",
-				label, h, store.Decided(), listed.ID, h)
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s holds decision %s, but the record isn't marked decided; %s\n",
+				label, h, store.Decided(), listed.ID, listed.howToFinish(h))
 			return
 		}
 	}

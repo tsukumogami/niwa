@@ -170,13 +170,20 @@ func (s KotoStore) validate() error {
 	return nil
 }
 
-// Dir is the handle's store directory, holding live/ and decided/.
+// Dir is the handle's store directory, holding live/, decided/ and, while a
+// decide copies and checks, deciding/.
 func (s KotoStore) Dir() string { return filepath.Dir(s.Live) }
 
 // Decided is the store's decided/ directory: the copy of live/ niwa watch
 // decide records the decision and the answer in. The staged session's
 // sandbox never names it, so nothing the session runs can write it.
 func (s KotoStore) Decided() string { return filepath.Join(s.Dir(), "decided") }
+
+// Deciding is where niwa watch decide builds its copy of live/ and checks it
+// before renaming it to Decided. No decision is ever recorded in it, so one an
+// interrupted decide left can go: the next decide removes it, and Remove takes
+// it with the rest. The sandbox never names it either.
+func (s KotoStore) Deciding() string { return filepath.Join(s.Dir(), "deciding") }
 
 // IsDeniedStoreName reports whether rel, a path relative to a store's live/
 // directory, is one of KotoStoreDeniedNames or under one of its directories.

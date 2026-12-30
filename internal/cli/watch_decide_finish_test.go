@@ -14,12 +14,13 @@ import (
 const finishDecisionID = "0000000005"
 
 // setupFinish plants a staged session whose decided/ holds an accept decision
-// an earlier run recorded, with its question still open and its record not
-// marked.
+// an earlier run recorded, with its export in place, its question still open
+// and its record not marked.
 func setupFinish(t *testing.T) *watchDecideFixture {
 	t.Helper()
 	f := setupDecide(t)
 	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), finishDecisionID+" accepted")
+	f.plantExport(t)
 	return f
 }
 
@@ -277,8 +278,8 @@ func TestDecideFinishRepairsAMarkedRecordWithoutAnAnswer(t *testing.T) {
 	})
 }
 
-// A discard that is finished later is answered as a discard, whatever verb the
-// later run is given.
+// A discard that is finished later is answered as a discard. Once the record is
+// marked, either verb is told so.
 func TestDecideFinishOfADiscard(t *testing.T) {
 	f := setupDecide(t)
 	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), finishDecisionID+" rejected")
@@ -289,8 +290,10 @@ func TestDecideFinishOfADiscard(t *testing.T) {
 		t.Fatalf("err = %v, want koto-failed about a discard", err)
 	}
 	clear(f.koto.fail)
-	if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
-		t.Fatalf("second run: err = %v, want already-decided", err)
+	for _, verb := range []string{"discard", "accept"} {
+		if _, _, err := runDecide(t, false, decideTestHandle, verb); decideWord(err) != decideAlreadyDecided {
+			t.Fatalf("then %s: err = %v, want already-decided", verb, err)
+		}
 	}
 	answers := f.koto.callsOf("decisions answer")
 	if len(answers) != 1 || argAfter(answers[0].Args, "--text") != watch.DecisionDiscarded {

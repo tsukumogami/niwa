@@ -47,12 +47,16 @@ session.
 
 The handle is the one niwa watch printed when it staged the document.
 decide checks the session's koto store and its instance, stops the
-session, checks them again, copies the store into a decided/ directory
-beside it, and records the decision
-and the answer to the session's acceptance question there with koto. For
-accept, the instance clone's docs/ tree is exported to
-~/.niwa/w-<key>/watch-drafts/<handle>/ first. live/ is sealed read-only
-afterwards.
+session, checks them again, copies the store into a deciding/ directory
+beside it and renames that to decided/ once every check of the copy has
+passed. There it records the decision and the answer to the session's
+acceptance question with koto. For accept, the instance clone's docs/ tree
+is exported to ~/.niwa/w-<key>/watch-drafts/<handle>/ first. live/ is sealed
+read-only afterwards.
+
+An interrupted decide is finished only by the verb it recorded, and an
+accept only with its export in place. Any other call changes nothing, names
+the recorded outcome and says what to do.
 
 The developer may decide, and so may the eligible coordinator, when the
 staged record names one: the dispatcher of the one dispatched session whose
@@ -321,6 +325,11 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 			return nil, refuseDecide(decideNotEligible, "the record for %s no longer names this session as its eligible coordinator", d.handle)
 		}
 	}
+	// A deciding/ is an unfinished copy an interrupted run left. No decision is
+	// ever recorded in it, so it goes whatever this run does next.
+	if err := os.RemoveAll(d.store.Deciding()); err != nil {
+		return nil, fmt.Errorf("niwa watch decide: removing the unfinished %s: %w", d.store.Deciding(), err)
+	}
 	if err := d.resolveKoto(); err != nil {
 		return nil, err
 	}
@@ -394,7 +403,7 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 	// Step 10: the mark, then the pins and the seal.
 	d.rec.Decided = dec
 	if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
-		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
+		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s %s again to finish", dec.DecisionID, err, d.handle, d.verb)
 	}
 	d.pinAndSeal(dec.Raiser)
 	// This run stopped the session, so its settings file goes now. A run that
@@ -445,11 +454,13 @@ func (d *decideRun) withSeedCause(err error) error {
 // stopped: the tamper check again, now on a store and an instance nothing
 // can write, then the copy, the export for accept, and the decision and the
 // answer in decided/. Until the decision is recorded, any error removes
-// decided/ and the export, and the staged record is never written here.
+// deciding/, decided/ and the export, and the staged record is never written
+// here.
 func (d *decideRun) decideStopped(q openQuestion, decided string) (*watch.DocumentDecision, error) {
 	recorded := false
 	defer func() {
 		if !recorded {
+			_ = os.RemoveAll(d.store.Deciding())
 			_ = os.RemoveAll(decided)
 			_ = os.RemoveAll(d.export)
 		}
@@ -958,7 +969,7 @@ func (d *decideRun) waitingCheck() (openQuestion, error) {
 	if _, err := watch.CopyTree(d.store.Dir(), "live", snap, storeCopyOptions()); err != nil {
 		return openQuestion{}, copyRefusal(err, "copying live/ to a snapshot")
 	}
-	if err := watch.RewriteTemplatePaths(snap, d.store.Live); err != nil {
+	if err := watch.RewriteTemplatePaths(snap, d.store.Live, snap); err != nil {
 		return openQuestion{}, copyRefusal(err, "the snapshot's workflow state")
 	}
 	out, code, err := d.kotoIn(snap, "decisions", "open", "--at", d.rec.StagedSession)
@@ -1125,26 +1136,27 @@ func (d *decideRun) tamperCheck() error {
 	return nil
 }
 
-// copyDecided copies live/ into a fresh decided/ and checks the copy: the
+// copyDecided copies live/ into a fresh deciding/ and checks the copy: the
 // tree again, no decision already in the staged session, and the same
-// question still open.
+// question still open. Once every check has passed it renames the copy to
+// decided/, where the copy's workflow states already name their template.
 func (d *decideRun) copyDecided(q openQuestion) error {
-	decided := d.store.Decided()
-	if _, err := watch.CopyTree(d.store.Dir(), "live", decided, storeCopyOptions()); err != nil {
+	deciding, decided := d.store.Deciding(), d.store.Decided()
+	if _, err := watch.CopyTree(d.store.Dir(), "live", deciding, storeCopyOptions()); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return refuseDecide(decideStoreTampered, "%s appeared during the decide", decided)
+			return refuseDecide(decideStoreTampered, "%s appeared during the decide", deciding)
 		}
-		return copyRefusal(err, "copying live/ to decided/")
+		return copyRefusal(err, "copying live/ to deciding/")
 	}
-	if err := watch.RewriteTemplatePaths(decided, d.store.Live); err != nil {
-		return copyRefusal(err, "decided/'s workflow state")
+	if err := watch.RewriteTemplatePaths(deciding, d.store.Live, decided); err != nil {
+		return copyRefusal(err, "deciding/'s workflow state")
 	}
-	if err := watch.CheckStoreTree(decided); err != nil {
-		return copyRefusal(err, "checking decided/")
+	if err := watch.CheckStoreTree(deciding); err != nil {
+		return copyRefusal(err, "checking deciding/")
 	}
-	out, code, err := d.kotoIn(decided, "decisions", "list", d.rec.StagedSession, "--format", "v1")
+	out, code, err := d.kotoIn(deciding, "decisions", "list", d.rec.StagedSession, "--format", "v1")
 	if err != nil || code != 0 {
-		return refuseDecide(decideKotoFailed, "koto decisions list in decided/ (%s)", kotoOutcome(code, err))
+		return refuseDecide(decideKotoFailed, "koto decisions list in deciding/ (%s)", kotoOutcome(code, err))
 	}
 	decisions, ok := parseListedDecisions(out)
 	if !ok {
@@ -1153,12 +1165,20 @@ func (d *decideRun) copyDecided(q openQuestion) error {
 	if len(decisions) > 0 {
 		return refuseDecide(decideStoreTampered, "%s already holds decision %s, which niwa didn't record", d.rec.StagedSession, decisions[0].ID)
 	}
-	out, code, err = d.kotoIn(decided, "decisions", "open", "--at", d.rec.StagedSession)
+	out, code, err = d.kotoIn(deciding, "decisions", "open", "--at", d.rec.StagedSession)
 	if err != nil || code != 0 {
-		return refuseDecide(decideKotoFailed, "koto decisions open in decided/ (%s)", kotoOutcome(code, err))
+		return refuseDecide(decideKotoFailed, "koto decisions open in deciding/ (%s)", kotoOutcome(code, err))
 	}
 	if again, found := parseOpenQuestion(out, d.rec.StagedSession); found != openOne || again != q {
 		return refuseDecide(decideStoreTampered, "the question the session waited on isn't open in the copy")
+	}
+	// A rename replaces an empty directory without an error, so decided/ is
+	// looked for first.
+	if _, err := os.Lstat(decided); !errors.Is(err, fs.ErrNotExist) {
+		return refuseDecide(decideStoreTampered, "%s appeared during the decide", decided)
+	}
+	if err := os.Rename(deciding, decided); err != nil {
+		return fmt.Errorf("niwa watch decide: renaming %s to %s: %w", deciding, decided, err)
 	}
 	return nil
 }
@@ -1222,6 +1242,33 @@ type listedDecision struct {
 	ID, Outcome, Time string
 	// Unread is koto's reason when it can't read the decision's file.
 	Unread string
+	// Several says that koto lists more than this one decision. decide records
+	// one, so niwa can't tell which of them to finish.
+	Several bool
+}
+
+// outcomeAndVerb is niwa's word for the recorded outcome and the decide verb
+// that records it.
+func (l listedDecision) outcomeAndVerb() (outcome, verb string) {
+	if l.Outcome == "accepted" {
+		return watch.DecisionAccepted, "accept"
+	}
+	return watch.DecisionDiscarded, "discard"
+}
+
+// decideFinishGuide is where the guide says what a person can do about an
+// interrupted decide.
+const decideFinishGuide = `"Finishing an interrupted decide" in docs/guides/watch-reviews.md`
+
+// howToFinish says how a decision whose record isn't marked is finished. It
+// names the outcome and leaves the choice to the person: the command is right
+// only if that outcome is their decision.
+func (l listedDecision) howToFinish(handle string) string {
+	if l.Several {
+		return "it holds more than one decision, so niwa can't finish it; see " + decideFinishGuide
+	}
+	outcome, verb := l.outcomeAndVerb()
+	return fmt.Sprintf("it holds the outcome %s; if that is your decision, run niwa watch decide %s %s to finish it", outcome, handle, verb)
 }
 
 // parseListedDecisions reads koto decisions list's v1 document. One without a
@@ -1357,6 +1404,7 @@ func readDecidedDecision(ctx context.Context, bin string, env kotoEnv, staged st
 			return listedDecision{}, false, fmt.Errorf("koto lists decision %s without an outcome niwa knows", l.ID)
 		}
 	}
+	got[0].Several = len(got) > 1
 	return got[0], true, nil
 }
 
@@ -1508,15 +1556,21 @@ func (d *decideRun) answer(q openQuestion, decisionID, outcome, reason string) (
 }
 
 // pinAndSeal pins the sessions in decided/ and seals live/. A failure is a
-// warning: the decision is recorded, and decide run again finishes it.
+// warning: the decision is recorded, and decide run again finishes it. The
+// command to run again has the verb of the recorded outcome, whichever verb
+// this run was given.
 func (d *decideRun) pinAndSeal(raiser string) {
+	verb := "discard"
+	if d.rec.Decided.Outcome == watch.DecisionAccepted {
+		verb = "accept"
+	}
 	reason := fmt.Sprintf("niwa watch decide %s: kept with its decision", d.handle)
 	for _, s := range []string{raiser, d.rec.StagedSession} {
 		if s == "" || !kotoArgForm.MatchString(s) {
 			continue
 		}
 		if _, code, err := d.kotoIn(d.store.Decided(), "session", "pin", "--reason", reason, s); err != nil || code != 0 {
-			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s again to finish\n", s, kotoOutcome(code, err), d.handle)
+			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s %s again to finish\n", s, kotoOutcome(code, err), d.handle, verb)
 		}
 	}
 	// A live/ prune already removed (its decided/ held the decision) has
@@ -1525,30 +1579,57 @@ func (d *decideRun) pinAndSeal(raiser string) {
 		return
 	}
 	if err := watch.SealTree(d.store.Live); err != nil {
-		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s again to finish\n", err, d.handle)
+		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s %s again to finish\n", err, d.handle, verb)
 	}
 }
 
-// finish completes a decide whose decision decided/ already holds: it
-// answers a question still open, marks the record, pins and seals, and
-// records no new decision. It ends already-decided, or with a refusal that
-// leaves the rest to another run. A record it marks gets the caller that
-// finishes it as decider, one who passed the same caller check.
+// mayFinish refuses to finish a decision the record isn't marked with unless
+// it is the only one, this run was given the verb that recorded it and, for an
+// accept, the export is in place. A refusal changes nothing. A marked record
+// already has its outcome, so the rest of it is finished whatever the verb.
+func (d *decideRun) mayFinish(listed listedDecision) error {
+	if d.rec.Decided != nil {
+		return nil
+	}
+	decided := d.store.Decided()
+	outcome, verb := listed.outcomeAndVerb()
+	if listed.Several {
+		return refuseDecide(decideFailed, "%s can't be finished: %s; nothing was changed", decided, listed.howToFinish(d.handle))
+	}
+	if verb != d.verb {
+		return refuseDecide(decideFailed, "%s holds decision %s of an interrupted decide: %s; if it isn't, see %s; nothing was changed",
+			decided, listed.ID, listed.howToFinish(d.handle), decideFinishGuide)
+	}
+	if verb == "accept" {
+		if fi, err := os.Lstat(d.export); err != nil || !fi.IsDir() {
+			return refuseDecide(decideFailed, "%s holds decision %s of an interrupted decide with the outcome %s, but there is no export folder %s, and an accept is finished only with its export; see %s; nothing was changed",
+				decided, listed.ID, outcome, d.export, decideFinishGuide)
+		}
+	}
+	return nil
+}
+
+// finish completes a decide whose decision decided/ already holds, when
+// mayFinish allows it: it answers a question still open, marks the record,
+// pins and seals, and records no new decision. It ends already-decided, or
+// with a refusal that leaves the rest to another run. A record it marks gets
+// the caller that finishes it as decider, one who passed the same caller
+// check.
 //
 // A record that names its answer has no question left, so koto isn't asked for
 // one. One marked without an answer, as an older niwa did after a failed read,
 // gets the question and the answer added when the question is still open, and
 // keeps everything else.
 func (d *decideRun) finish(listed listedDecision) error {
+	if err := d.mayFinish(listed); err != nil {
+		return err
+	}
 	decided := d.store.Decided()
 	raiser := ""
 	if d.rec.Decided != nil {
 		raiser = d.rec.Decided.Raiser
 	}
-	outcome := watch.DecisionDiscarded
-	if listed.Outcome == "accepted" {
-		outcome = watch.DecisionAccepted
-	}
+	outcome, _ := listed.outcomeAndVerb()
 	answerID := ""
 	q := openQuestion{}
 	if d.rec.Decided == nil || d.rec.Decided.AnswerID == "" {
@@ -1598,7 +1679,7 @@ func (d *decideRun) finish(listed listedDecision) error {
 			AnswerID:         answerID,
 			DecidedDir:       decided,
 		}
-		if fi, err := os.Lstat(d.export); err == nil && fi.IsDir() && outcome == watch.DecisionAccepted {
+		if outcome == watch.DecisionAccepted {
 			dec.ExportPath = d.export
 		}
 		d.rec.Decided = dec

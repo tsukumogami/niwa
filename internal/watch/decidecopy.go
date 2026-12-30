@@ -327,22 +327,23 @@ func aimedEntry(rel string) bool {
 }
 
 // RewriteTemplatePaths points each copied workflow state at the copy's own
-// template cache. A koto state file's header names the template it was
-// compiled from, and in a store copied out of live/ that path still points
-// into live/cache/: koto run on the copy would read a template the session
-// could still write, and the copy would break once live/ is removed. So the
-// header line of every sessions/*/koto-*.state.jsonl under copyDir whose
-// template_path is under liveDir/cache/ is rewritten to the same path under
-// copyDir/cache/. A template_path anywhere else is ErrTampered, as is a
-// header the rewrite can't make exactly once. A header with no template_path
-// is left as it is.
-func RewriteTemplatePaths(copyDir, liveDir string) error {
+// template cache, at finalDir: the path the copy will be used at, which is
+// copyDir itself unless the copy is renamed after its checks. A koto state
+// file's header names the template it was compiled from, and in a store copied
+// out of live/ that path still points into live/cache/: koto run on the copy
+// would read a template the session could still write, and the copy would break
+// once live/ is removed. So the header line of every
+// sessions/*/koto-*.state.jsonl under copyDir whose template_path is under
+// liveDir/cache/ is rewritten to the same path under finalDir/cache/. A
+// template_path anywhere else is ErrTampered, as is a header the rewrite can't
+// make exactly once. A header with no template_path is left as it is.
+func RewriteTemplatePaths(copyDir, liveDir, finalDir string) error {
 	files, err := filepath.Glob(filepath.Join(copyDir, "sessions", "*", "koto-*.state.jsonl"))
 	if err != nil {
 		return err
 	}
 	from := filepath.Clean(liveDir) + "/cache/"
-	to := filepath.Clean(copyDir) + "/cache/"
+	to := filepath.Clean(finalDir) + "/cache/"
 	for _, f := range files {
 		if err := rewriteTemplatePath(f, from, to); err != nil {
 			return err
