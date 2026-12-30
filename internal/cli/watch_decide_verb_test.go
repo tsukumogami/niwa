@@ -313,6 +313,48 @@ func TestDecideRefusesMoreThanOneDecision(t *testing.T) {
 	})
 }
 
+// A decide an older niwa left unfinished is finished by the verb it recorded.
+// The store is laid out as that niwa leaves it: decided/ is a copy of live/
+// with koto's own form of log and the decision added, an accept has its export,
+// the question is open and the record isn't marked.
+func TestDecideFinishesAnOlderNiwasDecide(t *testing.T) {
+	for _, tc := range []struct{ koto, outcome, verb string }{
+		{"accepted", watch.DecisionAccepted, "accept"},
+		{"rejected", watch.DecisionDiscarded, "discard"},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			f := setupDecide(t)
+			for _, session := range []string{decideTestRaiser, f.rec.StagedSession} {
+				writeDecideFile(t, filepath.Join(f.store.Live, "sessions", session, "koto-"+session+".state.jsonl"),
+					`{"schema_version":1,"workflow":"`+session+`"}`+"\n"+
+						`{"seq":1,"type":"workflow_initialized","payload":{"template_path":"`+f.store.Live+`/cache/t.json","variables":{}}}`+"\n")
+			}
+			if _, err := watch.CopyTree(f.store.Dir(), "live", f.store.Decided(), storeCopyOptions()); err != nil {
+				t.Fatal(err)
+			}
+			writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), finishDecisionID+" "+tc.koto)
+			if tc.verb == "accept" {
+				f.plantExport(t)
+			}
+
+			if _, _, err := runDecide(t, false, decideTestHandle, tc.verb); decideWord(err) != decideAlreadyDecided {
+				t.Fatalf("decide %s: err = %v, want already-decided", tc.verb, err)
+			}
+			dec := f.loadRec(t).Decided
+			if dec == nil || dec.DecisionID != finishDecisionID || dec.Outcome != tc.outcome || dec.AnswerID == "" {
+				t.Fatalf("decision = %+v, want the recorded one with its answer", dec)
+			}
+			if exported := dec.ExportPath != ""; exported != (tc.verb == "accept") {
+				t.Errorf("the decision's export path is %q", dec.ExportPath)
+			}
+			if n := len(f.koto.callsOf("decisions record")); n != 0 {
+				t.Errorf("a new decision was recorded")
+			}
+			f.assertSealedAndPinned(t, decideTestRaiser, f.rec.StagedSession)
+		})
+	}
+}
+
 // printedDecideCommand is the niwa command said gives to run again.
 func printedDecideCommand(t *testing.T, said string) []string {
 	t.Helper()

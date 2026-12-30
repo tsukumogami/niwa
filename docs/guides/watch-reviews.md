@@ -2117,6 +2117,7 @@ recorded, and for `accept` the export has to be in
 one decision. Any other call is refused with `failed` and changes nothing. The
 message names `decided/` and what is missing, and the recorded outcome when
 there is a single one. A pass and `niwa watch discard` name that outcome too.
+The same holds for a decide that an older niwa left unfinished.
 
 If the recorded outcome is your decision, run decide with that verb. If it
 isn't, or the export is missing:
