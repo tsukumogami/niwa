@@ -58,8 +58,8 @@ func DerivePermissionMode(explicit, host, recorded string, flags agentplan.Launc
 	return "", PermissionSourceNone
 }
 
-// WakePermissionMode decides how a worker launched in recorded comes back when
-// current policy gives a new dispatch current. kept says that it may go on in
+// ModeAtWake decides how a worker launched in recorded comes back when current
+// policy gives a new dispatch current. kept says that it may go on in
 // the recorded mode, which is all a retask can give it. mode is what a resume
 // launches it with: the recorded mode when it is kept, else current policy's
 // where that is no looser than the recorded one, else "default", which is no
@@ -70,7 +70,7 @@ func DerivePermissionMode(explicit, host, recorded string, flags agentplan.Launc
 // other than auto. Everywhere else the mode is spelled out, "default"
 // included: with no flag the agent takes the default mode its own settings
 // name, which could be the looser one this exists to keep away.
-func WakePermissionMode(recorded, current string) (mode string, kept bool) {
+func ModeAtWake(recorded, current string) (mode string, kept bool) {
 	if noLooser(recorded, current) {
 		if recorded == "" && current == autoMode {
 			return modecap.Default, true

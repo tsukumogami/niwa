@@ -262,8 +262,8 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 }
 
 // machineHostMode is the machine's permission mode, which resume and retask
-// compare a worker's recorded one with (launchplan.WakePermissionMode), after
-// the checks dispatch makes at its (2a) with the same refusals: the
+// compare a worker's recorded one with (launchplan.ModeAtWake), after the
+// checks dispatch makes at its (2a) with the same refusals: the
 // configuration loads, its dispatch permission mode is one Claude Code
 // accepts, and its authority keys hold valid values. It returns the mode.
 func machineHostMode() (string, error) {
@@ -666,7 +666,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 
 	current, _ := launchplan.DerivePermissionMode("", hostMode, posture, spec.Flags)
-	mode, kept := launchplan.WakePermissionMode(rec.PermissionMode, current)
+	mode, kept := launchplan.ModeAtWake(rec.PermissionMode, current)
 	modeChanged := mode != rec.PermissionMode
 	if modeChanged {
 		fmt.Fprintf(stderr, "niwa resume: launching with --permission-mode %s%s\n", mode, resumedModeWhy(rec.PermissionMode, current, mode, kept))
@@ -1277,7 +1277,7 @@ func displayMode(m string) string {
 
 // policyAgainst says how current, the mode current policy gives, stands to a
 // recorded one retask won't keep, in words that follow current's name. mode is
-// what a resume launches with instead (launchplan.WakePermissionMode).
+// what a resume launches with instead (launchplan.ModeAtWake).
 func policyAgainst(recorded, current, mode string) string {
 	switch {
 	case current == "dontAsk" && recorded != modecap.Bypass:

@@ -661,15 +661,15 @@ func TestResumeRefusals(t *testing.T) {
 			want: "session name",
 		},
 		{
-			name: "recorded mode outside the order",
+			name: "recorded mode Claude Code doesn't have",
 			arg:  resumeTestInstance,
 			setup: func(t *testing.T, f *resumeFixture) {
 				rec := f.record()
-				rec.PermissionMode = "dontAsk"
+				rec.PermissionMode = "yolo"
 				f.writeRecord(t, rec)
 				f.writeTranscript(t, resumeTestSessionID)
 			},
-			want: "dontAsk",
+			want: "yolo",
 		},
 		{
 			name: "record not mode 0600",

@@ -7,7 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
-// wakeTable is WakePermissionMode written out by hand, one row for each
+// wakeTable is ModeAtWake written out by hand, one row for each
 // recorded mode and one cell for each mode current policy can give, in the
 // order of wakeColumns. "keeps" is a worker that goes on in its recorded mode;
 // any other cell is the mode it is brought back in instead.
@@ -24,7 +24,7 @@ var (
 	}
 )
 
-func TestWakePermissionMode_EveryPair(t *testing.T) {
+func TestModeAtWake_EveryPair(t *testing.T) {
 	for _, mode := range append([]string{""}, config.DispatchPermissionModes...) {
 		if _, ok := wakeTable[mode]; !ok || !slices.Contains(wakeColumns, mode) {
 			t.Errorf("the table has no row or no column for %q, a mode dispatch launches in", mode)
@@ -32,7 +32,7 @@ func TestWakePermissionMode_EveryPair(t *testing.T) {
 	}
 	for recorded, cells := range wakeTable {
 		for i, current := range wakeColumns {
-			mode, kept := WakePermissionMode(recorded, current)
+			mode, kept := ModeAtWake(recorded, current)
 			want, wantKept := cells[i], cells[i] == "keeps"
 			if wantKept {
 				want = recorded

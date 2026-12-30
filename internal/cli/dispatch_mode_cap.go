@@ -141,10 +141,10 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source launchplan.Permissi
 
 // wakeNote says what a worker narrowed to capped loses while current policy
 // gives policy, the mode it was narrowed from: retask won't wake it, and resume
-// brings it back in another mode (launchplan.WakePermissionMode). "" for one
-// retask wakes.
+// brings it back in another mode (launchplan.ModeAtWake). "" for one retask
+// wakes.
 func wakeNote(capped, policy string) string {
-	mode, kept := launchplan.WakePermissionMode(capped, policy)
+	mode, kept := launchplan.ModeAtWake(capped, policy)
 	if kept {
 		return ""
 	}

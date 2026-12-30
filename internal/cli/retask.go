@@ -598,7 +598,7 @@ type workerView struct {
 	// ConfigPosture the permissions posture the workspace configuration gives
 	// now. Together with the instance's recorded posture they are the mode
 	// current policy gives a new dispatch, which the recorded mode is held to
-	// (launchplan.WakePermissionMode).
+	// (launchplan.ModeAtWake).
 	HostMode      string
 	ConfigPosture string
 	// Unset is the workspace's [session.dispatch_env] unset list, kept out of
@@ -2037,7 +2037,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	}
 	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
 	recorded := v.Record.PermissionMode
-	if mode, kept := launchplan.WakePermissionMode(recorded, current); !kept {
+	if mode, kept := launchplan.ModeAtWake(recorded, current); !kept {
 		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, %s; a wake keeps the recorded mode, so retask won't wake it. To bring it back in %s, take its job out of Claude Code with claude rm %s (niwa stop %s first if it's still running), then run niwa resume %s <prompt>",
 			displayMode(recorded), displayMode(current), policyAgainst(recorded, current, mode), mode, v.ShortID, v.Record.InstanceName, v.Record.InstanceName)
 	}
