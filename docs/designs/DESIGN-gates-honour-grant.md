@@ -1084,8 +1084,8 @@ a `+` refspec; `repo-delete` is `gh repo delete` and a `gh api` DELETE on
 `repos/<o>/<r>`; `gate-write` is a write to a protected path (below);
 `secret-read` is a command or a `Read` call that prints a Claude Code settings
 file, an `.mcp.json` or `.niwa/launch-settings.json`, but for the `jq` forms
-that print key names, or one plain key other than `env`;
-`script` is a command word, or the script operand of a shell, `source` or
+that print key names, or, for the first and the last, one plain key other than
+`env`; `script` is a command word, or the script operand of a shell, `source` or
 `.`, whose file name is a `[gate.scripts]` entry (matching rules above).
 `niwa dispatch` whose harness isn't literally `claude` (from `--harness`,
 `NIWA_DISPATCH_HARNESS`, or unset with a non-Claude default) is a fixed

@@ -2745,8 +2745,9 @@ These reads pass:
 
 A plain key is letters, digits and `_`, and doesn't start with a digit. The
 `jq` call is read strictly: `jq` by its bare name, then exactly one filter from
-the table, then exactly one file, and nothing else. The filter can stand in
-quotes or not. These are refused, among others:
+the table, then exactly one file, and nothing else. The file has to be written
+out: the same read given by a pattern, or in a loop over one, is refused. The
+filter can stand in quotes or not. These are refused, among others:
 
 ```
 jq . <file>                      # the whole file
@@ -2783,8 +2784,9 @@ workspace registers the gate's hook for Read. A hook registered for Bash and
 the edit tools alone never sees a Read call.
 
 A passing `jq '.<key>'` prints that key's value whole. The rule goes by where
-niwa writes the values it resolves, which is `env`. If a person puts a secret
-under another key, `permissions` or `hooks` say, a read of that key prints it.
+niwa writes the values it resolves, which in a settings file and in
+`.niwa/launch-settings.json` is `env`. If a person puts a secret under another
+key, `permissions` or `hooks` say, a read of that key prints it.
 
 The rule is there to stop a read that prints a secret by accident. It doesn't
 catch:
