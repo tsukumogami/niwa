@@ -57,6 +57,8 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "mcp_servers_source": "root-share",
         "permission_mode": "none",
         "permission_mode_source": "launch-record",
+        "untold_changes_state": "counted",
+        "untold_changes": 0,
         "points": [
           {
             "point": "merge-pr",
@@ -85,6 +87,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "untold_changes_state": "unknown",
         "points": [
           {
             "point": "merge-pr",
@@ -116,6 +119,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "untold_changes_state": "unknown",
         "points": [
           {
             "point": "merge-pr",
@@ -151,6 +155,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "untold_changes_state": "unknown",
         "points": [
           {
             "point": "merge-pr",
@@ -186,6 +191,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "untold_changes_state": "unknown",
         "points": [
           {
             "point": "merge-pr",
@@ -218,6 +224,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "untold_changes_state": "unknown",
         "points": [
           {
             "point": "merge-pr",
@@ -250,6 +257,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "untold_changes_state": "unknown",
         "points": [
           {
             "point": "merge-pr",

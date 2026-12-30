@@ -38,6 +38,10 @@ type Registration struct {
 	SessionID string
 	// InstancePath is the instance's folder. EndHold takes it.
 	InstancePath string
+
+	// of is what ComposeLaunch needs and no field shows. It is nil in a value
+	// RegisterSession didn't return.
+	of *registered
 }
 
 // RegisterSession ties a session to the instance made for it and holds the
@@ -59,7 +63,8 @@ type Registration struct {
 // failed or whose process was killed can also leave the record of a registration
 // that didn't finish, which keeps the instance for the wait an instance without
 // a session has and no longer. The same holder can register the session again
-// after it, in another instance too.
+// after it, in another instance too, unless ComposeLaunch has written the records
+// of its launch: a launched session stays in its instance.
 //
 // It takes the instance's lock, and the one of the instance the session was
 // registered in before, and waits for neither: ErrLockHeld matches the error,
@@ -70,13 +75,17 @@ type Registration struct {
 // another instance is at its path), instance-removing (its removal has begun),
 // held-by-program (the session is another holder's, or is held in another
 // instance, or the instance holds another session), session-in-use (niwa started
-// a session with the id), hold-unreadable, hold-unsettled and failed.
+// a session with the id, or ComposeLaunch wrote the records of its launch in
+// another instance), instance-used (ComposeLaunch wrote the records of
+// another session's launch in the instance, so prepare a new one),
+// hold-unreadable, hold-unsettled and failed, which it also gives when a record
+// that says which session was launched can't be read.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.
 func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterOptions) (*Registration, error) {
 	if inst == nil || inst.made == nil {
-		return nil, newError(enginebase.Refuse(clidoc.ReasonInstanceNotPrepared, "the instance isn't one PrepareInstance returned in this process"))
+		return nil, newError(enginebase.Refuse(clidoc.ReasonInstanceNotPrepared, "the instance isn't one PrepareInstance returned in this process; if your program was restarted, prepare another instance and use a new session id, and end the hold on the earlier session once you're done with it"))
 	}
 	if err := refuseInsideAgent("a session is registered"); err != nil {
 		return nil, newError(err)
@@ -91,8 +100,12 @@ func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterO
 		Agent:      string(agent.AgentClaude),
 		Program:    opts.Holder.Program,
 		CopyID:     opts.Holder.CopyID,
+
+		SessionName:  m.launch.record.SessionName,
+		DispatchMode: m.launch.record.DispatchMode,
 	}); err != nil {
 		return nil, lockError(err)
 	}
-	return &Registration{DispatchID: m.dispatchID, SessionID: opts.SessionID, InstancePath: m.path}, nil
+	return &Registration{DispatchID: m.dispatchID, SessionID: opts.SessionID, InstancePath: m.path,
+		of: &registered{made: m, sessionID: opts.SessionID, program: opts.Holder.Program}}, nil
 }

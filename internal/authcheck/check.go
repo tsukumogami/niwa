@@ -16,8 +16,10 @@ import (
 
 // Check is the one entry point of `niwa authority check` and the library's
 // SessionAuthority: Answer, with what the command shows about roles
-// (addRoleFacts). find finds the workspace's config for every policy the
-// answer is built from. A variable so a test can show that both go through it.
+// (addRoleFacts) and the changes the session hasn't been told about
+// (CheckDoc.SetUntoldChanges, which reads nothing more). find finds the
+// workspace's config for every policy the answer is built from. A variable so a
+// test can show that both go through it.
 var Check = check
 
 func check(ctx context.Context, sessionID string, found workspace.FoundInstance, points []string, find Finder) (authority.CheckDoc, error) {
@@ -26,6 +28,7 @@ func check(ctx context.Context, sessionID string, found workspace.FoundInstance,
 		return authority.CheckDoc{}, err
 	}
 	addRoleFacts(&doc, sessionID, found, find)
+	doc.SetUntoldChanges()
 	if err := ctx.Err(); err != nil {
 		return authority.CheckDoc{}, err
 	}

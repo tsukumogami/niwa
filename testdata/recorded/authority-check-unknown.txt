@@ -10,6 +10,7 @@ exit 0
     "instance": "fixture-running"
   },
   "grant": [],
+  "untold_changes_state": "unknown",
   "points": [
     {
       "point": "merge-pr",

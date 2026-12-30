@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const besideSession = "44444444-4444-4444-8444-444444444444"
@@ -28,6 +29,7 @@ func registrable(t *testing.T, w *fixturews.Workspace, name, dispatchID string) 
 	dir := w.AddInstance(t, w.Root, name)
 	return &PreparedInstance{Name: name, Path: dir, made: &made{
 		root: w.Root, path: dir, dispatchID: dispatchID, callerKey: strings.Repeat("ab", 32),
+		launch: &launching{program: "/bin/claude", shell: "/bin/sh", record: workspace.LaunchRecord{Agent: "claude"}},
 	}}
 }
 
@@ -41,9 +43,10 @@ func besideEnding(inst *PreparedInstance) EndHoldOptions {
 	return EndHoldOptions{InstancePath: inst.Path, SessionID: besideSession, Holder: besideOptions().Holder}
 }
 
-// While a session is registered, and while its hold is ended, every other call
+// While a session is registered, while its launch is composed, and while its
+// hold is ended, every other call
 // gives what it gives alone on another instance, and on the same one says that
-// the lock is held. Each of the two is held where it has the instance's lock.
+// the lock is held. Each of the three is held where it has the instance's lock.
 func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 	w := inside(t)
 	ctx := t.Context()
@@ -74,10 +77,25 @@ func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 		"RemovalVerdict": func(s fixturews.Session) (string, error) { return asked(ctx, s, nil) },
 		"ReadGateRecord": func(s fixturews.Session) (string, error) { return recorded(ctx, s.ID) },
 	}
+	// A start of another held session, both of whose hooks have reported. Each
+	// call confirms a launch of its own.
+	const confirmedSession = "77777777-7777-4777-8777-777777777777"
+	other := registrable(t, w, "ws+confirmed", "0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d0d")
+	opts := besideOptions()
+	opts.SessionID = confirmedSession
+	_, err := RegisterSession(ctx, other, opts)
+	must(t, err)
+	startID := strings.Repeat("cd", 16)
+	for _, p := range []launchreg.Place{launchreg.PlaceFolder, launchreg.PlaceLaunch} {
+		must(t, launchreg.MarkStart(w.Root, other.Path, confirmedSession, startID, p))
+	}
+	calls["ConfirmHooks"] = func(fixturews.Session) (string, error) {
+		return "", ConfirmHooks(ctx, &Launch{composed: &composed{made: other.made, sessionID: confirmedSession, startID: startID}})
+	}
 	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
 		recordSteps(t, s)
 	}
-	names := []string{"PrepareInstance", "RegisterSession", "EndHold"}
+	names := []string{"PrepareInstance", "RegisterSession", "ComposeLaunch", "EndHold"}
 	for name := range calls {
 		names = append(names, name)
 	}
@@ -102,11 +120,13 @@ func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 		return release, err
 	})
 
+	var reg *Registration
 	for _, step := range []struct {
 		name string
 		do   func() error
 	}{
-		{"RegisterSession", func() error { _, err := RegisterSession(ctx, inst, besideOptions()); return err }},
+		{"RegisterSession", func() (err error) { reg, err = RegisterSession(ctx, inst, besideOptions()); return err }},
+		{"ComposeLaunch", func() error { _, err := ComposeLaunch(ctx, reg); return err }},
 		{"EndHold", func() error { return EndHold(ctx, besideEnding(inst)) }},
 	} {
 		// Once it is registered, the session is in the listing.
@@ -145,7 +165,11 @@ func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 		if err := EndHold(ctx, besideEnding(inst)); !errors.Is(err, ErrLockHeld) {
 			t.Errorf("beside %s, the end of the hold gave %v", step.name, err)
 		}
-		if step.name == "RegisterSession" {
+		if step.name != "RegisterSession" {
+			if _, err := ComposeLaunch(ctx, reg); !errors.Is(err, ErrLockHeld) {
+				t.Errorf("beside %s, composing gave %v", step.name, err)
+			}
+		} else {
 			if _, err := PrepareInstance(ctx, prepareIn(t, w)); err != nil {
 				t.Errorf("beside a registration, PrepareInstance gave %v", err)
 			}
@@ -155,6 +179,6 @@ func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 		must(t, err)
 	}
 	if h, err := launchreg.ReadHolder(w.Root, besideSession); err != nil || h.Holds() || h.ReleasedAt == nil {
-		t.Errorf("after both the record is %+v, %v", h, err)
+		t.Errorf("after them the record is %+v, %v", h, err)
 	}
 }

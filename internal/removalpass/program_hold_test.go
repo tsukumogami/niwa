@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -80,6 +85,74 @@ func TestProgramHold(t *testing.T) {
 			}
 			if why := ProgramHold(f.root, "", "", now); why.Reason != "" {
 				t.Errorf("nothing was asked about, and it is held: %+v", why)
+			}
+		})
+	}
+}
+
+// An instance whose folder is gone is asked about by its dispatch id and by its
+// path, and the records that can't be read by the sessions' own records.
+func TestGoneInstanceHold(t *testing.T) {
+	loop := func(t *testing.T) string {
+		at := filepath.Join(t.TempDir(), "loop")
+		must(t, os.Symlink(at, at))
+		return at
+	}
+	for name, tc := range map[string]struct {
+		write func(t *testing.T, f *heldFixture)
+		want  string
+	}{
+		"no record":        {write: func(*testing.T, *heldFixture) {}},
+		"its id and path":  {func(t *testing.T, f *heldFixture) { f.write(t, f.hold()) }, clidoc.AnswerHeld},
+		"an ended hold":    {write: func(t *testing.T, f *heldFixture) { f.write(t, ended(f.hold())) }},
+		"a registration":   {func(t *testing.T, f *heldFixture) { f.write(t, unfinished(f.hold(), time.Minute)) }, clidoc.AnswerHeld},
+		"its wait is over": {write: func(t *testing.T, f *heldFixture) { f.write(t, unfinished(f.hold(), DispatchBackstopTTL+time.Minute)) }},
+		"its id, elsewhere": {func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.Instance = filepath.Join(f.root, "elsewhere")
+			f.write(t, h)
+		}, clidoc.AnswerHeld},
+		"its path, another id": {func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.DispatchID, h.Instance = otherDispatch, filepath.Join(f.root, strings.ToUpper(filepath.Base(f.instance)))
+			f.write(t, h)
+		}, clidoc.AnswerHeld},
+		"its name in another folder": {write: func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.DispatchID, h.Instance = otherDispatch, filepath.Join(t.TempDir(), filepath.Base(f.instance))
+			f.write(t, h)
+		}},
+		"its name in a folder that can't be looked at": {func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.DispatchID, h.Instance = otherDispatch, filepath.Join(loop(t), filepath.Base(f.instance))
+			f.write(t, h)
+		}, clidoc.AnswerCouldNotCheck},
+		"unread":               {func(t *testing.T, f *heldFixture) { f.writeText(t, heldSession, "{") }, clidoc.AnswerCouldNotCheck},
+		"unread, no session's": {func(t *testing.T, f *heldFixture) { f.writeText(t, "notes", "x") }, clidoc.AnswerCouldNotCheck},
+		"unread, mapped to it": {func(t *testing.T, f *heldFixture) {
+			f.mapSession(t, f.instance, heldSession, heldDispatch)
+			f.writeText(t, heldSession, "{")
+		}, clidoc.AnswerCouldNotCheck},
+		"unread, mapped elsewhere": {write: func(t *testing.T, f *heldFixture) {
+			f.mapSession(t, f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch), heldSession, otherDispatch)
+			f.writeText(t, heldSession, "{")
+		}},
+		"unread, and the instance is another session's": {write: func(t *testing.T, f *heldFixture) {
+			f.mapSession(t, f.instance, otherSession, heldDispatch)
+			f.writeText(t, heldSession, "{")
+		}},
+		"a folder that can't be used": {spoil, clidoc.AnswerCouldNotCheck},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			tc.write(t, f)
+			if why := GoneInstanceHold(f.root, f.instance, heldDispatch, time.Now()); why.Reason != "" {
+				t.Errorf("the folder is there, and the answer is %+v", why)
+			}
+			must(t, os.RemoveAll(f.instance))
+			why := GoneInstanceHold(f.root, f.instance, heldDispatch, time.Now())
+			if why.Answer != tc.want || (why.Reason == "") != (tc.want == "") {
+				t.Errorf("%+v, want answer %q", why, tc.want)
 			}
 		})
 	}
@@ -247,7 +320,7 @@ func TestSettleStoredMapping_KeepsAHeldSessionsRecord(t *testing.T) {
 		m, err := workspace.ReadSessionMapping(f.root, heldSession)
 		must(t, err)
 		var out bytes.Buffer
-		must(t, SettleStoredMapping(f.root, filepath.Join(f.claude, "jobs"), m, NewOnReapStep(f.root, &out), &out, &sessionlist.GraceWarning{Out: &out}))
+		must(t, SettleStoredMapping(f.root, filepath.Join(f.claude, "jobs"), m, NewOnReapStep(f.root, &out), nil, &out, &sessionlist.GraceWarning{Out: &out}))
 		return out.String()
 	}
 	if out := settle(); !strings.HasPrefix(out, "niwa: kept the session record of ws+a-aaaaaaaa: ") || !strings.Contains(out, heldSession) {
@@ -260,6 +333,115 @@ func TestSettleStoredMapping_KeepsAHeldSessionsRecord(t *testing.T) {
 	out := settle()
 	if _, err := workspace.ReadSessionMapping(f.root, heldSession); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the record after the hold ended: %v\n%s", err, out)
+	}
+}
+
+// The mode a held session was last seen in stays with the session's record, and
+// goes with it once the hold ended. The gate hook's write doesn't wait for the
+// instance's lock, and the removal doesn't wait for the hook's.
+func TestHold_KeepsTheRunningMode(t *testing.T) {
+	f := newHeldFixture(t)
+	f.mapSession(t, f.instance, heldSession, heldDispatch)
+	f.write(t, f.hold())
+
+	release, err := instancelock.Take(f.instance, "register")
+	must(t, err)
+	err = workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now())
+	release()
+	if err != nil {
+		t.Fatalf("recording the mode while another command has the instance: %v", err)
+	}
+	must(t, os.Rename(f.instance, filepath.Join(filepath.Dir(f.root), "away")))
+
+	settle := func() {
+		m, err := workspace.ReadSessionMapping(f.root, heldSession)
+		must(t, err)
+		must(t, SettleStoredMapping(f.root, filepath.Join(f.claude, "jobs"), m, NewOnReapStep(f.root, io.Discard), nil, io.Discard, &sessionlist.GraceWarning{Out: io.Discard}))
+	}
+	settle()
+	if rec, err := workspace.ReadRunningMode(f.root, heldSession); err != nil || rec.Mode != "plan" {
+		t.Errorf("the held session's mode: %+v, %v", rec, err)
+	}
+
+	f.write(t, ended(f.hold()))
+	writing, err := filelock.WaitFileLock(t.Context(), filepath.Join(workspace.RunningModeDir(f.root), ".lock"), "niwa gate hook", time.Second)
+	must(t, err)
+	defer writing()
+	settle()
+	if _, err := workspace.ReadRunningMode(f.root, heldSession); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the mode after the hold ended, with the hook's lock taken: %v", err)
+	}
+}
+
+// A session a program registered has no launch record. The sweep leaves its old
+// mode while the hold may stand, and takes it once the hold ended.
+func TestHold_SweepKeepsTheRunningMode(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		set   func(*testing.T, *heldFixture)
+		stays bool
+	}{
+		{"a hold", func(t *testing.T, f *heldFixture) { f.write(t, f.hold()) }, true},
+		{"a registration that goes on", func(t *testing.T, f *heldFixture) { f.write(t, unfinished(f.hold(), time.Minute)) }, true},
+		{"its record can't be read", func(t *testing.T, f *heldFixture) { f.writeText(t, heldSession, "{") }, true},
+		{"a record that names no session can't be read", func(t *testing.T, f *heldFixture) { f.writeText(t, "damaged", "{") }, true},
+		{"the folder can't be listed", func(t *testing.T, f *heldFixture) {
+			must(t, os.Symlink(t.TempDir(), filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName)))
+		}, true},
+		{"an ended hold", func(t *testing.T, f *heldFixture) { f.write(t, ended(f.hold())) }, false},
+		{"a hold of another session", func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.SessionID = otherSession
+			f.write(t, h)
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			must(t, workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now()))
+			old := time.Now().Add(-2 * workspace.RunningModeKeep)
+			must(t, os.Chtimes(filepath.Join(workspace.RunningModeDir(f.root), heldSession+".json"), old, old))
+			c.set(t, f)
+			SweepLaunchRecords(f.root, filepath.Dir(f.claude), io.Discard, time.Now())
+			if _, err := workspace.ReadRunningMode(f.root, heldSession); (err == nil) != c.stays {
+				t.Errorf("the mode after the sweep: %v, want it kept: %v", err, c.stays)
+			}
+		})
+	}
+}
+
+// A launch record niwa can't read, or that names no valid session, may be the
+// session's own, and so may a file under a name that is no dispatch's. The
+// sweep leaves every old mode while there is one.
+func TestSweep_KeepsRunningModesBesideAnUnreadableLaunchRecord(t *testing.T) {
+	record := func(session string) string {
+		return fmt.Sprintf(`{"schema": %q, "dispatch_id": %q, "session_id": %q}`, workspace.LaunchRecordSchema, heldDispatch, session)
+	}
+	for _, c := range []struct {
+		name  string
+		file  string
+		text  string
+		stays bool
+	}{
+		{"none", "", "", false},
+		{"a damaged one", heldDispatch + ".json", "{", true},
+		{"one that names no session", heldDispatch + ".json", record(""), true},
+		{"one whose session id isn't valid", heldDispatch + ".json", record("../x"), true},
+		{"one that names another session", heldDispatch + ".json", record("99999999-9999-4999-8999-999999999999"), false},
+		{"a copy under another name", heldDispatch + ".json.bak", "{}", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			must(t, workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now()))
+			old := time.Now().Add(-2 * workspace.RunningModeKeep)
+			must(t, os.Chtimes(filepath.Join(workspace.RunningModeDir(f.root), heldSession+".json"), old, old))
+			if c.file != "" {
+				must(t, os.WriteFile(filepath.Join(workspace.LaunchDir(f.root), c.file), []byte(c.text), 0o600))
+			}
+			SweepLaunchRecords(f.root, filepath.Dir(f.claude), io.Discard, time.Now())
+			if _, err := workspace.ReadRunningMode(f.root, heldSession); (err == nil) != c.stays {
+				t.Errorf("the mode after the sweep: %v, want it kept: %v", err, c.stays)
+			}
+		})
 	}
 }
 
@@ -291,6 +473,43 @@ func TestHold_FolderAwayAndBack(t *testing.T) {
 		_, out := f.pass(t, PassActAll, f.pastTheWait())
 		if f.there(t, f.instance) == end {
 			t.Errorf("ended %v: the pass kept the instance: %v\n%s", end, end, out)
+		}
+	}
+}
+
+// Once the hold of a launched session has ended, a pass takes its instance, and
+// leaves it while work in it isn't saved.
+func TestHold_ALaunchedSessionsInstance(t *testing.T) {
+	for _, unsaved := range []bool{false, true} {
+		f := newHeldFixture(t)
+		must(t, os.Remove(workspace.AuthorityRecordPath(f.instance)))
+		key, err := launchreg.NewCallerKey()
+		must(t, err)
+		must(t, launchreg.Register(t.Context(), launchreg.Registering{
+			Root: f.root, Instance: f.instance, SessionID: heldSession, DispatchID: heldDispatch, CallerKey: key,
+			Agent: "claude", Program: "a.program", CopyID: "copy-1",
+		}))
+		must(t, launchreg.Compose(t.Context(), launchreg.Composing{
+			Root: f.root, Instance: f.instance, SessionID: heldSession, DispatchID: heldDispatch,
+			Launch: workspace.LaunchRecord{Agent: "claude"},
+		}))
+		if unsaved {
+			repo := filepath.Join(f.instance, "tools", "repo")
+			must(t, os.MkdirAll(repo, 0o755))
+			must(t, exec.Command("git", "-C", repo, "init", "-q").Run())
+			must(t, os.WriteFile(filepath.Join(repo, "work.txt"), []byte("work"), 0o644))
+		}
+		if _, out := f.pass(t, PassActAll, f.pastTheWait()); !f.there(t, f.instance) {
+			t.Fatalf("a pass took the instance during the hold:\n%s", out)
+		}
+		prev := launchreg.ListProcesses
+		t.Cleanup(func() { launchreg.ListProcesses = prev })
+		launchreg.ListProcesses = func(context.Context, string) *removal.Listing { return &removal.Listing{} }
+		must(t, launchreg.EndHold(t.Context(), launchreg.Ending{
+			Root: f.root, Instance: f.instance, SessionID: heldSession, Program: "a.program", CopyID: "copy-1", ClaudeDir: f.claude,
+		}))
+		if _, out := f.pass(t, PassActAll, f.pastTheWait()); f.there(t, f.instance) != unsaved {
+			t.Errorf("after the hold, with unsaved work %v, the instance is there: %v\n%s", unsaved, !unsaved, out)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -49,10 +50,34 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 	}
 	names := beside()
 
+	compose := func(instance, dispatchID, session string) (*Launch, error) {
+		opts := besideOptions()
+		opts.SessionID = session
+		reg, err := RegisterSession(ctx, registrable(t, w, instance, dispatchID), opts)
+		if err != nil {
+			return nil, err
+		}
+		return ComposeLaunch(ctx, reg)
+	}
 	calls := map[string]func() error{
 		"RegisterSession": func() error {
 			_, err := RegisterSession(ctx, registrable(t, w, "ws+registered", "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a"), besideOptions())
 			return err
+		},
+		"ComposeLaunch": func() error {
+			_, err := compose("ws+composed", "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c", "66666666-6666-4666-8666-666666666666")
+			return err
+		},
+		"ConfirmHooks": func() error {
+			const session = "77777777-7777-4777-8777-777777777777"
+			l, err := compose("ws+confirmed", "0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d0d", session)
+			if err != nil {
+				return err
+			}
+			for _, p := range []launchreg.Place{launchreg.PlaceFolder, launchreg.PlaceLaunch} {
+				must(t, launchreg.MarkStart(w.Root, l.composed.made.path, session, l.StartID, p))
+			}
+			return ConfirmHooks(ctx, l)
 		},
 		"EndHold": func() error {
 			inst := registrable(t, w, "ws+ended", "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b")

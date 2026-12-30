@@ -157,7 +157,7 @@ func leftOut(kind, name string) bool {
 //	NIWA_TEST_EVERY_RECORDED_CASE=1 go test -v -run TestDispatchRecorded .
 func TestDispatchRecorded(t *testing.T) {
 	syscall.Umask(0o022)
-	niwa, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
+	niwa, agent := buildNiwa(t), buildStandIn(t)
 	kinds := recordedKinds()
 	for _, name := range leftOutOnMacOS.kinds {
 		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name == name }) {
@@ -396,6 +396,8 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	w.dir = w.root
 
 	must(t, os.MkdirAll(w.bin, 0o755))
+	// All tests share the agent: a test may replace these names, but never write
+	// to them in place.
 	for _, name := range []string{"claude", "codex"} {
 		must(t, os.Link(agent, filepath.Join(w.bin, name)))
 	}
@@ -428,6 +430,8 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	w.write(t, "work/.niwa/workspace.toml", w.workspace(), 0o644)
 	w.writeMachine(t, kind.machine)
 	w.write(t, "home/.claude/settings.json", `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"team=recorded"}}`, 0o600)
+	// Claude Code keeps its process records in a sessions folder beside its jobs.
+	must(t, os.MkdirAll(filepath.Join(w.home, ".claude", "sessions"), 0o755))
 
 	// A session watcher is running already, so no dispatch starts one that
 	// would outlive the test.

@@ -34,9 +34,9 @@ func aBackgroundJobStateForSession(ctx context.Context, sessionID string) (conte
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
 	}
-	jobDir := filepath.Join(s.homeDir, ".claude", "jobs", sessionID)
-	if err := os.MkdirAll(jobDir, 0o755); err != nil {
-		return ctx, fmt.Errorf("creating job-state dir %q: %w", jobDir, err)
+	jobDir, err := makeJobDir(s, sessionID)
+	if err != nil {
+		return ctx, err
 	}
 	state := fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"running"}`, sessionID)
 	if err := os.WriteFile(filepath.Join(jobDir, "state.json"), []byte(state), 0o644); err != nil {

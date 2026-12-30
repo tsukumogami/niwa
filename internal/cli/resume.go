@@ -27,7 +27,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
@@ -95,7 +94,9 @@ so and exits non-zero.
 Resume refuses, before it restores or launches anything, when no record or
 more than one matches, when the session's transcript is gone or the session is
 still running, when another program has the session open (open-elsewhere:
-close it there, then resume again), when something other than the instance
+close it there, then resume again), while a program that hosts Claude Code
+holds the session or its instance (held-by-program: the program ends its hold,
+or a person does with niwa hold end), when something other than the instance
 occupies its path, and when the record fails a check: it is read as input,
 not trusted because niwa wrote it. It also refuses, without waiting, while
 another command or program (a destroy, a reap or another resume, say) is
@@ -492,6 +493,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
+	// The hold comes before settleRekey, which writes. No flag waives it.
+	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, rec.SessionID,
+		removalpass.ResumedRunningID(rec.SessionID, instancePath, root)); err != nil {
+		return refuse(err)
+	}
+
 	// An earlier resume may have stopped part way through moving the
 	// session's records to a new id. That move is finished before anything
 	// else, so every check below reads the id the session has now.
@@ -828,6 +835,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// Read before the launch, since the resumed session writes to the same
 	// transcript.
 	models := readModelDifference(rec.Model, transcript.Path, spec.KnownModels)
+	before := lookBeforeResume(spec.Records, home, root, instancePath, launchDir, rec.SessionID, rows)
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, launchDir, env); err != nil {
 		unrecordMode()
 		unmap()
@@ -853,11 +861,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// resume or retask compares against the record too, and neither may read
 	// the wider mode the worker no longer has.
 
-	// Capture the job the way dispatch does. Claude Code may report the
-	// conversation under a new id; the mapping and the launch record follow
-	// it, in the order resume_rekey.go gives. A capture that fails leaves the
-	// session mapped under the recorded id, since the worker was started
-	// either way; the next resume then finds it in the listing.
+	// Capture the job by what the launch changed (resume_capture.go). Claude
+	// Code may report the conversation under a new id; the mapping and the
+	// launch record follow it, in the order resume_rekey.go gives. A capture
+	// that fails leaves the session mapped under the recorded id, since the
+	// worker was started either way; the next resume then finds it in the
+	// listing.
 	recordedID := rec.SessionID
 	sessionID := rec.SessionID
 	// shortID is the short id this resume's capture returned. A capture that
@@ -865,8 +874,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// report the previous session record's handle, which the relaunch made
 	// stale.
 	shortID := ""
-	recordsRoot := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
-	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
+	if id, handle, err := resumeCapture(cmd.Context(), before, resumeCaptureTimeout); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
 		if id != rec.SessionID {

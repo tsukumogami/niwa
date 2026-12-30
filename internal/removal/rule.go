@@ -332,6 +332,14 @@ type Unit struct {
 	// paths as disposable. A link, a directory or anything else there is
 	// judged like any other path. None changes nothing.
 	Discarded []string
+	// DiscardedDirs are instance-relative, slash-separated paths of folders
+	// that hold nothing to save, such as a staged session's build cache. The
+	// outside check counts a real folder at one of these paths as disposable,
+	// whole. A link, a file or anything else there is judged like any other
+	// path. A folder there that one of the workspace's unique patterns
+	// matches, a repository inside it and a process running in it still keep
+	// the unit.
+	DiscardedDirs []string
 }
 
 // Policy is what the workspace and the pass give the rule.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 )
 
 // The types that hold the person's variables or the task print, encode and log
@@ -34,8 +35,8 @@ func hiddenVariables(env []string) []string {
 	return []string{fmt.Sprintf("(%d variables not shown)", len(env))}
 }
 
-// encodeWithout is v as a JSON object without the named field.
-func encodeWithout(v any, field string) ([]byte, error) {
+// encodeWithout is v as a JSON object without the named fields.
+func encodeWithout(v any, fields ...string) ([]byte, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -44,7 +45,9 @@ func encodeWithout(v any, field string) ([]byte, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
 	}
-	delete(m, field)
+	for _, field := range fields {
+		delete(m, field)
+	}
 	return json.Marshal(m)
 }
 
@@ -52,6 +55,7 @@ func encodeWithout(v any, field string) ([]byte, error) {
 type (
 	plainOptions PrepareOptions
 	plainRequest LaunchRequest
+	plainLaunch  Launch
 )
 
 // String leaves out Task.
@@ -103,3 +107,32 @@ func (o PrepareOptions) MarshalText() ([]byte, error) { return []byte(o.String()
 
 // GobEncode is MarshalJSON, since encoding/gob asks for none of the others.
 func (o PrepareOptions) GobEncode() ([]byte, error) { return o.MarshalJSON() }
+
+// String leaves out Env and FirstMessage.
+func (l Launch) String() string {
+	l.Env = hiddenVariables(l.Env)
+	l.FirstMessage = hiddenText(l.FirstMessage)
+	l.composed = nil // an address, and nobody else's business
+	return strings.TrimSuffix(fmt.Sprintf("%+v", plainLaunch(l)), " composed:<nil>}") + "}"
+}
+
+// GoString is String.
+func (l Launch) GoString() string { return l.String() }
+
+// Format writes String for every verb.
+func (l Launch) Format(f fmt.State, _ rune) { io.WriteString(f, l.String()) }
+
+// LogValue is String.
+func (l Launch) LogValue() slog.Value { return slog.StringValue(l.String()) }
+
+// MarshalJSON leaves out Env and FirstMessage.
+func (l Launch) MarshalJSON() ([]byte, error) {
+	return encodeWithout(plainLaunch(l), "Env", "FirstMessage")
+}
+
+// MarshalText is String, for the encoders that ask for text: encoding/xml, and
+// the common ones for YAML and TOML.
+func (l Launch) MarshalText() ([]byte, error) { return []byte(l.String()), nil }
+
+// GobEncode is MarshalJSON, since encoding/gob asks for none of the others.
+func (l Launch) GobEncode() ([]byte, error) { return l.MarshalJSON() }

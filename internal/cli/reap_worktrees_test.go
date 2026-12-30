@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -35,7 +36,17 @@ func scratchJobsDir(t *testing.T) string {
 	if err := os.MkdirAll(jobs, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	makeSessionsDir(t, jobs)
 	return jobs
+}
+
+// makeSessionsDir makes Claude Code's folder of process records beside jobsDir.
+// Without it niwa can't tell whether a listed session is open in a process.
+func makeSessionsDir(t *testing.T, jobsDir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(jobsDir), "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // listJob writes a job entry for sessionID, the way Claude Code lists a
@@ -78,7 +89,9 @@ func createHookWorktreeFor(t *testing.T, f *createFlowFixture, name, sessionID, 
 // idleTranscript writes a transcript last modified age ago.
 func idleTranscript(t *testing.T, age time.Duration) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "transcript.jsonl")
+	// Claude Code names a transcript after its session. This one is no other
+	// session of these tests.
+	p := filepath.Join(t.TempDir(), "77777777-8888-9999-aaaa-bbbbbbbbbbbb.jsonl")
 	writeFile(t, p)
 	old := time.Now().Add(-age)
 	if err := os.Chtimes(p, old, old); err != nil {
@@ -147,7 +160,9 @@ func TestHookWorktree_RecordsClaudeSessionAndJob(t *testing.T) {
 
 // TestSweepHookWorktrees_HeldWorkerKeptWhileJobListed: a held worker's
 // worktree, record and transcript both 48 hours old, stays while its job entry
-// is listed and goes on the first sweep after the entry is removed.
+// is listed. An entry in a folder named for the session's first eight characters
+// that names another session leaves it undecided whether this one is open, so the
+// worktree stays for that too, and it goes on the first sweep with no entry.
 func TestSweepHookWorktrees_HeldWorkerKeptWhileJobListed(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
@@ -170,9 +185,17 @@ func TestSweepHookWorktrees_HeldWorkerKeptWhileJobListed(t *testing.T) {
 	if err := os.RemoveAll(entry); err != nil {
 		t.Fatal(err)
 	}
-	// An entry under the same prefix recorded for another session isn't this
-	// one's.
 	writeJobStateFile(t, jobs, heldSessionID[:8], heldSessionID[:8]+"-0000-0000-0000-000000000000", "", nil)
+	// The line's path is scrubbed, so only its end is compared.
+	named := filepath.Join(filepath.Base(filepath.Dir(jobs)), "jobs", heldSessionID[:8])
+	if n, out := sweep(t, f, jobs); n != 0 || !strings.Contains(out, sessionhold.ReasonOpenElsewhereUnknown+": ") || !strings.Contains(out, named) {
+		t.Fatalf("removed %d with an entry that names another session, want none and a line naming %s\nstderr:\n%s", n, entry, out)
+	}
+	assertKept(t, f, st)
+
+	if err := os.RemoveAll(entry); err != nil {
+		t.Fatal(err)
+	}
 	if n, out := sweep(t, f, jobs); n != 1 {
 		t.Fatalf("removed %d once the job entry is gone, want 1\nstderr:\n%s", n, out)
 	}

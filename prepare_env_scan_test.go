@@ -159,6 +159,7 @@ var unnamed = map[string]string{
 	"internal/removalpass/over.go overEnv: enginebase.LookupChildEnv(name)":                         "what the workspace's own command of a removal gets; a message gives the name",
 	"internal/removalpass/removal_gate.go removalGateEnv: enginebase.LookupChildEnv(name)":          "what the workspace's own command of a removal gets; a message gives the name",
 	"internal/removalpass/over.go overEnv: os.LookupEnv(name)":                                      "PATH and HOME, for the same command",
+	"internal/removalpass/resumed_session.go CallerRunningID: lookup(id)":                           "a session's mapping, no variable",
 	"internal/testhook/enable_functional.go getenv: os.Getenv(name)":                                "the NIWA_TEST_ variables above, in the functional tests' build",
 	"internal/testhook/enable_functional.go lookupenv: os.LookupEnv(name)":                          "the same",
 	"prepare.go checkEnv: os.Getenv(name)":                                                          "HOME and XDG_CONFIG_HOME; the message gives the name",
@@ -358,7 +359,7 @@ func TestEveryVariableIsPlanted(t *testing.T) {
 		if !ok {
 			continue
 		}
-		for _, name := range append([]string{spec.Records.HomeEnv, spec.Lineage.ParentSessionEnv, spec.Lineage.SessionRecordEnv}, spec.Lineage.SessionMarkerEnv...) {
+		for _, name := range append([]string{spec.Records.HomeEnv, spec.Lineage.ParentSessionEnv, spec.Lineage.SessionRecordEnv, spec.Lineage.SettingsHomeEnv}, spec.Lineage.SessionMarkerEnv...) {
 			if _, listed := plantedIn[name]; name != "" && !listed {
 				t.Errorf("%s's sessions have %s: add it to the list named plantedIn", ag, name)
 			}

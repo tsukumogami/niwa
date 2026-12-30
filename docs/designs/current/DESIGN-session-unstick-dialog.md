@@ -237,9 +237,14 @@ drains into the state store and a decision line. The pass is the state
 store's only writer: before it enqueues, it writes `in_flight` (the act's
 start time) to the session's state file, and when it drains the outcome it
 writes the attempt or the pending wake. A restart that finds `in_flight` with
-no outcome reads the session: stopped means a pending wake (the one
+no outcome reads the session: stopped, with a stop note that names the
+observer's own stop and no interruption by a person, means a pending wake (the one
 pass already wrote from the drained result, or, if the restart came first,
-one built from `in_flight`'s time and the transcript's last turn id), running means the
+one built from `in_flight`'s time and the transcript's last turn id); stopped
+where that can't be shown means no wake but a `turn-unproven` mark in
+`dropped_wake`, with the line `cant-tell`, `outcome-lost`, since a person may
+have made the stop and a wake would disturb them; running,
+or stopped after a turn that began since and ended by itself, means the
 outcome was lost and the line is `cant-tell`, `outcome-lost`, with no attempt
 counted. The queue itself isn't kept; on shutdown the context is cancelled,
 retask returns early with the worker stopped, and the next start finds
@@ -593,9 +598,12 @@ the result carries `StoppedAt` and `TurnID` when the stop reached `PreWake`
 does); the
 actor sends the result on its one outcome channel, and the next pass drains
 it and, when the session was stopped but no wake delivered, writes them as
-`pending_wake`. A restart before that drain finds only `in_flight`, and
-builds the pending wake from `in_flight`'s time and the transcript's last
-turn id: the turn id is what the finish check matches on, and the earlier
+`pending_wake`. A stop whose command failed (`stop-failed`) may have worked or
+not, so it leaves a mark and no pending wake. A restart before that drain finds
+only `in_flight`, and, unless a turn has run since and ended by itself, builds
+the pending wake from `in_flight`'s time and the transcript's last turn id when
+the stop note shows the observer's own stop, and leaves a mark when it doesn't
+or a person interrupted the session: the turn id is what the finish check matches on, and the earlier
 time only makes the 24-hour drop come sooner. For a pending
 wake (`Finish` true) the request carries `pending_wake`'s stop time and turn
 id, retask skips the stop (the worker is already `stoppedWithEntry`), and the

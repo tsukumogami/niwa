@@ -704,6 +704,8 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		"CallerStanding",  // TestCallerStandingBesideEveryCall
 		"PrepareInstance", // TestPrepareInstanceBesideEveryCall
 		"RegisterSession", // TestRegisteringAndEndingBesideEveryCall
+		"ComposeLaunch",   // TestRegisteringAndEndingBesideEveryCall
+		"ConfirmHooks",    // TestRegisteringAndEndingBesideEveryCall
 		"EndHold",         // TestRegisteringAndEndingBesideEveryCall
 	}
 	for _, c := range calls {

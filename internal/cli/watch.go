@@ -606,7 +606,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// mapping, so a review staged before the mapping existed, or one whose
 	// session a SessionStart hook mapped, is found by its session id from
 	// this pass on, paused or not.
-	syncReviewMappings(out, root)
+	syncReviewMappings(out, root, defaultJobsDir())
 	paused, err := recordPausedPass(out, root, review, reviewErr == nil, docPlans, !docFailed)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: %w", err)
@@ -1022,6 +1022,17 @@ func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live ma
 		if !recordContinuable(jobsDir, rec, now, sandbox, rows) {
 			continue
 		}
+		// A review a program holds is live and never continued. One that could be
+		// continued but for the hold keeps every other review of its pull request
+		// from it too, as two that could be continued do without a hold. A held
+		// one the check above turned down doesn't, since a review that couldn't
+		// be continued, held or not, is no choice between two. The prune has said
+		// it is held, and the retask core asks again under the instance's lock.
+		if programHoldFunc(root, rec.InstancePath, rec.SessionID).Reason != "" {
+			delete(continuable, id)
+			ambiguous[id] = true
+			continue
+		}
 		// A continuable record's saved options passed CheckReviewSavedOptions
 		// just now, so a record staged before launch options digests were kept
 		// gets its digest here, and a follow-up through niwa retask no longer
@@ -1209,9 +1220,10 @@ func launchOptionsDigestFor(jobsDir, sessionID, instancePath string, sandbox boo
 // and found them passing watch.CheckReviewSavedOptions, so a follow-up stops
 // refusing the review with invalid-record from that pass on. The write takes
 // the instance lock, re-reads the record under it and writes only a record
-// that still has no digest and names the same session; a lock another
-// command holds, or any read or write that fails, leaves the record as it
-// was for a later pass. It returns the record as it then stands.
+// that still has no digest, names the same session and isn't held by a
+// program; a lock another command holds, or any read or write that fails,
+// leaves the record as it was for a later pass. It returns the record as it
+// then stands.
 func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, sandbox bool) watch.StagedRecord {
 	if rec.LaunchOptionsDigest != "" || !workspace.ValidSessionID(rec.SessionID) || rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
 		return rec
@@ -1225,6 +1237,9 @@ func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, s
 	}
 	cur, err := watch.LoadStagedRecord(root, rec.Handle)
 	if err != nil || cur.LaunchOptionsDigest != "" || cur.SessionID != rec.SessionID || cur.InstancePath != rec.InstancePath {
+		return rec
+	}
+	if programHoldFunc(root, cur.InstancePath, cur.SessionID).Reason != "" {
 		return rec
 	}
 	d := launchOptionsDigestFor(jobsDir, cur.SessionID, cur.InstancePath, sandbox, cur.ReadPlaces)
@@ -1414,7 +1429,8 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 // found written to it (recordPruneState), under the instance lock when it
 // names an instance, so niwa watch staged can show the state without a
 // network call. A discarded record, and one kept because another command
-// holds its lock, is left as it is. A document record goes to
+// holds its lock, is left as it is. One a program holds gets at most its pull
+// request's newest commit (noteHeldHead). A document record goes to
 // pruneStagedDocument, which judges it by its draft's state.
 func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *removalpass.OnReapStep, gate *removalpass.RemovalGate, facts *reviewFactsPass) {
 	// A document record written before its launch returned is a staging cut
@@ -1435,11 +1451,13 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		}
 		defer release()
 	}
-	if keptByProgram(out, root, h, rec) {
+	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
+	if keptByProgram(out, root, h, rec, jobsDir, live) {
+		noteHeldHead(ctx, out, root, h, rec, client, requested, jobsDir)
 		return
 	}
 
-	if !stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+	if !live {
 		if keptUnreadSession(out, h, rec) {
 			return
 		}
@@ -1481,6 +1499,30 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	// the state and the review facts are brought up to date.
 	recordPruneState(out, root, h, rec, watch.StateFresh, polled, facts, head)
 	sayOlderList(out, root, h, facts)
+}
+
+// noteHeldHead writes the newest commit of rec's pull request to the record of a
+// review a program holds, and nothing else of it. A discard once the hold is over
+// marks that commit handled, so one that stayed behind would have the next pass
+// stage the pull request again. It writes nothing where the prune of a live
+// review no program holds leaves the commit as it is: the continuation is halted,
+// the pull request isn't requested, or the poll or the read of the head failed.
+// It writes nothing for a review whose session is gone either: with no hold the
+// prune goes to discard that one, and never calls recordPruneState for it. The
+// caller has the instance's lock.
+func noteHeldHead(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, jobsDir string) {
+	if !requested[watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)] || rec.ContinuationHalted != "" ||
+		!stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		return
+	}
+	head, err := client.GetPullHead(ctx, rec.Owner, rec.Repo, rec.Number)
+	if err != nil || head.SHA == "" || head.SHA == watch.RecordHeadCommit(rec) {
+		return
+	}
+	rec.HeadCommit = head.SHA
+	if err := saveStagedRecordFunc(root, rec); err != nil {
+		fmt.Fprintf(out, "niwa watch: warning: could not update staged record %s: %v\n", h, err)
+	}
 }
 
 // recordPruneState writes what the prune found onto a kept record: the state,
@@ -1541,7 +1583,10 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		}
 		defer release()
 	}
-	if keptByProgram(out, root, h, rec) {
+	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
+	// A decided session's job can still be listed after its worker was stopped,
+	// and what follows removes, so a process that has it open counts there too.
+	if keptByProgram(out, root, h, rec, jobsDir, live && rec.Decided == nil) {
 		return
 	}
 	_, store, storeOK := documentStoreFor(root, h, rec)
@@ -1550,7 +1595,7 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		pruneDecidedDocument(out, root, h, rec, store, storeOK, rec.Decided.Outcome, onReap, gate)
 		return
 	}
-	if stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+	if live {
 		// A store staged before the config seed is kept like any live one,
 		// since its session is still listed, but the line says it can't go
 		// on and what clears it.
@@ -1655,11 +1700,27 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 	}
 }
 
-// keptByProgram reports whether a program that hosts Claude Code holds rec's
-// session or instance, after a line that says so. The pass leaves such a record
-// alone. The caller has the instance's lock.
-func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord) bool {
-	why := programHoldFunc(root, rec.InstancePath, rec.SessionID)
+// stagedOpenHold is why rec's session or instance is in use by a program niwa
+// didn't start, or an empty reason (removalpass.OpenHold), from a new read of
+// Claude Code's records beside jobsDir. registeredOnly asks for the holds a
+// program registered with niwa; no process counts then.
+func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string, registeredOnly bool) removalpass.KeepWhy {
+	q := removalpass.OpenQuestion{Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(), RegisteredOnly: registeredOnly}
+	if workspace.ValidSessionID(rec.SessionID) {
+		q.Sessions = []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}}
+	}
+	return removalpass.OpenHold(q)
+}
+
+// keptByProgram reports whether a program has rec's session or instance in use,
+// or that can't be told, after a line that says so (stagedOpenHold). The
+// background worker of a review itself doesn't count. The pass keeps such a
+// record and its instance, and writes at most a review's newest commit
+// (noteHeldHead). registeredOnly is for a review whose session is live: the pass
+// removes nothing of it, so a process that has it open doesn't keep the record
+// from being brought up to date. The caller has the instance's lock.
+func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, registeredOnly bool) bool {
+	why := stagedOpenHold(root, rec, jobsDir, registeredOnly)
 	if why.Reason == "" {
 		return false
 	}
@@ -1670,7 +1731,8 @@ func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord) bool {
 // discardDecidedDraft tears down a draft its decider discarded: the
 // instance is destroyed and the record deleted. The workspace's pre-removal
 // command is asked first, as for every staged instance, and when it keeps
-// the instance nothing is torn down and the next pass asks again. The
+// the instance nothing is torn down and the next pass asks again. Who has the
+// session open is asked once more after it, right before the destroy. The
 // removal rule isn't asked. Its repository check keeps an instance holding
 // work no remote has, and the draft is exactly that, uncommitted in the
 // clone; the decider has already judged that work and discarded it, through
@@ -1683,6 +1745,10 @@ func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRec
 			ids = []string{rec.SessionID}
 		}
 		if !gate.Ask(rec.InstancePath, ids) {
+			return false
+		}
+		// A program may have opened the session while the command ran.
+		if keptByProgram(out, root, handle, rec, defaultJobsDir(), false) {
 			return false
 		}
 	}
@@ -1821,22 +1887,30 @@ func reapDiscardedReview(onReap *removalpass.OnReapStep, root string, rec watch.
 // instance, nothing is torn down: the instance and its record stay as they
 // were, so the next pass asks again, and it returns false.
 //
+// Then it asks whether a program has the session open, with a new read, since
+// the pre-removal command takes a while (keptByProgram). One that does, or that
+// can't be told, keeps everything, and it returns false. The removal rule asks
+// the same twice more, the last time right before the destroy. When that is what
+// kept the instance, the review's mapping, its staged record and its trust grants
+// stay too, since the session is in use.
+//
 // Then the removal rule is asked about the instance, told whether the review
 // session is live. The liveness is read here, with stagedInstanceLiveFunc,
 // before anything else, so the rule always gets a current reading and no
 // caller can tell it a live session is gone. A caller that holds the
-// instance's lock gets that reading under the lock. When the rule keeps it,
-// its first keeping check is printed, the instance stays where it is (a unit the normal
-// lifecycle reaps later), its Claude trust grants are withdrawn as a destroy
-// would have withdrawn them, a review's record is still deleted, and it returns
-// false, so the caller runs no on-reap command for a review whose instance is
-// still there. It returns true once the review is discarded and its instance
+// instance's lock gets that reading under the lock. When the rule keeps it for
+// anything but an open session, its first keeping check is printed, the
+// instance stays where it is (a unit the normal lifecycle reaps later), its
+// Claude trust grants are withdrawn as a destroy would have withdrawn them, a
+// review's record is still deleted, and it returns false, so the caller runs no
+// on-reap command for a review whose instance is still there. It returns true
+// once the review is discarded and its instance
 // destroyed.
 //
 // A document session is kept whole instead: while its instance stays, for any
-// of the three reasons (the pre-removal command, the rule, a destroy that
-// failed), nothing else is removed and one line gives the handle, the reason
-// and what to do. The record is the only way to its draft and its koto store,
+// of the four reasons (the pre-removal command, an open session, the rule, a
+// destroy that failed), nothing else is removed and one line gives the handle,
+// the reason and what to do. The record is the only way to its draft and its koto store,
 // and unlike a review's it keeps no instance from the reap. A document whose
 // staging was cut short isn't staged again while its record is kept, so what
 // that session drafted is looked at first. A review's draft is in its instance
@@ -1868,6 +1942,9 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	} else if rec.InstancePath != "" && !gate.Ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
+	if keptByProgram(out, root, handle, rec, defaultJobsDir(), false) {
+		return false
+	}
 	if rec.KotoSession != "" && !rec.IsDocument() {
 		ctx := context.Background()
 		kept := func(why string) bool {
@@ -1889,20 +1966,28 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, DiscardedDirs: []string{watch.BuildCacheRelDir}}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
 		if len(ids) == 1 {
 			u.SessionID = ids[0]
 		}
-		if rec.IsDocument() {
-			if by := keptUnitsByRule(root, u); len(by) > 0 {
+		by := keptUnitsByRule(root, u)
+		kept = len(by) > 0
+		open := keptForOpenSession(by)
+		switch {
+		case kept && rec.IsDocument():
+			if !open {
 				withdrawKeptReviewTrust(rec.InstancePath)
-				return keepDocument("the removal rule kept its instance: " + keptWhys(by))
 			}
-		} else {
-			kept = keptByRule(out, root, u)
+			return keepDocument("the removal rule kept its instance: " + keptWhys(by))
+		case open:
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", stagedLabel(rec), handle, keptWhys(by))
+			return false
+		}
+		for _, k := range by {
+			reportKeptUnit(out, k)
 		}
 	}
 	if kept {
@@ -2107,7 +2192,8 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		if !launched {
 			defer removeLaunchSettings(instancePath)
 		}
-		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
+		// Not JustCreated: a session store that can't be read still keeps it.
+		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}
 		reviewFiles := errors.Is(retErr, removal.ErrReviewFiles)
 		if !keptByRule(stderr, root, u) {
 			_ = destroyInstanceFunc(instancePath)
@@ -2202,6 +2288,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, places); err != nil {
+		return err
+	}
+	if err := watch.MakeBuildCacheDir(instancePath); err != nil {
 		return err
 	}
 	// The digest of what Claude Code loads from the instance root, taken right
@@ -2477,26 +2566,31 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
 // launchplan.ApplyEnv, the path `niwa dispatch` uses. The settings it produces, with
-// creds and what watch.ReviewLaunchSettings gives, go into the file places
-// names, and the launch carries that file's path, so no value is on a command
-// line. Claude Code saves the path with the session, and a continuation's
-// saved-options check holds the file to what was written here. The option that
-// leaves the instance's settings out goes with the file, which holds the
-// session's hooks and limits.
+// creds, the session's own build cache and what watch.ReviewLaunchSettings
+// gives, go into the file places names, and the launch carries that file's
+// path, so no value is on a command line. Claude Code saves the path with the
+// session, and a continuation's saved-options check holds the file to what was
+// written here. The option that leaves the instance's settings out goes with
+// the file, which holds the session's hooks and limits.
 func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
 	workerEnv := launchplan.ApplyEnv(spec, map[string]any{}, os.Environ(), env)
 	// The settings are shaped on their own, with creds as further declared
 	// names, so creds are in the file and not in the process environment.
+	// A workspace's unset list can't take out creds or the build cache, which
+	// the session needs whatever that list says.
 	base, inFile := os.Environ(), env
 	inFile.Passthrough = slices.Clone(env.Passthrough)
-	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil })
+	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil || n == watch.BuildCacheEnv })
 	for _, name := range slices.Sorted(maps.Keys(creds)) {
 		base = append(base, fmt.Sprintf("%s=%v", name, creds[name]))
 		inFile.Passthrough = append(inFile.Passthrough, name)
 	}
 	base = append(base, watch.AttachmentsOffEnv+"=1", watch.WithheldNamesEnv+"="+strings.Join(places.Withheld, " "))
-	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv)
+	// go test writes to the build cache, and the person's own can't be written
+	// to here.
+	base = append(base, watch.BuildCacheEnv+"="+watch.BuildCacheDir(instancePath))
+	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv, watch.BuildCacheEnv)
 	doc := watch.ReviewLaunchSettings(instancePath, store, places)
 	launchplan.ApplyEnv(spec, doc, base, inFile)
 	if err := places.WriteLaunchSettings(doc); err != nil {

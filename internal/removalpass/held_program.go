@@ -20,15 +20,21 @@ import (
 
 // A program that hosts Claude Code can register a session before the session
 // has a conversation, a process or a job directory, so none of the signs the
-// passes read says it is needed. The holder record says it instead, and every
-// step of a pass that would remove something of an instance asks HeldByProgram
-// first, under the instance's lock, which registering a session takes too.
-// JudgeByRule asks as well, but not of an instance its caller just made, and
-// takes no lock itself. ProgramHold is asked by the commands a person or an
-// agent gives for one instance (destroy, reset, stop, retire, cleanup), by niwa
-// watch, by the sweep of worktrees whose session ended, and by
-// SettleStoredMapping before a session's record goes. A removal of the whole
-// workspace asks AnyProgramHold. Removing a named worktree asks nothing.
+// passes read says it is needed. The holder record says it instead. Every step
+// of a pass that would remove something of an instance asks OpenHold first,
+// which asks HeldByProgram and then for a process that has a session open, under
+// the instance's lock, which registering a session takes too. JudgeByRule asks
+// it as well, but not of an instance its caller just made, and takes no lock
+// itself. HeldByProgram alone is asked for a caller of JudgeByRule that sets
+// RegisteredOnly.
+// ProgramHold is asked by the commands a person or an agent gives for one
+// instance (destroy, reset, stop, retire, cleanup), before a session is started
+// again (resume and retask's core, for each caller), by niwa watch, by the
+// sweep of worktrees whose session ended, by SettleStoredMapping before a
+// session's record goes, and by OpenHold for each session it is about.
+// GoneInstanceHold is asked before a session is started again too, and by
+// OpenHold for an instance whose folder is gone. A removal of the whole workspace
+// asks AnyProgramHold. Removing a named worktree asks nothing.
 
 // listHolders is launchreg.ListHolders. A test replaces it to make one read
 // fail.
@@ -47,6 +53,43 @@ var listHolders = launchreg.ListHolders
 // by the backstop, DispatchBackstopTTL after its pending marker's time, and one
 // with a mapping goes by the reap once its session is gone.
 func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
+	return heldWhere(root, now,
+		func(h launchreg.HolderRecord) (bool, error) { return holdIsOn(h, instancePath) },
+		func(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool) bool {
+			return unreadHoldMayBeOnFolder(u, mappings, damaged, instancePath)
+		})
+}
+
+// GoneInstanceHold is HeldByProgram for an instance with nothing at its path,
+// and an empty reason for one that has something there. The instance has no
+// authority record to read then, so dispatchID is the one its launch record
+// names, empty when there is none. A holder record names the instance by that id
+// or by its path (sameGoneFolder).
+func GoneInstanceHold(root, instancePath, dispatchID string, now time.Time) KeepWhy {
+	if instancePath == "" {
+		return KeepWhy{}
+	}
+	if _, err := os.Lstat(instancePath); !errors.Is(err, fs.ErrNotExist) {
+		return KeepWhy{}
+	}
+	same := func(recorded string) (bool, error) { return sameGoneFolder(recorded, instancePath) }
+	return heldWhere(root, now,
+		func(h launchreg.HolderRecord) (bool, error) {
+			if dispatchID != "" && h.DispatchID == dispatchID {
+				return true, nil
+			}
+			return same(h.Instance)
+		},
+		func(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool) bool {
+			return unreadHoldMayBeOn(u, mappings, damaged, dispatchID, same)
+		})
+}
+
+// heldWhere is why a holder record keeps an instance: isOn says whether a record
+// is on it, and mayBeOn whether one that can't be read may be, given the workspace's
+// session records and whether any of those is damaged.
+func heldWhere(root string, now time.Time, isOn func(launchreg.HolderRecord) (bool, error),
+	mayBeOn func(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool) bool) KeepWhy {
 	holders, unread, err := listHolders(root)
 	if err != nil {
 		return holdersUnread(root, err)
@@ -56,7 +99,7 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 		if !keepsInstance(h, now) {
 			continue
 		}
-		on, err := holdIsOn(h, instancePath)
+		on, err := isOn(h)
 		if on && !h.Holds() {
 			return HeldWhy("a program that hosts Claude Code began to register session " + h.SessionID + " in it, and the wait for that isn't over " + holderNote(root, h))
 		}
@@ -76,7 +119,7 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 	}
 	mappings, damaged, err := workspace.ReadSessionStore(root)
 	for _, u := range unread {
-		if err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instancePath) {
+		if err != nil || mayBeOn(u, mappings, len(damaged) > 0) {
 			return recordUnread(root, "a holder record niwa can't read may name it", u)
 		}
 	}
@@ -86,8 +129,9 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 // ProgramHold is why a program that hosts Claude Code keeps the instance at
 // instancePath or the session sessionID, wherever that session's instance is.
 // Either may be empty. An instance that isn't there is asked about by its
-// session alone. As with HeldByProgram, the answer is good only while the
-// caller has the instance's lock.
+// session alone, and GoneInstanceHold asks about the instance itself. As with
+// HeldByProgram, the answer is good only while the caller has the instance's
+// lock.
 func ProgramHold(root, instancePath, sessionID string, now time.Time) KeepWhy {
 	if instancePath != "" {
 		if _, err := os.Lstat(instancePath); !errors.Is(err, fs.ErrNotExist) {
@@ -259,8 +303,27 @@ func sameFolder(recorded, instancePath string) (bool, error) {
 	return os.SameFile(a, b), nil
 }
 
+// sameGoneFolder is sameFolder for an instancePath with nothing at it: recorded
+// has to have the same last name in the same folder. Letter case doesn't count:
+// a disk may ignore it, and with no folder there to compare, a refusal too many
+// is safer than a hold not seen.
+func sameGoneFolder(recorded, instancePath string) (bool, error) {
+	if !strings.EqualFold(filepath.Base(recorded), filepath.Base(instancePath)) {
+		return false, nil
+	}
+	return sameFolder(filepath.Dir(recorded), filepath.Dir(instancePath))
+}
+
+// unreadHoldMayBeOnFolder is unreadHoldMayBeOn for the instance that is there at
+// instancePath.
+func unreadHoldMayBeOnFolder(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool, instancePath string) bool {
+	return unreadHoldMayBeOn(u, mappings, damaged, dispatchOf(instancePath),
+		func(recorded string) (bool, error) { return sameFolder(recorded, instancePath) })
+}
+
 // unreadHoldMayBeOn reports whether a holder record that can't be read may be
-// on the instance at instancePath. The session's own mapping, written before a
+// on an instance: the one with dispatchID, empty when it has none that can be
+// read, whose path same knows. The session's own mapping, written before a
 // registration finishes, says which instance it is on: by its dispatch id where
 // the instance has one too, as in holdIsOn, and otherwise by its path. A path
 // with nothing at it says nothing: the instance was removed, or renamed. Without
@@ -268,8 +331,7 @@ func sameFolder(recorded, instancePath string) (bool, error) {
 // isn't on an instance whose mappings are all of other sessions, provided every
 // session record could be read; it may be on any other. So one damaged file
 // doesn't stop every removal in the workspace.
-func unreadHoldMayBeOn(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool, instancePath string) bool {
-	dispatchID := dispatchOf(instancePath)
+func unreadHoldMayBeOn(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool, dispatchID string, same func(recorded string) (bool, error)) bool {
 	others := false
 	for _, m := range mappings {
 		own := u.SessionID != "" && m.SessionID == u.SessionID
@@ -280,7 +342,7 @@ func unreadHoldMayBeOn(u launchreg.UnreadHolder, mappings []workspace.SessionMap
 			damaged = damaged || m.PathUnread != ""
 			continue
 		}
-		on, err := sameFolder(m.InstancePath, instancePath)
+		on, err := same(m.InstancePath)
 		if !own {
 			others = others || on
 			continue
@@ -330,7 +392,7 @@ func namelessHoldMayBeOn(root string, u launchreg.UnreadHolder, name string) boo
 		return false
 	}
 	mappings, damaged, err := workspace.ReadSessionStore(root)
-	return err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instance)
+	return err != nil || unreadHoldMayBeOnFolder(u, mappings, len(damaged) > 0, instance)
 }
 
 // anyHolder reports whether the workspace has a holder record, one that can't be

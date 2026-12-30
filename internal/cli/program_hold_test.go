@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,14 +14,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-const holdTestDispatch = "0e000000-0000-4000-8000-00000000000e"
+const (
+	holdTestDispatch = "0e000000-0000-4000-8000-00000000000e"
+	// holdTestProgram is the program each hold's record names.
+	holdTestProgram = "a.program"
+)
 
 // holderRecord writes text as the holder record of name, a session id in every
 // real one, and returns its path.
@@ -37,10 +49,16 @@ func holderRecord(t *testing.T, root, name, text string) string {
 // holdSession makes a program hold the session in instance.
 func holdSession(t *testing.T, root, instance, sessionID string) {
 	t.Helper()
+	holdDispatch(t, root, instance, sessionID, holdTestDispatch)
+}
+
+// holdDispatch is holdSession for a record that names the dispatch id.
+func holdDispatch(t *testing.T, root, instance, sessionID, dispatchID string) {
+	t.Helper()
 	at := time.Now().Add(-time.Minute)
 	data, err := json.Marshal(launchreg.HolderRecord{
-		Schema: launchreg.HolderSchema, Program: "a.program", CopyID: "copy-1", SessionID: sessionID,
-		DispatchID: holdTestDispatch, Instance: instance, PreparedAt: at, RegisteredAt: &at,
+		Schema: launchreg.HolderSchema, Program: holdTestProgram, CopyID: "copy-1", SessionID: sessionID,
+		DispatchID: dispatchID, Instance: instance, PreparedAt: at, RegisteredAt: &at,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +77,9 @@ func dropHold(t *testing.T, root, sessionID string) {
 }
 
 // assertHoldRefusal checks that err is the refusal a hold gives: its reason
-// word, its answer, the session, and what ends the hold.
+// word, its answer, what ends the hold, and the program the holder record names.
+// A record that can't be read names no program, so the refusal for one has to
+// name the folder the record is in.
 func assertHoldRefusal(t *testing.T, err error, answer string) {
 	t.Helper()
 	if err == nil {
@@ -73,6 +93,13 @@ func assertHoldRefusal(t *testing.T, err error, answer string) {
 	}
 	if !strings.Contains(err.Error(), "niwa hold end") {
 		t.Errorf("the refusal doesn't say how the hold ends: %v", err)
+	}
+	if answer == clidoc.AnswerCouldNotCheck {
+		if !strings.Contains(err.Error(), holdersFolder) {
+			t.Errorf("the refusal doesn't name the folder of the record it can't read: %v", err)
+		}
+	} else if !strings.Contains(err.Error(), holdTestProgram) {
+		t.Errorf("the refusal doesn't name the program %q: %v", holdTestProgram, err)
 	}
 }
 
@@ -410,5 +437,105 @@ func TestProgramHold_TheSweepNeedsTheInstanceLock(t *testing.T) {
 	n, out := sweep(t, f, jobs)
 	if _, err := os.Stat(sts[0].WorktreePath); n != 0 || errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the sweep removed %d with the lock taken (%v):\n%s", n, err, out)
+	}
+}
+
+// niwa resume leaves a composed session alone for as long as the program holds
+// it: it starts nothing and writes nothing. Once the hold has ended, it starts
+// the session, and not another one the program had registered in the instance
+// before and never launched.
+func TestProgramHold_KeepsAComposedSessionFromResume(t *testing.T) {
+	f := newResumeFixture(t, "")
+	f.presentInstance(t)
+	f.writeTranscript(t, resumeTestSessionID)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(launchreg.WritePending(f.instancePath()))
+	key, err := launchreg.NewCallerKey()
+	must(err)
+	register := func(id string) {
+		t.Helper()
+		must(launchreg.Register(t.Context(), launchreg.Registering{
+			Root: f.root, Instance: f.instancePath(), SessionID: id, DispatchID: resumeTestDispatchID,
+			CallerKey: key, Agent: "claude", Program: holdTestProgram, CopyID: "copy-1",
+		}))
+	}
+	list := launchreg.ListProcesses
+	t.Cleanup(func() { launchreg.ListProcesses = list })
+	launchreg.ListProcesses = func(context.Context, string) *removal.Listing { return &removal.Listing{} }
+	endHold := func(id string) {
+		t.Helper()
+		must(launchreg.EndHold(t.Context(), launchreg.Ending{
+			Root: f.root, Instance: f.instancePath(), SessionID: id,
+			Program: holdTestProgram, CopyID: "copy-1", ClaudeDir: filepath.Join(f.home, ".claude"),
+		}))
+	}
+	register(lifecycleNewID)
+	endHold(lifecycleNewID)
+	register(resumeTestSessionID)
+	// The settings and variables a composed launch records.
+	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
+	if !ok {
+		t.Fatal("no launch description for Claude Code")
+	}
+	shape := launchplan.EnvShape{
+		KotoDispatcher: true, ReapKey: resumeTestDispatchID, DispatchID: resumeTestDispatchID,
+		Mode: config.DispatchModeAuto, SessionStateDir: workspace.SessionStateDir(f.root), CallerKey: key,
+	}
+	settings := map[string]any{launchplan.HooksKey: map[string]any{
+		launchplan.ResumedHookEvent: launchplan.NamedStartHook(workspace.HookNiwaLink(f.root, resumeTestInstance)),
+	}}
+	launchplan.ApplyEnv(spec, settings, nil, shape)
+	text, _ := launchplan.RenderSettings(settings)
+	must(launchreg.Compose(t.Context(), launchreg.Composing{
+		Root: f.root, Instance: f.instancePath(), SessionID: resumeTestSessionID, DispatchID: resumeTestDispatchID,
+		Launch: workspace.LaunchRecord{
+			Agent: "claude", PermissionMode: "default", SessionName: resumeTestName, DispatchMode: config.DispatchModeAuto,
+			Settings: text, Env: launchplan.EnvValues(nil, shape),
+		},
+	}))
+	files := func() map[string]string {
+		found := map[string]string{}
+		for _, dir := range []string{f.home, f.root} {
+			must(filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+				if err != nil || !d.Type().IsRegular() {
+					return err
+				}
+				text, err := os.ReadFile(path)
+				found[path] = string(text)
+				return err
+			}))
+		}
+		return found
+	}
+
+	before := files()
+	stdout, _, err := runResumeJSON(t, resumeTestSessionID)
+	if err == nil || decodeRefusal(t, []byte(stdout)).Reason != clidoc.ReasonHeldByProgram {
+		t.Errorf("resuming the held session gives %v: %s", err, stdout)
+	}
+	if calls := f.calls(t); len(calls) > 0 {
+		t.Errorf("resuming the held session starts something: %q", calls)
+	}
+	for path, text := range files() {
+		if was, ok := before[path]; !ok || was != text {
+			t.Errorf("resuming the held session writes %s", path)
+		}
+		delete(before, path)
+	}
+	if len(before) > 0 {
+		t.Errorf("resuming the held session removes %d files", len(before))
+	}
+
+	endHold(resumeTestSessionID)
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Errorf("once the hold ended, a resume fails: %v\n%s", err, stderr)
+	}
+	if calls := fmt.Sprint(f.calls(t)); !strings.Contains(calls, resumeTestSessionID) || strings.Contains(calls, lifecycleNewID) {
+		t.Errorf("once the hold ended, a resume starts %q", calls)
 	}
 }

@@ -46,13 +46,14 @@ const (
 	watchCharPRURL     = "https://github.com/acme/widget/pull/7"
 
 	// The settings file the stage launches with: the switch that turns
-	// attachments off, its reap key and the wake launch variables (the home
-	// shown as <home>), the hooks (shown as <hooks>), the permission mode, the instruction files Claude Code reads,
-	// and nothing else, since the fixture workspace declares no
-	// [session.dispatch_env] and its instance holds no model credential. A
-	// fresh stage mints its key from the pinned random source. The env's
-	// names are in the order launchplan.ApplyEnv writes them.
-	watchCharStageSettings = `{"disableAllHooks":false,"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1","NIWA_WATCH_WITHHELD":"CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ACCESS_TOKEN NIWA_CALLER_KEY","NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
+	// attachments off, its own Go build cache (the instance shown as
+	// <instance>), its reap key and the wake launch variables (the home shown
+	// as <home>), the hooks (shown as <hooks>), the permission mode, the
+	// instruction files Claude Code reads, and nothing else, since the fixture
+	// workspace declares no [session.dispatch_env] and its instance holds no
+	// model credential. A fresh stage mints its key from the pinned random
+	// source. The env's names are in the order launchplan.ApplyEnv writes them.
+	watchCharStageSettings = `{"disableAllHooks":false,"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1","NIWA_WATCH_WITHHELD":"CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ACCESS_TOKEN NIWA_CALLER_KEY","GOCACHE":"<instance>/go-build-cache","NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
 	// The launch carries the file's path: assertStageSettings checks it and
 	// what the file holds.
 	watchCharSettingsPath = "<settings file>"
@@ -77,6 +78,7 @@ func assertStageSettings(t *testing.T, path, inst, home string, sandbox bool) {
 		t.Fatal(err)
 	}
 	want := strings.Replace(watchCharStageSettings, "<hooks>", strings.ReplaceAll(string(hooks), home, "<home>"), 1)
+	want = strings.Replace(want, "<instance>", inst, 1)
 	if sandbox {
 		rules, err := json.Marshal(append([]string{"WebFetch(domain:*)"}, recordedPlaces(t, inst).Keys...))
 		if err != nil {
@@ -244,6 +246,7 @@ func setupWatchCharEnv(t *testing.T) (root, home string) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	makeSessionsDir(t, jobsDirFor(home))
 	root = setupDispatchWorkspace(t)
 	prev := goBuildDirsFunc
 	goBuildDirsFunc = func(context.Context) []string { return nil }

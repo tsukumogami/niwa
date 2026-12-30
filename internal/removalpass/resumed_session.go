@@ -21,7 +21,8 @@ import (
 // authority check` (resumedDispatch in internal/authcheck), retask and resume
 // (ResumedRunningID and the running-id match in resolveLaunchRecord), and stop
 // and cleanup (stopRunningID, which asks ResumedRunningID). Cleanup removes the
-// session on that answer.
+// session on that answer. Dispatch asks CallerRunningID for the mode a
+// dispatcher's session was last seen in.
 // The observer asks ObservedRunningID, which ResumedRunningID is built on: it
 // says whether the tie is certain, and the observer alone gives it a
 // directory of its own to read.
@@ -162,6 +163,14 @@ func resumedRunningIDOrErr(original, instancePath, root string) (string, error) 
 // user database names and no other.
 func ObservedRunningID(original, instancePath, root string, recordsRoot RecordsRoot) (running string, ok bool) {
 	return observedRunningID(original, instancePath, root, recordsRoot, AuthorityReadSessionMapping)
+}
+
+// CallerRunningID is ObservedRunningID for a dispatch, which reads its
+// workspace's session mappings once: lookup gives the one it read.
+func CallerRunningID(original, instancePath string, lookup func(sessionID string) (workspace.SessionMapping, error)) (running string, ok bool) {
+	return observedRunningID(original, instancePath, "", CallerRecordsRoot, func(_, id string) (workspace.SessionMapping, error) {
+		return lookup(id)
+	})
 }
 
 // observedRunningID is ObservedRunningID with the mapping read by read.

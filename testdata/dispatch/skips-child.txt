@@ -15,9 +15,10 @@ stderr|004 "running setup script app/01-ready.sh"
 stderr|005 "[app/01-ready.sh] ready"
 stderr|006 "created <instance-1> (2 repos) → <base>/work/<instance-1>"
 stderr|007 "warning: <base>/work/<instance-1> is untrusted in Claude Code, so it won't run niwa's worktree hooks there; trust the workspace root in Claude Code, or set [claude] trust_instances = true"
-stderr|008 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
-stderr|009 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
-stderr|010 ""
+stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, bypassPermissions"
+stderr|009 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
+stderr|010 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
+stderr|011 ""
 start claude --bg #1 dir = "<base>/work/<instance-1>"
 start claude --bg #1 --settings:.enabledMcpjsonServers[0] = "first"
 start claude --bg #1 --settings:.enabledMcpjsonServers[1] = "second"
@@ -577,14 +578,14 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 - start claude --bg #1 args = "--bg" "--resume" "00000002-0000-4000-8000-000000000000" "--permission-mode" "bypassPermissions" "--settings" ...
 + start claude --bg #1 args = "--bg" "--resume" "00000002-0000-4000-8000-000000000000" "--permission-mode" "bypassPermissions" "--model=haiku" "--settings" ...
 == dispatch permission-mode-plan
-- stderr|008 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
-- stderr|009 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
-- stderr|010 ""
+- stderr|009 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
+- stderr|010 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
+- stderr|011 ""
 - start claude --bg #1 --|006 "Permission mode: bypassPermissions"
 - start claude --bg #1 args = "--bg" "--permission-mode" "bypassPermissions" "--settings" ... "--" ...
 - file work/.niwa-launch/<id-2>.json:.permission_mode = "bypassPermissions"
-+ stderr|008 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
-+ stderr|009 ""
++ stderr|009 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
++ stderr|010 ""
 + start claude --bg #1 --|006 "Permission mode: plan"
 + start claude --bg #1 args = "--bg" "--permission-mode" "plan" "--settings" ... "--" ...
 + file work/.niwa-launch/<id-2>.json:.permission_mode = "plan"
@@ -594,11 +595,11 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 + stdout|003 "  permission mode: plan"
 + start claude --bg #1 args = "--bg" "--resume" "00000002-0000-4000-8000-000000000000" "--permission-mode" "plan" "--settings" ...
 == dispatch permission-mode-bypass
-- stderr|008 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
-- stderr|009 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
-- stderr|010 ""
-+ stderr|008 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
-+ stderr|009 ""
+- stderr|009 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
+- stderr|010 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
+- stderr|011 ""
++ stderr|009 "niwa dispatch: KOTO_DISPATCHER_PREFIX isn't set to a koto workspace prefix here, so the worker records dispatcher anchor-00000001-0000-4000-8000-000000000000 without one and koto places its pointer under the worker's own workspace"
++ stderr|010 ""
 == resume permission-mode-bypass
 == dispatch name
 - <instance-1> is work+-<random>
@@ -695,9 +696,9 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 + start claude --bg #1 args = "--bg" "--permission-mode" "bypassPermissions" "--agent" "reviewer" "--settings" ... "--" ...
 == resume agent
 == dispatch profile
-- stderr|010 ""
-+ stderr|010 "niwa dispatch: launched with dispatch profile \"narrow\""
-+ stderr|011 ""
+- stderr|011 ""
++ stderr|011 "niwa dispatch: launched with dispatch profile \"narrow\""
++ stderr|012 ""
 + start claude --bg #1 --settings:.env.ENABLE_CLAUDEAI_MCP_SERVERS = "false"
 + start claude --bg #1 --settings:.env.NIWA_DISPATCH_PROFILE = "narrow"
 + start claude --bg #1 --settings:.permissions.deny[0] = "Artifact"
@@ -817,10 +818,10 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 + start claude --bg #1 env NIWA_DISPATCH_MODE = "interactive"
 + file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.dispatch_mode = "interactive"
 == dispatch accept-session-messages
-- stderr|010 ""
-+ stderr|010 "niwa dispatch: this worker accepts messages from other sessions without asking (source: --accept-session-messages); see https://github.com/tsukumogami/niwa/blob/main/docs/guides/session-message-acceptance.md"
-+ stderr|011 "niwa dispatch: note: accepting messages without asking is inbound only. A message this worker sends into a session launched without it, such as a coordinator dispatched earlier, one dispatched with the behavior off, or one another tool started, still waits for approval there when the two run in different permission modes; dispatching that session again with the behavior on clears it. Your own interactive Claude Code sessions are one such case, and they are governed by your Claude Code user settings, which niwa doesn't change. To accept there too, set \"Messages from your other sessions\" to accept in Claude Code's /config, or add \"crossSessionInbound\": \"accept\" to ~/.claude/settings.json. That change applies to every Claude Code session you run and to messages from any session able to reach yours, on this machine or elsewhere. niwa will show this again until it's been shown at a terminal; it's also at https://github.com/tsukumogami/niwa/blob/main/docs/guides/session-message-acceptance.md"
-+ stderr|012 ""
+- stderr|011 ""
++ stderr|011 "niwa dispatch: this worker accepts messages from other sessions without asking (source: --accept-session-messages); see https://github.com/tsukumogami/niwa/blob/main/docs/guides/session-message-acceptance.md"
++ stderr|012 "niwa dispatch: note: accepting messages without asking is inbound only. A message this worker sends into a session launched without it, such as a coordinator dispatched earlier, one dispatched with the behavior off, or one another tool started, still waits for approval there when the two run in different permission modes; dispatching that session again with the behavior on clears it. Your own interactive Claude Code sessions are one such case, and they are governed by your Claude Code user settings, which niwa doesn't change. To accept there too, set \"Messages from your other sessions\" to accept in Claude Code's /config, or add \"crossSessionInbound\": \"accept\" to ~/.claude/settings.json. That change applies to every Claude Code session you run and to messages from any session able to reach yours, on this machine or elsewhere. niwa will show this again until it's been shown at a terminal; it's also at https://github.com/tsukumogami/niwa/blob/main/docs/guides/session-message-acceptance.md"
++ stderr|013 ""
 + start claude --bg #1 --settings:.crossSessionInbound = "accept"
 + file work/.niwa-launch/<id-2>.json:.settings:.crossSessionInbound = "accept"
 + file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.accepts_session_messages = true
@@ -829,9 +830,9 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 == dispatch accept-session-messages-off
 == resume accept-session-messages-off
 == dispatch keep-alive
-- stderr|010 ""
-+ stderr|010 "niwa dispatch: keep-alive was requested, but this worker is not starting with remote control; keep-alive only applies to remote-control sessions, so the worker will start without it"
-+ stderr|011 ""
+- stderr|011 ""
++ stderr|011 "niwa dispatch: keep-alive was requested, but this worker is not starting with remote control; keep-alive only applies to remote-control sessions, so the worker will start without it"
++ stderr|012 ""
 == resume keep-alive
 == dispatch keep-alive-off
 == resume keep-alive-off
@@ -1076,8 +1077,9 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 - stderr|005 "[app/01-ready.sh] ready"
 - stderr|006 "created <instance-1> (2 repos) → <base>/work/<instance-1>"
 - stderr|007 "warning: <base>/work/<instance-1> is untrusted in Claude Code, so it won't run niwa's worktree hooks there; trust the workspace root in Claude Code, or set [claude] trust_instances = true"
-- stderr|008 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
-- stderr|010 ""
+- stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, bypassPermissions"
+- stderr|009 "niwa dispatch: derived --permission-mode bypassPermissions from the workspace's declared permissions posture"
+- stderr|011 ""
 - start claude --bg #1 dir = "<base>/work/<instance-1>"
 - start claude --bg #1 --settings:.enabledMcpjsonServers[0] = "first"
 - start claude --bg #1 --settings:.enabledMcpjsonServers[1] = "second"
@@ -1184,8 +1186,9 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 + stderr|006 "[app/01-ready.sh] ready"
 + stderr|007 "created <instance-1> (2 repos) → <base>/work/<instance-1>"
 + stderr|008 "warning: <base>/work/<instance-1> is untrusted in Claude Code, so it won't run niwa's worktree hooks there; trust the workspace root in Claude Code, or set [claude] trust_instances = true"
-+ stderr|010 "niwa: codex will not open a session while its turn is still running. The worker is going; resume it with the command above once it finishes."
-+ stderr|011 ""
++ stderr|009 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, bypassPermissions"
++ stderr|011 "niwa: codex will not open a session while its turn is still running. The worker is going; resume it with the command above once it finishes."
++ stderr|012 ""
 + start codex -c #1 dir = "<base>/work/<instance-1>"
 + start codex -c #1 args = "-c" "projects={\"<base>/work/<instance-1>\"={trust_level=\"trusted\"}}" "mcp" "list" "--json"
 + start codex -c #1 env HOME = "<base>/home"
@@ -1281,6 +1284,7 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 - stdout|004 "  niwa sessions 00000002 --last-message"
 - stdout|005 "  niwa stop 00000002"
 - stdout|006 ""
+- stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, bypassPermissions"
 - start claude --bg #1 --settings:.env.NIWA_DISPATCH_ID = "<id-2>"
 - start claude --bg #1 --settings:.env.NIWA_REAP_KEY = "<id-2>"
 - start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-2>,niwa.parent.session.id=00000001-0000-4000-8000-000000000000,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
@@ -1388,6 +1392,7 @@ file work/.niwa/sessions/00000002-0000-4000-8000-000000000000.json:.transcript_p
 + stdout:.session.session_id = "00000002-0000-4000-8000-000000000000"
 + stdout:.session.short_id = "00000002"
 + stdout:.session.workspace_root = "<base>/work"
++ stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-2> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, bypassPermissions"
 + start claude --bg #1 --settings:.env.NIWA_DISPATCH_ID = "<id-1>"
 + start claude --bg #1 --settings:.env.NIWA_REAP_KEY = "<id-1>"
 + start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.parent.session.id=00000001-0000-4000-8000-000000000000,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"

@@ -19,6 +19,7 @@ resource attributes you already set.
 | `niwa.authority.level` | The dispatch's resolved authority level: `autonomous`, `supervised` or `strict` | Never, for a Claude worker |
 | `niwa.authority.grant` | The granted authorities in `merge-pr`, `close-issue`, `cut-release` order, joined with `/` (`merge-pr/close-issue`), or `none` | Never, for a Claude worker |
 | `niwa.dispatch.purpose` | `delivery` or `evaluation`, the dispatch's recorded purpose (see [What a dispatch is for](#what-a-dispatch-is-for)) | The dispatch has no recorded purpose |
+| `niwa.host.name` | The name of the program that holds the session (see [A session a program starts](#a-session-a-program-starts)) | Always, for a worker `niwa dispatch` starts |
 
 The two authority attributes are observability only. The record dispatch
 writes into the instance before the worker starts is what anything that
@@ -100,12 +101,13 @@ you dispatch from exports it, niwa carries those entries forward:
 
 niwa reads only that one key of the settings file and never prints it. If the
 inherited value can't be carried safely (the settings file can't be read,
-isn't a regular file, is larger than 1 MiB or isn't valid JSON, the key isn't
-a string, or an entry isn't a single `key=value` pair of printable ASCII
-without spaces, `,`, `;`, `\` or `"`, with key and value at most 255 characters), niwa
-sends no attributes at all, prints a warning that names the reason and quotes
-nothing, and the dispatch still goes ahead. The worker then gets exactly what
-it would have had without niwa: your attributes, and no lineage.
+isn't a regular file, is larger than 1 MiB or isn't valid JSON, its `env`
+isn't an object, the key isn't a string, or an entry isn't a single `key=value`
+pair of printable ASCII without spaces, `,`, `;`, `\` or `"`, with key and value
+at most 255 characters), niwa sends no attributes at all, prints a warning that
+names the reason and quotes nothing, and the dispatch still goes ahead. The
+worker then gets exactly what it would have had without niwa: your attributes,
+and no lineage.
 
 What this means for what you set:
 
@@ -146,9 +148,10 @@ reason says what to fix:
 | Reason | What to do |
 |---|---|
 | `the file can't be read` | Check the settings file's permissions. |
-| `the file isn't a regular file` | Replace the directory, device or FIFO at that path with the settings file. |
+| `the file isn't a regular file` | Replace the directory, device, FIFO or socket at that path with the settings file. |
 | `the file is larger than 1 MiB` | Trim the settings file; niwa won't read one past 1 MiB. |
 | `the file isn't valid JSON` | Fix the syntax, such as a trailing comma, in the settings file. |
+| `its env isn't an object` | Write `env` in the settings file as an object of names and values, `{"NAME": "value"}`. |
 | `its env.OTEL_RESOURCE_ATTRIBUTES isn't a string` | Write the value as one quoted string of `key=value` entries joined with `,`. |
 | `it has an entry the attribute parser rejects` | Fix the entry in the settings file's `env` or in the shell's `OTEL_RESOURCE_ATTRIBUTES`: each must be a single `key=value` pair of printable ASCII without spaces, `,`, `;`, `\` or `"`, key and value at most 255 characters. Claude Code would drop the whole list for that entry anyway. |
 
@@ -163,6 +166,32 @@ goes stale when yours change.
 A session you reopen yourself with plain `claude --resume`, outside the daemon,
 starts a new process without niwa's settings document and doesn't carry the
 attributes either.
+
+## A session a program starts
+
+A program that hosts Claude Code can have
+[the library](library.md#starting-the-session) compose a session's launch. That
+session gets the attributes above, with these differences:
+
+- The last one is `niwa.host.name`, the name the program registered the session
+  under.
+- There is no parent session, requested skill or purpose. The level is `strict` and
+  the grant `none`.
+- `niwa.brief.id` is the digest of the session's task, and is left out when it has
+  none.
+
+The program passes the session's variables itself, and niwa writes none of their
+values to a file. So your own attributes are carried by another rule than
+[a dispatch's](#your-own-resource-attributes-are-kept):
+
+- When your Claude Code settings file sets some, the session gets those and niwa's.
+  Attributes that only the program's variables have are left out, and the launch
+  has a warning that says so.
+- When it sets none, the session gets the ones in the program's variables and
+  niwa's, in its environment alone.
+- When the ones to carry can't be read, nothing of niwa's is sent, as with a
+  dispatch, and the launch has a warning. The program's own don't count here when
+  your settings file sets some: they are left out as above.
 
 ## Seeing a dispatch's identity
 

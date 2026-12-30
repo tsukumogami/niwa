@@ -119,7 +119,7 @@ func TestGateHookDeepLookLimit(t *testing.T) {
 				cmd := &cobra.Command{}
 				cmd.SetOut(&out)
 				start := time.Now()
-				err := runGateUnderWatchdog(cmd, "", func(deep *deepLook) ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
+				_, err := runGateUnderWatchdog(cmd, "", func(deep *deepLook) ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
 					time.Sleep(tc.before)
 					if tc.look > 0 {
 						end := deep.begin()

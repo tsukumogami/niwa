@@ -41,16 +41,16 @@ type EnvShape struct {
 	// removalpass.ReapKeyPattern is not set, and an inherited value is removed either way.
 	ReapKey string
 	// DispatchID and Workspace are the values NIWA_DISPATCH_ID and
-	// NIWA_WORKSPACE get. Only dispatch fills them. One that doesn't match
-	// identityPattern is not set, and an inherited value is removed
-	// either way, so a launch that isn't a dispatch never carries one.
+	// NIWA_WORKSPACE get. Dispatch fills them, and so does a launch composed
+	// for a program. One that doesn't match identityPattern is not set, and
+	// an inherited value is removed either way, so no other launch carries one.
 	DispatchID string
 	Workspace  string
 	// Mode is the value NIWA_DISPATCH_MODE gets: config.DispatchModeInteractive
-	// or config.DispatchModeAuto. Only dispatch fills it, and it fills it on
-	// every dispatch. Any other value, "" included, sets nothing, and an
-	// inherited value is removed either way, so a launch that isn't a dispatch
-	// (a watch review or continuation, a resume's or a wake's base) never
+	// or config.DispatchModeAuto. Every dispatch fills it, and so does every
+	// launch composed for a program. Any other value, "" included, sets
+	// nothing, and an inherited value is removed either way, so no other
+	// launch (a watch review or continuation, a resume's or a wake's base)
 	// carries one from the environment niwa was started in.
 	Mode string
 	// Purpose is the value NIWA_DISPATCH_PURPOSE gets: lineage.PurposeDelivery
@@ -77,28 +77,31 @@ type EnvShape struct {
 	// niwa's own: an inherited value of either is removed, a passthrough
 	// declaration of either included, and DispatcherAnchor and
 	// DispatcherPrefix are set in both halves when they have koto's shape.
-	// Dispatch sets it with the dispatching session's values, and resume and
-	// a retask's wake set it with none, then put back what the launch record
-	// holds. A launch that leaves it false (a watch review) shapes the two
+	// Dispatch sets it with the dispatching session's values, a launch
+	// composed for a program sets it with none, and resume and a retask's
+	// wake set it with none, then put back what the launch record holds. A
+	// launch that leaves it false (a watch review) shapes the two
 	// names like any other.
 	KotoDispatcher   bool
 	DispatcherAnchor string
 	DispatcherPrefix string
 	// SessionStateDir is the value NIWA_SESSION_STATE_DIR gets: the
 	// workspace's session-state directory, where a program inside the session
-	// finds its own state file. Only dispatch fills it; a value that isn't an
-	// absolute, clean path sets nothing, and an inherited value is removed
-	// either way. Resume and a retask's wake put it back from the launch
-	// record (RecordedEnv, internal/cli's wakeRecordedEnv).
+	// finds its own state file. Only dispatch and a launch composed for a
+	// program fill it; a value that isn't an absolute, clean path sets
+	// nothing, and an inherited value is removed either way. Resume and a
+	// retask's wake put it back from the launch record (RecordedEnv,
+	// internal/cli's wakeRecordedEnv).
 	SessionStateDir string
 	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key dispatch
-	// minted for this worker (launchreg.NewCallerKey). Only dispatch fills it; a value
+	// minted for this session (launchreg.NewCallerKey), or PrepareInstance
+	// for a program's. Only dispatch and a composed launch fill it; a value
 	// that isn't a well-formed key sets nothing, and an inherited value is
 	// removed either way, so a worker never carries its dispatcher's key. It
 	// goes in both halves, as the other identity values do: a background
 	// worker gets its environment from the daemon and the settings document,
-	// not from the process niwa starts. EnvValues leaves it out of the
-	// launch record's Env.
+	// not from the process niwa starts. EnvValues leaves it out of the launch
+	// record's Env.
 	CallerKey string
 	// StagedSession and KotoHome are a staged document session's marker
 	// (config.StagedSessionEnv) and its koto store (config.KotoHomeEnv). Only
@@ -128,8 +131,9 @@ type EnvShape struct {
 	// KOTO_WAKE_WATCHER_ON to it, in both halves, whether or not the switch
 	// is on. An inherited value of either is removed on every launch, a
 	// passthrough declaration included, so the only values a session sees are
-	// the ones niwa sets. Every launch fills it: dispatch, a watch review,
-	// resume and a retask's wake.
+	// the ones niwa sets. Dispatch, a watch review, resume and a retask's wake
+	// fill it. A launch composed for a program doesn't, since niwa can't wake
+	// that session.
 	WakeWatcherOn string
 }
 
@@ -242,7 +246,7 @@ func EnvValues(base []string, shape EnvShape) map[string]string {
 
 // ShapeEnv computes both halves of ApplyEnv. See there.
 func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true, config.ResumedFromEnv: true, config.StagedSessionEnv: true, config.KotoWakeWatcherEnv: true, config.KotoWakeWatcherOnEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true, config.ResumedFromEnv: true, config.StartIDEnv: true, config.StagedSessionEnv: true, config.KotoWakeWatcherEnv: true, config.KotoWakeWatcherOnEnv: true}
 	if shape.KotoHome != "" {
 		drop[config.KotoHomeEnv] = true
 	}
@@ -257,7 +261,7 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 		drop[n] = true
 	}
 	if shape.Lineage != "" {
-		drop["OTEL_RESOURCE_ATTRIBUTES"] = true
+		drop[ResourceAttributes] = true
 	}
 	// A profile stops at the session it was asked for. An inherited marker
 	// means the dispatcher itself runs under a profile, so its profile's env
@@ -303,8 +307,8 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 
 	var env EnvObject
 	if shape.Lineage != "" {
-		proc = append(proc, "OTEL_RESOURCE_ATTRIBUTES="+shape.Lineage)
-		env.Set("OTEL_RESOURCE_ATTRIBUTES", shape.Lineage)
+		proc = append(proc, ResourceAttributes+"="+shape.Lineage)
+		env.Set(ResourceAttributes, shape.Lineage)
 	}
 	for _, n := range shape.Passthrough {
 		if v, ok := values[n]; ok {

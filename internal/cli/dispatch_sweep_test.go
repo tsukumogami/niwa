@@ -20,6 +20,7 @@ func dispatchSweep(t *testing.T, fx sweepRuleFixture) string {
 	t.Helper()
 	chdir(t, fx.f.root)
 	installDispatchFakes(t, fx.f.root)
+	makeSessionsDir(t, defaultJobsDir()) // the fakes name a Claude Code directory of their own
 	var cmdErr string
 	var err error
 	osErr := captureOSStderr(t, func() {

@@ -157,10 +157,11 @@ func AuthorityCopyPath(root, dispatchID string) string {
 	return filepath.Join(root, AuthorityCopyDirName, dispatchID+".json")
 }
 
-// WriteAuthorityCopy writes the copy of rec, a record dispatch has stamped,
-// the way WriteAuthorityRecord writes the record, creating the directory
-// (mode 0700) when it is missing. Like WriteAuthorityRecord it is a launch
-// writer; every later write goes through RewriteAuthorityRecord.
+// WriteAuthorityCopy writes the copy of rec, a record stamped by dispatch, by
+// niwa watch or by a launch composed for a program, the way
+// WriteAuthorityRecord writes the record, creating the directory (mode 0700)
+// when it is missing. Like WriteAuthorityRecord it is a launch writer; every
+// later write goes through RewriteAuthorityRecord.
 func WriteAuthorityCopy(root string, rec authority.Record) error {
 	if !authority.ValidDispatchID(rec.DispatchID) {
 		return fmt.Errorf("copying the authority record: invalid dispatch id")
@@ -183,9 +184,12 @@ func ReadAuthorityCopy(root, dispatchID string) (rec authority.Record, found boo
 
 // RemoveAuthorityCopy removes the copy of dispatchID's record, and the
 // rewrite helper's lock file beside it. A copy that is already gone is not
-// an error. Only dispatch's rollback calls it, before any rewrite of the
-// record can run, so removing the lock file can't split two lock takers onto
-// different inodes.
+// an error. Only a rollback calls it: dispatch's, before any rewrite of the
+// record can run, and that of a composed launch, moments after it wrote the
+// copy and before the program has the launch. It doesn't take the record's lock: a
+// person's change of a composed session's authority in those moments could leave
+// the record in the instance without its copy, and Compose refuses that instance
+// from then on.
 func RemoveAuthorityCopy(root, dispatchID string) error {
 	if !authority.ValidDispatchID(dispatchID) {
 		return nil

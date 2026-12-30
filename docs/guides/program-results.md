@@ -38,6 +38,12 @@ Without `--json` nothing here applies: each command prints its usual text.
   formatting character, and a value read from a record that doesn't match the
   format niwa writes for that field. Even so, render every string as plain
   text, never as markup and never as a link.
+- [`niwa.gate.record/v1`](#niwagaterecordv1) is an exception to leaving such a
+  value out: it prints each entry as it was stored. An entry niwa wrote holds no
+  control or bidirectional character, but another program can have written to the
+  file. The line shows such a character escaped and a JSON decoder gives it back
+  to you, so clean an entry's strings before you show them. A byte that isn't
+  valid UTF-8 comes as U+FFFD, the replacement character.
 - Treat the output as local. The host-wide listings print absolute paths that
   show the home directory and the layout of every registered workspace.
 - Run niwa with an explicit `PATH` you control. The commands that stop or
@@ -78,8 +84,8 @@ error and nothing to standard output.
 | Code | Meaning |
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
-| 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` and `niwa hold end` (which have no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 1 | A refusal; standard output holds a `niwa.refusal/v1` document. `niwa gate record` prints none: its error is a line on standard error. The row of `niwa.refusal/v1` under [Kinds](#kinds) names the other commands that print none |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` and `niwa hold end` (which have no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change`, `niwa gate record` (where a session id that isn't a lowercase UUID is one too) and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error, as it does for `niwa gate record` |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
@@ -362,6 +368,9 @@ records the declared plugins) is checked again before anything is stopped or
 woken: when a PATH or plugin directory its launch record names no longer passes dispatch's checks, the refusal line carries
 `environment-unusable` and so does the document.
 
+A worker or a review a program that hosts Claude Code holds gives
+`held-by-program` the same way, before anything is stopped or woken.
+
 ### The models object
 
 A retask wakes a worker on the `--model` Claude Code saved with its job, and a
@@ -430,7 +439,9 @@ instance that is there with its job entry still listed, gives `failed`, or
 take it either, `detail` gives retask's reason, and `reason` stays `failed`.
 A launch record whose launch environment names a PATH or plugin directory
 that no longer passes the checks `niwa dispatch --environment` makes gives
-`environment-unusable`, before anything is restored or launched.
+`environment-unusable`, before anything is restored or launched. A session that
+a program that hosts Claude Code holds gives `held-by-program`, also before
+anything is restored or launched.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
 byte and a wrong argument count give `usage`; run outside a workspace, resume
 gives `not-in-workspace`. A resume with a prompt records it in the session's
@@ -689,11 +700,14 @@ command line, so it gives `failed`. `--no-mcp-server` beside `--mcp-server`
 gives `usage` too. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
-`--skip-admission` launches anyway. An `--environment` document niwa can't
-read or use, a PATH or plugin directory in it that can't be used, and an
-`--environment` given for an agent that can't carry one give
-`environment-unusable`; so does, under `[claude] leave_user_config`, a
-launch plugin list that is missing or can't be trusted, a declared plugin it
+`--skip-admission` launches anyway. A workspace whose root Claude Code
+doesn't trust gives `workspace-untrusted` before an instance is created, unless
+`[claude] trust_instances` is on (see
+[instance trust](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)).
+An `--environment` document niwa can't read or use, a PATH or plugin directory
+in it that can't be used, and an `--environment` given for an agent that can't
+carry one give `environment-unusable`; so does, under `[claude] leave_user_config`,
+a launch plugin list that is missing or can't be trusted, a declared plugin it
 doesn't resolve, or a copy that can't be used. The `--environment`
 refusals come before anything is created; the launch plugin list ones come
 after the instance exists, and the rollback removes it. Every other refusal gives
@@ -1447,11 +1461,11 @@ Each unit:
 | `gone` | `true` for a unit whose instance was removed after the pass listed it, before its turn: there was nothing left to judge. Left out otherwise |
 | `removal_answer` | `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held`. A unit the preview didn't reach, or one the deadline cut short, is `could-not-check`: it is never answered removable |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
-| `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
+| `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none. No path is listed when the removal rule wasn't asked: for a lone `lock` check, or a `hold` check for a registered hold or an open session (below) |
 | `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
 | `trim` | The idle build trees an acting pass would trim from a unit that stays, each relative to the instance and ending in `/`, in path order. Empty when there is none, and always empty for a unit the rule lets go or didn't reach |
 | `trim_kept` | The build trees of a unit that stays that the trim would leave, each `tree` and `reason` (human text, such as a process using it, a write within `trim_after`, or a repository inside it with its path). Never `null` |
-| `over` | What the preview found of the unit's over question, an object with the fields below. `null` for a unit the question doesn't apply to: one whose session is gone, one with no session mapping, one reap would never remove, and one the preview didn't reach. It and the over object's `mark` are the two fields this page's rule against `null` doesn't cover |
+| `over` | What the preview found of the unit's over question, an object with the fields below. `null` for a unit the question doesn't apply to: one whose session is gone, one with no session mapping, one reap would never remove, one kept by a `hold` check for a registered hold or an open session (below), and one the preview didn't reach. It and the over object's `mark` are the two fields this page's rule against `null` doesn't cover |
 
 The verdict a unit's `verdict` and `checks` give is the one its over answer
 leads to. A unit the command answered `over` is judged as if it carried the
@@ -1480,7 +1494,7 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another command or program holds the instance's lock) |
+| `check` | The check that keeps the unit: `liveness`, `hold` (a hold on the unit, or a session of it that another program has open or niwa can't tell about, a damaged session record that may name the instance included; the `evidence` for a session begins `open-elsewhere: ` or `open-elsewhere-unknown: `), `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or, when no readable session record names the instance but a launch or staged record gives its session, a damaged session record that may name it), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another command or program holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
@@ -1497,6 +1511,11 @@ or an agent, keeps the unit; its `evidence` names the session id and says
 set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
 two sessions carries one `hold` check for each, ordered by session id.
 
+It also comes from a hold a program registered, and from a session
+[another program has open](held-sessions.md) or niwa can't tell about. Such a
+check comes alone and with empty `paths`, since niwa then asks neither the
+removal rule nor any other check.
+
 The preview answers the same question `niwa destroy` (unforced) and `niwa
 cleanup` answer, with the same checks: the before_remove command (asked once
 for each unit, within the pass's remaining time), the running-session listing,
@@ -1511,11 +1530,13 @@ live session or an unreadable one is held by `liveness` where an unforced
 destroy has no such check. An instance no session is mapped to, or one a
 non-ephemeral mapping names, isn't held for that alone. The exception is an
 instance no readable session record names while the workspace holds a damaged
-one, which may name it: that is `could-not-check` under `session`, as an
-unforced destroy refuses it. In every other case the preview judges it as
+one, which may name it: that is `could-not-check` under `hold`, or under
+`session` when a launch or staged record gives its session, and an unforced
+destroy refuses it too. In every other case the preview judges it as
 destroy does, by the session listing, the process tree and the other checks.
-The one deliberate difference from destroy is the process-tree check: a process
-whose working directory is inside the instance keeps it.
+Two differences from destroy are deliberate: a process whose working directory
+is inside the instance keeps it, and the preview asks who has the session open,
+which destroy doesn't.
 
 It reads the instance's lock and never takes it: an instance another command or
 program holds is a `lock` check, `could-not-check`, "the instance is being
@@ -1949,15 +1970,15 @@ Each entry of `reviews`:
 | `outcome` | `discarded` or `kept` |
 | `step` | Only for a kept review: the step that kept it (below) |
 | `answer` | Only for a kept review: `held` when something was found that keeps it, `could-not-check` when a check or a step couldn't finish |
-| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
+| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, and `open-elsewhere-unknown: ` when niwa can't tell, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
 | `left` | Only for a kept review: what wasn't removed, of `session`, `instance`, `mapping` and `record` |
 
 The steps run in this order, and a review stops at the first one that keeps
 it:
 
 1. `checks`: the pass lock, the instance's lock, the handle, the instance's
-   path, the session, the pre-removal command and the removal rule. A review
-   kept here is whole.
+   path, the session, who has it open, the pre-removal command and the removal
+   rule. A review kept here is whole.
 2. `needs`: every need open on the review's koto anchor is withdrawn, and
    koto is asked to confirm none is left open. A need a person already
    answered isn't withdrawn, and discard says so. koto that can't be run or
@@ -1971,9 +1992,12 @@ it:
    given another commit, the pull request stays recorded at that commit.
    Nothing has been removed yet.
 4. `wait`: the review's koto wait is ended.
-5. `session`: the Claude Code session is stopped and removed.
-6. `instance`: the removal rule is asked once more and the instance is
-   destroyed.
+5. `session`: the Claude Code session is stopped. Discard waits for its
+   processes, asks the removal rule and who has the session open, and then
+   removes the session.
+6. `instance`: the same wait and questions once more, for the instance, which is
+   then destroyed. Where the instance was already gone, discard only asks once
+   more who has the session open, and a refusal then gives this step too.
 7. `mapping`: the session mapping is deleted. A document session has none, so
    its `left` never names it.
 8. `record`: the staged record is deleted, last, so the review keeps its
@@ -2163,7 +2187,8 @@ The change is written to the workspace root's copy of the
 session's authority record first and the instance's copy second, under the
 record's lock; another writer holding that lock for more than five seconds
 gives `concurrency`. A session whose record can't be changed refuses with
-`target-unusable`. A request where every addition is already held, every
+`target-unusable`. So does one whose instance belongs to another session once the
+lock is held, and one for which niwa can't read which session that is. A request where every addition is already held, every
 removal already not held and the level already the one asked for changes
 nothing: `changed` and `entry` are `null` and the notice is `none`.
 
@@ -2196,6 +2221,13 @@ refuses with `not-dispatched`, an unknown target with `unknown-target`, and a
 missing `--session` or `--add`, an unknown authority name, a `--reason` over
 200 characters or holding a control or format character, and a flag error with
 `usage`.
+
+To see later how many changes a session hasn't been told about, read
+`untold_changes` in what [`niwa authority check
+--json`](authority-grants.md#niwa-authority-check) prints. It is left out when
+niwa doesn't know the number, and `untold_changes_state` then says `unknown`.
+A change counts as told once niwa has marked it so, just before the wake that
+carries its notice.
 
 ### niwa.kept.clear/v1
 
@@ -2844,7 +2876,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-running` | cleanup, retire | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
-| `held-by-program` | stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance, or began to register one a moment ago, or a holder record that may name the instance can't be read. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
+| `held-by-program` | retask, resume, stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `session-unrecorded` | cleanup | The workspace sets `confirm_session` and koto has no record of the session on this computer. A person at a terminal removes it anyway with `niwa cleanup --confirm <target>` |
@@ -2863,7 +2895,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset, kept clear | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa cleanup`, also an agent that asked for `--confirm` where there was something to confirm; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys; for `niwa kept clear`, an agent session that named an entry not yet due, which only a person clears |
 | `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for `niwa stop` and `niwa cleanup`, only a caller with a sign of an agent, such as `CODEX_THREAD_ID`, that niwa can't place, or one with no terminal whose use couldn't be recorded in `~/.niwa/unattended.log`, since any other is a person there too; for `niwa cleanup --confirm`, also a caller at a terminal with a process above it that niwa couldn't read, where there was something to confirm; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
-| `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
+| `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, its instance belongs to another session by now, the record that says which session it belongs to can't be read, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
 | `past-ceiling` | authority change | `niwa authority change` was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed |
@@ -2876,6 +2908,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
 | `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch, stop and wake nothing |
+| `workspace-untrusted` | dispatch | Claude Code trusts neither the workspace root nor a directory above it, and the workspace doesn't set `[claude] trust_instances`, so Claude Code would refuse the worker; no instance was created. The detail names the root and what a person runs to trust it |
 | `github-api-url-invalid` | dispatch, resume, workspace make, workspace retry | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so niwa won't send GitHub a request there; nothing was made or changed |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse, or it is past niwa's limits on size and nesting |

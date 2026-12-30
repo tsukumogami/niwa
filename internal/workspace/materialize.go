@@ -476,7 +476,7 @@ type WorktreeDelegation struct {
 	NiwaPath string
 	// NamedNiwa is true in an instance a program prepared: NiwaPath is then the
 	// link to the niwa the program named, which the hooks run first
-	// (namedNiwaHookCommand).
+	// (NamedNiwaHookCommand).
 	NamedNiwa bool
 }
 
@@ -555,20 +555,20 @@ func guardedNiwaContextCommand(niwaPath string) string {
 		`case "$out" in "{"*) printf '%s\n' "$out";; esac`
 }
 
-// namedNiwaHookCommand is guardedNiwaHookCommand for an instance a program
+// NamedNiwaHookCommand is guardedNiwaHookCommand for an instance a program
 // prepared. The program named the niwa its hooks are to run, so that one comes
 // first, by the instance's link. Once it's gone, the rest is the ordinary
 // command, which looks on the PATH and fails as it always does with no niwa
 // anywhere:
 //
 //	[ -x '<link>' ] && exec '<link>' <suffix>; <guardedNiwaHookCommand>
-func namedNiwaHookCommand(link, suffix string) string {
+func NamedNiwaHookCommand(link, suffix string) string {
 	named := shellSingleQuote(filepath.ToSlash(link))
 	return "[ -x " + named + " ] && exec " + named + " " + suffix + "; " + guardedNiwaHookCommand(link, suffix)
 }
 
 // namedNiwaContextCommand is guardedNiwaContextCommand with
-// namedNiwaHookCommand's order.
+// NamedNiwaHookCommand's order.
 func namedNiwaContextCommand(link string) string {
 	named := shellSingleQuote(filepath.ToSlash(link))
 	return "out=$(if [ -x " + named + " ]; then " + named + " " + rootContextCommandSuffix +
@@ -1038,7 +1038,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 	if wd := cfg.WorktreeDelegation; wd != nil && wd.Supported {
 		command := worktreeFromHookCommand(wd.NiwaPath)
 		if wd.NamedNiwa {
-			command = namedNiwaHookCommand(wd.NiwaPath, worktreeFromHookCommandSuffix)
+			command = NamedNiwaHookCommand(wd.NiwaPath, worktreeFromHookCommandSuffix)
 		}
 		worktreeEntry := []map[string]any{
 			{
@@ -1081,7 +1081,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 		}
 		command := guardedNiwaHookCommand(wd.NiwaPath, worktreeGuardCommandSuffix)
 		if wd.NamedNiwa {
-			command = namedNiwaHookCommand(wd.NiwaPath, worktreeGuardCommandSuffix)
+			command = NamedNiwaHookCommand(wd.NiwaPath, worktreeGuardCommandSuffix)
 		}
 		entry := map[string]any{
 			"matcher": worktreeGuardMatcher,

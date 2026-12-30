@@ -21,7 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/provision"
 )
 
-// TestLineageAttributeNamesArePinned pins the nine names and their order. Other
+// TestLineageAttributeNamesArePinned pins the names and their order. Other
 // tools read these attributes by name, so a rename here breaks every reader
 // without a compile error anywhere; this is the one place that notices.
 func TestLineageAttributeNamesArePinned(t *testing.T) {
@@ -35,6 +35,7 @@ func TestLineageAttributeNamesArePinned(t *testing.T) {
 		"niwa.authority.level",
 		"niwa.authority.grant",
 		"niwa.dispatch.purpose",
+		"niwa.host.name",
 	}
 	if !slices.Equal(launchplan.AttributeNames, want) {
 		t.Fatalf("lineage attribute names = %v, want exactly %v", launchplan.AttributeNames, want)
@@ -353,6 +354,9 @@ func TestInheritedAttributesWarningNamesItsCause(t *testing.T) {
 		{"invalid JSON", func(t *testing.T, dir string) {
 			writeSettings(t, dir, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"a=`+secret+`",}}`)
 		}, "isn't valid JSON"},
+		{"env not an object", func(t *testing.T, dir string) {
+			writeSettings(t, dir, `{"env":["OTEL_RESOURCE_ATTRIBUTES=a=`+secret+`"]}`)
+		}, "its env isn't an object"},
 		{"non-string value", func(t *testing.T, dir string) {
 			writeSettings(t, dir, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":42}}`)
 		}, "isn't a string"},
@@ -598,7 +602,7 @@ func TestLineageGuideQuotesTheWarnings(t *testing.T) {
 	if !strings.Contains(guide, "\n## "+strings.ReplaceAll(strings.ToUpper(anchor[:1])+anchor[1:], "-", " ")+"\n") {
 		t.Errorf("%s has no heading for #%s", guidePath, anchor)
 	}
-	for _, reason := range []string{launchplan.InheritedUnreadable, launchplan.InheritedNotRegular, launchplan.InheritedTooLarge, launchplan.InheritedInvalidJSON, launchplan.InheritedNotString, launchplan.InheritedRejectedEntry} {
+	for _, reason := range []string{launchplan.InheritedUnreadable, launchplan.InheritedNotRegular, launchplan.InheritedTooLarge, launchplan.InheritedInvalidJSON, launchplan.InheritedEnvNotObject, launchplan.InheritedNotString, launchplan.InheritedRejectedEntry} {
 		if !strings.Contains(guide, "`"+reason+"`") {
 			t.Errorf("%s doesn't quote the reason %q", guidePath, reason)
 		}

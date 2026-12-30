@@ -20,7 +20,7 @@ import (
 // Once a task gives up its memory on the way out, the kernel hands its
 // /proc/<pid>/environ to root, so even its own user's read is refused; a
 // zombie stays in that state until its parent reaps it. The listing in
-// discard's hook wait reads the working directory while the process runs, and
+// discard's wait reads the working directory while the process runs, and
 // the environment read that follows can land after the process has exited.
 // Such a process is gone, not one whose environment can't be read.
 func TestSessionOwnsProcess_AProcessThatExitedButIsNotReapedIsGone(t *testing.T) {

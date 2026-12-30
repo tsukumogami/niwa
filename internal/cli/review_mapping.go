@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -164,8 +166,9 @@ func deleteReviewMapping(out io.Writer, root string, rec watch.StagedRecord) {
 // record names whose instance is gone too: a discard that stopped between
 // removing the instance and the record leaves one. A record that can't be
 // read names nothing here; the reap keeps every review instance while one
-// can't, and nothing is dropped. It runs once a pass, after the prune.
-func syncReviewMappings(out io.Writer, root string) {
+// can't, and nothing is dropped. The mapping of a session a program has open, or
+// may have, stays too. It runs once a pass, after the prune.
+func syncReviewMappings(out io.Writer, root, jobsDir string) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		return
@@ -198,6 +201,11 @@ func syncReviewMappings(out io.Writer, root string) {
 			continue
 		}
 		if _, err := os.Lstat(m.InstancePath); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if why := removalpass.OpenHold(removalpass.OpenQuestion{Root: root, Instance: m.InstancePath, JobsDir: jobsDir, Now: time.Now()}); why.Reason != "" {
+			fmt.Fprintf(out, "niwa watch: kept the session record of %s: %s\n",
+				removal.ScrubEvidence(filepath.Base(m.InstancePath), 80), removal.ScrubEvidence(programHoldText(why), 600))
 			continue
 		}
 		_ = workspace.DeleteSessionMapping(root, m.SessionID)

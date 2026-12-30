@@ -49,11 +49,29 @@ const (
 	ReasonInstanceNotPrepared = "instance-not-prepared"
 	// ReasonInstanceRemoving: the removal of the instance has begun.
 	ReasonInstanceRemoving = "instance-removing"
-	// ReasonSessionInUse: niwa started a session with the session id.
+	// ReasonSessionInUse: niwa started a session with the session id, or a
+	// program launched one with it in another instance.
 	ReasonSessionInUse = "session-in-use"
+	// ReasonInstanceUsed: another session was launched in the instance.
+	ReasonInstanceUsed = "instance-used"
 	// ReasonHoldUnsettled: a call failed, and niwa couldn't make sure that no
 	// hold of it is left and that an earlier one is as it was.
 	ReasonHoldUnsettled = "hold-unsettled"
+	// ReasonSessionNotRegistered: the registration isn't one RegisterSession
+	// returned in this process.
+	ReasonSessionNotRegistered = "session-not-registered"
+	// ReasonHoldEnded: the session's hold in the instance has ended.
+	ReasonHoldEnded = "hold-ended"
+	// ReasonShellMissing: the instance was prepared without the person's shell.
+	ReasonShellMissing = "shell-missing"
+	// ReasonHooksNotConfirmed: niwa's start hooks didn't report that they ran in
+	// the session.
+	ReasonHooksNotConfirmed = "hooks-not-confirmed"
+	// ReasonLaunchNotComposed: the launch isn't one niwa composed in this
+	// process.
+	ReasonLaunchNotComposed = "launch-not-composed"
+	// ReasonLaunchAnswered: the launch was confirmed or refused before.
+	ReasonLaunchAnswered = "launch-answered"
 )
 
 var libraryReasons = []string{
@@ -74,7 +92,14 @@ var libraryReasons = []string{
 	ReasonInstanceNotPrepared,
 	ReasonInstanceRemoving,
 	ReasonSessionInUse,
+	ReasonInstanceUsed,
 	ReasonHoldUnsettled,
+	ReasonSessionNotRegistered,
+	ReasonHoldEnded,
+	ReasonShellMissing,
+	ReasonHooksNotConfirmed,
+	ReasonLaunchNotComposed,
+	ReasonLaunchAnswered,
 }
 
 // LibraryReasons returns the words only the library gives.

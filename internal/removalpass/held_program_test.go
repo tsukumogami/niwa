@@ -57,6 +57,7 @@ func newHeldFixture(t *testing.T) *heldFixture {
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	must(t, os.MkdirAll(filepath.Join(f.claude, "jobs"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(f.claude, "sessions"), 0o700))
 	must(t, os.MkdirAll(filepath.Join(f.claude, "projects"), 0o700))
 	must(t, os.MkdirAll(filepath.Join(f.root, ".niwa"), 0o755))
 	must(t, os.WriteFile(filepath.Join(f.root, ".niwa", "workspace.toml"), []byte("[workspace]\nname = \"ws\"\n"), 0o644))
