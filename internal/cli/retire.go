@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -65,6 +66,10 @@ can't tell because the instances or the process listing can't be read, or a
 process it runs under can't be accounted for. It
 refuses from a reap's on-reap command. It refuses a session that is still
 working; stop it first with niwa stop.
+
+It retires one session. When another session uses the same instance, running or
+stopped, retire refuses and names it. Once neither is needed, a person runs
+niwa destroy <name>, which removes both sessions.
 
 Under the instance's lock, retire writes the unit's mark and takes the unit
 through the same steps a reap pass takes a marked unit: the removal rule, the
@@ -298,7 +303,7 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 	}
 	onInstance := removalpass.MappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
 	if why := removalpass.UnreadMayName(mappings, unread, c.InstancePath); why != "" {
-		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(why, removalpass.UnitEvidenceMax))
+		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written; run niwa retire again", name, removal.ScrubEvidence(why, removalpass.UnitEvidenceMax))
 	}
 	m, ok := removalpass.FirstEphemeral(onInstance)
 	if !ok {
@@ -320,6 +325,9 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instancelock.Reason(err))
 	}
 	defer release()
+	if err := markerUnreadableError(c.InstancePath); err != nil {
+		return refuse(retaskStateUnknown, "%v; no mark was written", err)
+	}
 	if err := refuseWorkerHold(verbRetire, target, root, c.InstancePath, c.SessionID, "; no mark was written"); err != nil {
 		return retireResult{}, err
 	}
@@ -341,15 +349,40 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 	if err != nil {
 		return refuse(retaskStateUnknown, "the jobs root can't be resolved: %v; no mark was written", err)
 	}
+	stopPrefix := "niwa stop"
+	if wsSet {
+		stopPrefix += " --" + stopWorkspaceFlag + " " + shellword.Token(root)
+	}
+	list := sync.OnceValues(func() ([]removalpass.ClaudeSessionRow, error) { return removalpass.ListClaudeSessionsFunc(ctx) })
+	// One session is retired at a time: another that uses the instance is named,
+	// stopped or not, and only once it is gone does this one's state decide. One
+	// Claude Code still lists isn't gone, whatever its job entry says.
+	for _, om := range onInstance {
+		if om.SessionID == c.SessionID || !workspace.ValidSessionID(om.SessionID) {
+			continue
+		}
+		switch verdict, _ := sessionlist.State(om.Agent, om.SessionID, jobsDir, c.InstancePath, time.Now(), idleGraceWarning); verdict {
+		case sessionlist.IsUnreadable: // StoppedLiveness says why
+			continue
+		case sessionlist.IsGone:
+			rows, err := list()
+			if err != nil {
+				return refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether another session uses instance %s: %s; no mark was written; run niwa retire again", name, removal.ScrubEvidence(err.Error(), removalpass.UnitEvidenceMax))
+			}
+			if !slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool { return r.SessionID == om.SessionID }) {
+				continue
+			}
+		}
+		return retireResult{}, retireRefuse(cleanupInstanceShared, "cannot retire %s: %s also uses this instance; %s; no mark was written", name, otherSession(om.SessionID), sharedWayOut(stopPrefix, name, om))
+	}
+	if why := removalpass.UnrecordedSessionWhy(root, c.InstancePath, list, c.SessionID); why != "" {
+		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written; run niwa retire again", name, removal.ScrubEvidence(why, removalpass.UnitEvidenceMax))
+	}
 	t := removalpass.ReapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
 	switch live, reason := removalpass.StoppedLiveness(root, t, jobsDir, time.Now(), idleGraceWarning); live {
 	case removal.LivenessLive:
 		reason = removalpass.NamedReason(reason)
-		stopHint := "niwa stop " + m.SessionID
-		if wsSet {
-			stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellword.Token(root) + " " + m.SessionID
-		}
-		return retireResult{}, retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; stop it first with %s", name, reason, stopHint)
+		return retireResult{}, retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; stop it first with %s", name, reason, stopPrefix+" "+m.SessionID)
 	case removal.LivenessUnreadable:
 		return refuse(retaskStateUnknown, "niwa can't tell whether instance %s's session is stopped: %s; no mark was written", name, removal.ScrubEvidence(reason, removalpass.UnitEvidenceMax))
 	}

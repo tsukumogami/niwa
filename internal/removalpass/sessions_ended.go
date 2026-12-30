@@ -36,7 +36,7 @@ type EndedReading struct {
 // listing, and is nil when the instance's directory is gone and no process
 // can be in it. Neither is called for an instance no session is mapped to.
 func ReadSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.SessionMapping, unreadRecords []error, jobsRoot func() (string, error), processes func() *removal.Listing, at time.Time, grace *sessionlist.GraceWarning) EndedReading {
-	if why := unreadRecordsWhy(unreadRecords); why != "" {
+	if why := UnreadMayName(mappings, unreadRecords, instancePath); why != "" {
 		return EndedReading{Why: why}
 	}
 	mapped := MappingsByInstance(mappings)[filepath.Clean(instancePath)]
@@ -67,18 +67,6 @@ func ReadSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.
 		}
 	}
 	return EndedReading{Ended: true}
-}
-
-// unreadRecordsWhy withholds the value while any session record in the
-// workspace can't be read: which instance it names can't be told, so a session
-// niwa hasn't looked at may be mapped to this one. It is "" when every record
-// was read. Every route that names an instance asks here: retire in actReap,
-// cleanup and destroy in ReadSessionsEnded.
-func unreadRecordsWhy(unread []error) string {
-	if len(unread) == 0 {
-		return ""
-	}
-	return "another session may be mapped to it; " + RepairRecordStep(unread)
 }
 
 // WithheldReason is what a refusal adds when the pre-removal command refused

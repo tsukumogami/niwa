@@ -48,9 +48,6 @@ func (d *discarder) otherSessionsWhy(rec watch.StagedRecord) removalpass.KeepWhy
 	if err != nil {
 		return removalpass.FailedWhy("its instance's path can't be resolved: " + removal.ScrubEvidence(err.Error(), 400))
 	}
-	// Asked while the review's own mapping is still in the list: it names the
-	// instance, and a record that can't be read says nothing about an instance
-	// a readable one names.
 	unreadWhy := removalpass.UnreadMayName(mappings, unread, instance)
 	if !withoutSessionID(rec) {
 		mappings = slices.DeleteFunc(mappings, func(m workspace.SessionMapping) bool { return m.SessionID == rec.SessionID })

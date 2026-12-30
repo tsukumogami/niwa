@@ -175,6 +175,9 @@ type SessionMapping struct {
 	// placeUnder gave it another spelling, and placedPath is that spelling.
 	// WriteSessionMapping uses them to put the record's own back.
 	recordedPath, placedPath string
+	// pathlessFile is the name of the record's file when it gives no
+	// InstancePath, for Pathless.
+	pathlessFile string
 }
 
 // MayName reports whether m's path couldn't be resolved and m might still
@@ -509,10 +512,44 @@ func ListSessionMappingsLocked(workspaceRoot string) ([]SessionMapping, error) {
 
 // UnreadRecordError is why one session record couldn't be read or parsed. File
 // is the record's file name, which niwa makes from the session's id.
+// InstancePath and InstanceName are what the record says of its instance, each
+// read by itself, and empty when it doesn't or that can't be read either.
 type UnreadRecordError struct {
-	File  string
-	doing string
-	Err   error
+	File                       string
+	InstancePath, InstanceName string
+	doing                      string
+	Err                        error
+}
+
+// SessionID is the session the file is named for, or "" when it isn't named
+// for one.
+func (e *UnreadRecordError) SessionID() string {
+	id := strings.TrimSuffix(e.File, ".json")
+	if !ValidSessionID(id) {
+		return ""
+	}
+	return id
+}
+
+// Pathless is m as a damaged record when it names no instance path, and nil
+// otherwise. It is known only of a mapping ReadSessionStore gave.
+func (m SessionMapping) Pathless() *UnreadRecordError {
+	if m.pathlessFile == "" {
+		return nil
+	}
+	return &UnreadRecordError{File: m.pathlessFile, InstanceName: m.InstanceName, doing: "reading", Err: errors.New("it gives no instance_path")}
+}
+
+// readInstance fills in what data, a record that doesn't parse as a whole,
+// says of its instance.
+func (e *UnreadRecordError) readInstance(data []byte) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return
+	}
+	// A field of another type leaves the string empty, which says nothing.
+	_ = json.Unmarshal(fields["instance_path"], &e.InstancePath)
+	_ = json.Unmarshal(fields["instance_name"], &e.InstanceName)
 }
 
 func (e *UnreadRecordError) Error() string {
@@ -523,8 +560,9 @@ func (e *UnreadRecordError) Unwrap() error { return e.Err }
 
 // ReadSessionStore is ListSessionMappings that also returns, in unread, why
 // each record it skipped couldn't be read or parsed, each an
-// *UnreadRecordError.
-// Which instance such a record names can't be told, so it may be any. A record
+// *UnreadRecordError, and so is a folder named like a record. Which instance
+// such a record is of is removalpass.UnreadMayName's to say. A record without an
+// instance_path is among the mappings, and no better (Pathless). A record
 // deleted between the listing and its read is in neither result.
 //
 // All records are read from one .niwa, also while a refresh replaces it. No
@@ -565,7 +603,7 @@ func ReadStoredSessions(workspaceRoot string) ([]StoredSession, error) {
 	var stored []StoredSession
 	err := config.ReadConfigDir(filepath.Join(workspaceRoot, StateDir), func(dir *os.Root) error {
 		var err error
-		stored, err = readStoredSessions(dir, workspaceRoot)
+		stored, _, err = readStoredSessions(dir, workspaceRoot)
 		return err
 	})
 	if err != nil {
@@ -599,13 +637,16 @@ func readSessionStore(readDir configDirReader, workspaceRoot string) (mappings [
 // of workspaceRoot, with the instance paths as they are recorded. No sessions
 // folder means no records.
 func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
-	stored, err := readStoredSessions(dir, workspaceRoot)
+	stored, folders, err := readStoredSessions(dir, workspaceRoot)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, s := range stored {
+	for _, s := range append(stored, folders...) {
 		switch {
 		case s.Unread == nil:
+			if s.Mapping.InstancePath == "" {
+				s.Mapping.pathlessFile = s.File
+			}
 			mappings = append(mappings, s.Mapping)
 		case config.StoreUnread(s.Unread.Err):
 			return nil, nil, &fs.PathError{Op: "open", Path: filepath.Join(sessionsDir(workspaceRoot), s.File), Err: s.Unread.Err}
@@ -622,19 +663,23 @@ func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionM
 
 // readStoredSessions reads every file of the store in the open config directory
 // of workspaceRoot, with the instance paths as they are recorded. No sessions
-// folder means no files.
-func readStoredSessions(dir *os.Root, workspaceRoot string) ([]StoredSession, error) {
+// folder means no files. folders are the folders in it that are named like a
+// record, each an unread one.
+func readStoredSessions(dir *os.Root, workspaceRoot string) (stored, folders []StoredSession, err error) {
 	entries, err := fs.ReadDir(dir.FS(), sessionsDirName)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, config.AtPath(err, sessionsDir(workspaceRoot))
+		return nil, nil, config.AtPath(err, sessionsDir(workspaceRoot))
 	}
 
-	var stored []StoredSession
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		if entry.IsDir() {
+			folders = append(folders, StoredSession{File: entry.Name(), Unread: &UnreadRecordError{File: entry.Name(), doing: "reading", Err: errors.New("it is a folder")}})
 			continue
 		}
 		data, err := dir.ReadFile(sessionsDirName + "/" + entry.Name())
@@ -652,10 +697,11 @@ func readStoredSessions(dir *os.Root, workspaceRoot string) ([]StoredSession, er
 			s.Unread = &UnreadRecordError{File: s.File, doing: "reading", Err: err}
 		} else if err := json.Unmarshal(data, &s.Mapping); err != nil {
 			s.Mapping, s.Unread = SessionMapping{}, &UnreadRecordError{File: s.File, doing: "parsing", Err: err}
+			s.Unread.readInstance(data)
 		}
 		stored = append(stored, s)
 	}
-	return stored, nil
+	return stored, folders, nil
 }
 
 // NewestMappingPerInstance groups mappings by the instance they name and keeps

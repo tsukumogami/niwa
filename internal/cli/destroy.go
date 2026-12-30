@@ -181,6 +181,9 @@ owns it (the one niwa recorded when it provisioned or dispatched into the
 instance), through Claude Code's own removal. Claude Code keeps the session's
 transcript, so ` + "`niwa resume <session-id>`" + ` still brings the session
 back in a restored instance. Use --keep-session to keep the session.
+When several sessions use the instance, destroy refuses while another one
+runs. Stopped ones go with the instance, and destroy names every session
+before it removes anything.
 
 Before it removes anything, destroy checks the job directory of every session
 whose removal it will ask Claude Code for, under the jobs root Claude Code uses
@@ -444,6 +447,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		finisher, closeFinisher = newHandFinisher(cc, workspaceRoot, force)
 		defer closeFinisher()
 		sessions = destroySessions(ctx, workspaceRoot, []string{instanceDir}, listSessions)
+		nameSessions(cmd.ErrOrStderr(), instanceDir, sessions)
 		// With them, the directories Claude Code left of sessions it no
 		// longer lists, which destroy removes itself.
 		var left map[string][]removalpass.ClaudeSessionRow
@@ -671,6 +675,13 @@ func resolveInstanceByNameAtRoot(workspaceRoot string, instances []string, nameA
 			continue
 		}
 		if state.InstanceName == nameArg {
+			return dir, nil
+		}
+	}
+	// One whose state can't be read is found by its base name, for the command
+	// to say so (markerUnreadableError) rather than that there is none.
+	for _, dir := range instances {
+		if _, loadErr := workspace.LoadState(dir); loadErr != nil && filepath.Base(dir) == nameArg {
 			return dir, nil
 		}
 	}
@@ -955,6 +966,12 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 				filepath.Base(inst), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 		}
 		releases = append(releases, release)
+	}
+
+	for _, inst := range instances {
+		if err := markerUnreadableError(inst); err != nil {
+			return err
+		}
 	}
 
 	// Before the scan and any prompt: the workspace goes whole or not at all,

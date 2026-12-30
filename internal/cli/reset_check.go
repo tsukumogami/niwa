@@ -105,7 +105,7 @@ func resetForceLine(name string) string {
 // instance, as the preflight does (removalpass.InstanceSessions).
 func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]removalpass.RunningSession, []removalpass.PreflightItem) {
 	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
-	return removalpass.InstanceSessions(mappings, unread, err, filepath.Clean(instanceDir), func() ([]removalpass.ClaudeSessionRow, error) {
+	return removalpass.InstanceSessions(workspaceRoot, mappings, unread, err, filepath.Clean(instanceDir), func() ([]removalpass.ClaudeSessionRow, error) {
 		return removalpass.ListClaudeSessionsFunc(ctx)
 	})
 }
@@ -299,8 +299,7 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 // resumed under a new id is still placed by the id its mapping records.
 //
 // The records it can't read are left out: a forced reset has refused already
-// when one of them may name an instance no readable record does
-// (forcedResetRecords), and a caller running in the instance is in running.
+// when one of them may name the instance (forcedResetRecords), and a caller running in the instance is in running.
 func resetCallerInside(workspaceRoot, instanceDir string, running []removalpass.RunningSession, place attribution.Attribution) (bool, error) {
 	if !place.Identified() {
 		return false, nil

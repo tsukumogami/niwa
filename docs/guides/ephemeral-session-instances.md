@@ -233,59 +233,117 @@ and any friendly slug is cosmetic metadata in `label`.
 
 ### When a session record is damaged
 
-A record that can't be read (its permissions, say) or parsed (cut short, or
-edited by hand into something that isn't valid JSON) doesn't say which instance
-it names, so it may name any instance. While the workspace holds one, niwa
-judges an instance that a readable record names as it always does. An instance no readable record names is kept, and the answer is
-could-not-check. An instance made by `niwa create` has no session record, so
-it's one of these. The message names the file and what to do:
+A record is damaged when it can't be read (its permissions, say), when it can't
+be parsed (cut short, edited by hand into something that isn't valid JSON, or
+with a field of the wrong type), or when it holds no `instance_path`. Its session
+may still use an instance, so niwa works out which one before it removes
+anything. It reads, in this order:
+
+1. what can still be read of `instance_path` and `instance_name` in the file;
+2. the launch record of the session the file is named for, in `.niwa-launch/` at
+   the workspace root;
+3. that session's staged review record, when `niwa watch` started it.
+
+What follows depends on the answer:
+
+- **It names this instance.** The instance is kept, even when another record that
+  can be read names it too and that one's session is gone. Two sessions can use one
+  instance, and the readable record says nothing about the other session.
+- **It names another instance that is there.** Only that one is kept. Every other
+  removal goes on.
+- **niwa can't tell.** Nothing names an instance, the sources disagree, one of
+  them can't be read, or the path leads to no instance. The record may then name
+  any instance, so every instance is kept. An automatic pass removes nothing in
+  the workspace until the file is repaired or moved out, and says so in a line of
+  its own.
+
+The message names the file and what to do, and ends with what is wrong with it:
 
 ```
-a damaged record may name it; repair the file, or remove it from the root's .niwa/sessions once no live or stopped session needs it: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
+session record 11111111-2222-4333-8444-555555555555.json is damaged and may name this instance; repair it in .niwa/sessions as niwa's guide ephemeral-session-instances.md says. Or, if its session's work is over and niwa owes it no wake (leave it when unsure), a person stops and removes it in Claude Code's agent view, then moves the file out: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
 ```
 
-| Command | What it does with such an instance |
+| Command | What it does with an instance a damaged record names or may name |
 |---------|------------------------------------|
-| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and for one whose record is damaged after the reap has read its session under the instance's lock. It prints nothing for any other. `--verdict-only` answers `could-not-check` for each, or `held` where another check holds it. |
-| `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
-| `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
+| `niwa reap` | Keeps it, and doesn't ask `[session.over]` or `[session.before_remove]` about it. For a record that names the instance it prints a `could not check` line. For one niwa can't place it prints one line about the file, which says that every automatic removal in the workspace stops. `--verdict-only` answers `could-not-check`, or `held` where another check holds the instance. |
+| `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. |
+| `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. The workspace's own `[session.before_remove]` command isn't asked then, since niwa can't give it every session of the instance; the warning says so. |
 | `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
 | `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
-| `niwa watch discard` | Keeps the review when no readable record names its instance: the damaged one may be the review's own. |
+| `niwa watch discard` | Keeps the review. |
 
 `niwa watch` itself doesn't ask this question when it removes a finished
 review's instance: it goes by its own staged record, which names the instance.
 
-Repair the file if you can: restore its permissions, or fill in the fields in
-the table above, taking `session_id` from the file's name. For a session
-`niwa dispatch` started, set `"origin": "dispatch"` too, or niwa won't read what
-keeps that session's instance, and for a Codex session `"agent": "codex"`: a
-record without one reads as Claude's.
+A session record that is missing altogether can hide a session too. When a launch
+record names the instance and Claude Code still lists its session, the same
+commands keep the instance and name that session. Once its work is over and niwa
+owes it no wake, a person stops and removes it in Claude Code's agent view; see
+[Sessions another program has open](held-sessions.md) for what to look at first.
 
-Remove the file, which is in `.niwa/sessions` at the workspace root, only once
-you've checked that no session still needs the instance it might have named. A
-stopped session needs it too while it's to be woken or resumed. With the file
-gone, that instance reads as one no session owns, and the next command removes it
-if nothing else keeps it. For a session the start hook serves, removing the file
-isn't enough to get a new instance: while the session's folder is still in the
-workspace root, the hook makes nothing. Look at what's in the folder and move it
-out of the root first.
+#### Repairing the file
 
-An instance can have several records. When a readable one names it and that
-session is gone, niwa removes the instance even if a damaged record belongs to
-another session of it that is still alive, unless another check finds that
-session: one running in the instance's directory is still seen. niwa can't tell
-that case from a damaged record of some other instance, and keeping every
-instance until the file is repaired would let one damaged file stop every
-removal in the workspace.
+The file is named for its session: `<session_id>.json`. If its name isn't a
+session id, niwa didn't write it under that name. Look at what's in it: a record
+that names its session is repaired under that session's name, and a file that
+isn't a session record is moved out of `.niwa/sessions`. Leave it there when you
+can't tell.
+
+Restore the file's permissions, or write these fields again:
+
+| Field | Where the value is |
+|-------|--------------------|
+| `session_id` | The file's name, without `.json`. |
+| `instance_name` | The session's launch record: the file in `.niwa-launch/` whose `session_id` is this session's has an `instance_name`. |
+| `instance_path` | The workspace root followed by that name. |
+| `ephemeral` | `true` for an instance niwa made for the session. Without it no pass ever removes the instance. |
+
+For a session `niwa dispatch` started, set `"origin": "dispatch"` too, or niwa
+won't read what keeps that session's instance, and for a Codex session `"agent":
+"codex"`: a record without one reads as Claude's.
+
+Don't guess a value. A record with the wrong `instance_path` names another
+instance, and the one its session does use reads as free: the next command
+removes it if nothing else keeps it. When you can't find the right values, leave
+the file as it is, or go on as below.
+
+#### Moving the file out
+
+This is for a session nobody needs any more. In this order:
+
+1. Make sure that its work is over and that niwa owes it no
+   [wake](#a-wake-niwa-still-owes). A stopped session still needs its instance
+   while it's to be woken or resumed. Leave everything as it is when you're
+   unsure.
+2. Stop the session and remove it in Claude Code's agent view.
+3. Move the file out of `.niwa/sessions`, to a directory outside the workspace.
+
+Moving the file first is the mistake to avoid: with the file gone, the instance
+reads as one that session doesn't use, and the next command removes it if nothing
+else keeps it. For a session the start hook serves, moving the file isn't enough to
+get a new instance: while the session's folder is still in the workspace root, the
+hook makes nothing. Look at what's in the folder and move it out of the root
+first.
 
 A record that is a link, damaged or not, is lost the next time niwa replaces
 the workspace's config with a newer copy, whichever command does it: only
 regular files are carried over. niwa writes no record as a link.
 
-A record that parses but holds no `instance_path` isn't damaged in this sense.
-It names no instance, and keeps none. The start hook still makes nothing over
-the session's folder when that's there.
+### When two sessions use one instance
+
+An instance can have several records: a worker continued in the same instance has
+one beside the session it continued, for example. A session counts until Claude
+Code has it no more. A stopped one can still be woken or resumed.
+
+| Command | When the other session is running | When it is stopped |
+|---------|-----------------------------------|--------------------|
+| `niwa retire`, `niwa cleanup` | Refuse with `instance-shared` and name it. | Refuse with `instance-shared` and name it. |
+| `niwa destroy` | Refuses and names it. | Removes the instance and both sessions. It names every session first. |
+| `niwa reap` | Keeps the instance. | Keeps the instance, unless the whole unit is over. |
+
+`retire` and `cleanup` end one session, so they leave an instance another session
+uses. Stop the other one with `niwa stop <session-id>` if it's running. Once
+neither is needed, a person runs `niwa destroy <name>`.
 
 ## Teardown
 

@@ -332,6 +332,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		if err != nil {
 			return res, err
 		}
+		reportUnplaced(scope.Out, workspaceRoot)
 		ReportSparedInstances(scope.Out, unreadable)
 		// The stored mappings go first, on a share of the pass of their own,
 		// so the mapped units can't use all of it pass after pass and leave
@@ -404,6 +405,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		}
 		for _, u := range stopped {
 			if !markLooksValid(ledger, u.InstancePath, time.Now()) {
+				reportDamagedHere(scope.Out, workspaceRoot, u)
 				continue
 			}
 			targets = append(targets, PassUnit{ReapTarget: ReapTarget{

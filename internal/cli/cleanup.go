@@ -683,14 +683,14 @@ func readCleanupSharing(c sessionlist.Candidate) cleanupSharing {
 	return s
 }
 
-// names reports whether a session record for session names the instance.
-func (s cleanupSharing) names(session string) bool {
-	for _, m := range s.mappings {
-		if m.SessionID == session {
-			return true
+// mapping is the session record for session that names the instance, or nil.
+func (s cleanupSharing) mapping(session string) *workspace.SessionMapping {
+	for i := range s.mappings {
+		if s.mappings[i].SessionID == session {
+			return &s.mappings[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // cleanupReadEntry reads the session's state the way its agent's declaration
@@ -753,7 +753,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		}
 		for _, s := range obs.Strays {
 			b.namesSession(s)
-			b.refuse(cleanupInstanceShared, "Claude Code lists %s working in instance %s; %s", otherSession(s.SessionID), c.InstanceName, b.strayWayOut(s.SessionID, s.ID, others.names(s.SessionID)))
+			b.refuse(cleanupInstanceShared, "Claude Code lists %s working in instance %s; %s", otherSession(s.SessionID), c.InstanceName, b.strayWayOut(s.SessionID, s.ID, others.mapping(s.SessionID)))
 		}
 		unremovable := true
 		switch {
@@ -849,6 +849,16 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
 	}
+	if why := removalpass.UnrecordedSessionWhy(c.WorkspaceRoot, c.InstancePath, func() ([]removalpass.ClaudeSessionRow, error) {
+		if listing == nil {
+			rows, err := removalpass.ListClaudeSessionsFunc(ctx)
+			listing = &cleanupListing{rows: rows, err: err}
+		}
+		return listing.rows, listing.err
+	}, c.SessionID); why != "" {
+		b.refuse(retaskStateUnknown, "%s; %s", removal.ScrubEvidence(why, removalpass.UnitEvidenceMax), cleanupRunAgain)
+		return nil
+	}
 	ids := []string{c.SessionID}
 	now := time.Now()
 	for _, m := range others.mappings {
@@ -872,7 +882,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 						continue
 					}
 					if listing.lists(m.SessionID) {
-						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", &m))
 						continue
 					}
 				}
@@ -903,7 +913,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 			}
 			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, why)
 		default:
-			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", &m))
 		}
 	}
 	return ids

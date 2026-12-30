@@ -17,15 +17,15 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// A session record niwa can't read or parse may name any instance no other
-// record names, so every command that removes an instance keeps such an
-// instance, names the file and says what to do about it, while it judges an
-// instance a readable record names as it always did. Each test below holds one
-// of each: the instance of the damaged record, and one of a readable record
+// A session record niwa can't read or parse may name an instance somebody
+// removes, so every command that removes an instance keeps the damaged record's,
+// names the file and says what to do about it, while it judges the others as it
+// always did. Each test below holds one of each: the instance of the damaged
+// record, which its session's launch record gives, and one of a readable record
 // that nothing keeps, which the same command lets go beside the damage.
 
 // damagedStep is the part of every reason that says what a person does next.
-const damagedStep = "repair the file, or remove it"
+const damagedStep = "repair it in .niwa/sessions as niwa's guide ephemeral-session-instances.md says"
 
 // recordDamage is the two ways a session record is damaged.
 var recordDamage = []struct {
@@ -64,9 +64,47 @@ func unopenableRecord(t *testing.T, path string) {
 	linkAt(t, filepath.Join("..", "a-folder"), path)
 }
 
+// launchedFor writes the launch record of the session whose readable session
+// record is in the workspace at root, as its dispatch did, unless it has one. It
+// says which instance the session record is of once that one is damaged.
+func launchedFor(t *testing.T, root, sessionID string) {
+	t.Helper()
+	m, err := workspace.ReadSessionMapping(root, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := workspace.ListLaunchRecords(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Record.SessionID == sessionID {
+			return
+		}
+	}
+	dispatch := sessionID[:14] + "4" + sessionID[15:19] + "8" + sessionID[20:] // a dispatch id is a version 4 UUID
+	rec := workspace.LaunchRecord{DispatchID: dispatch, SessionID: sessionID, Agent: "claude", InstanceName: filepath.Base(m.InstancePath)}
+	if err := workspace.WriteLaunchRecord(root, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // forEachDamage runs test once per kind of damage, with a function that
-// damages the record of a session in the workspace at root.
+// damages the record of a dispatched session in the workspace at root.
 func forEachDamage(t *testing.T, test func(t *testing.T, damage func(root, sessionID string))) {
+	t.Helper()
+	forEachDamageAlone(t, func(t *testing.T, damage func(root, sessionID string)) {
+		test(t, func(root, sessionID string) {
+			t.Helper()
+			launchedFor(t, root, sessionID)
+			damage(root, sessionID)
+		})
+	})
+}
+
+// forEachDamageAlone is forEachDamage for a session with no launch record:
+// nothing says which instance the damaged record is of.
+func forEachDamageAlone(t *testing.T, test func(t *testing.T, damage func(root, sessionID string))) {
 	t.Helper()
 	for _, d := range recordDamage {
 		t.Run(d.name, func(t *testing.T) {
@@ -236,13 +274,6 @@ func TestDamagedRecord_ForcedDestroyWarns(t *testing.T) {
 		setDestroyFlags(t, true, false, "")
 
 		stderr := quietDestroyCmd()
-		if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
-			t.Fatalf("destroy --force: %v\n%s", err, stderr)
-		}
-		assertLetGo(t, "test-ws-pass", f.inst)
-		assertNamesDamage(t, "destroy --force", stderr.String(), passSessionID)
-
-		stderr = quietDestroyCmd()
 		if err := runDestroy(destroyCmd, []string{"test-ws-free"}); err != nil {
 			t.Fatalf("destroy --force of the instance a readable record names: %v\n%s", err, stderr)
 		}
@@ -250,12 +281,19 @@ func TestDamagedRecord_ForcedDestroyWarns(t *testing.T) {
 		if strings.Contains(stderr.String(), damagedStep) {
 			t.Errorf("destroy --force warns about a record that can't be this instance's:\n%s", stderr)
 		}
+
+		stderr = quietDestroyCmd()
+		if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
+			t.Fatalf("destroy --force: %v\n%s", err, stderr)
+		}
+		assertLetGo(t, "test-ws-pass", f.inst)
+		assertNamesDamage(t, "destroy --force", stderr.String(), passSessionID)
 	})
 }
 
 // A workspace destroy removes every instance or none, so one instance a
 // damaged record may name keeps them all, and the refusal names that one
-// alone. With a readable record for each instance the damage keeps nothing.
+// alone, with a readable record of the same instance beside it too.
 func TestDamagedRecord_WorkspaceDestroyRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -278,14 +316,6 @@ func TestDamagedRecord_WorkspaceDestroyRefuses(t *testing.T) {
 				setDestroyFlags(t, false, true, "testws")
 
 				err := runDestroy(destroyCmd, nil)
-				if tc.remapped {
-					if err != nil {
-						t.Fatalf("destroy --workspace: %v\n%s", err, stderr)
-					}
-					assertLetGo(t, "alpha", filepath.Join(root, "alpha"))
-					assertLetGo(t, "beta", filepath.Join(root, "beta"))
-					return
-				}
 				if err == nil || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
 					t.Errorf("destroy --workspace: %v (answer %q), want could-not-check", err, removalpass.RefusalAnswerOf(err))
 				}
@@ -342,7 +372,7 @@ func assertStateUnknown(t *testing.T, what string, err error) {
 // say that a damaged record might, rather than that the target is unknown. A
 // command that removes nothing still says unknown.
 func TestDamagedRecord_AnUnknownTargetNamesTheFile(t *testing.T) {
-	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+	forEachDamageAlone(t, func(t *testing.T, damage func(root, sessionID string)) {
 		root := probeWorkspace(t)
 		tgtSeed(t, root, tgtDelta)
 		const typo = "no-such-session"
@@ -442,6 +472,7 @@ func TestDamagedRecord_ForcedResetDeletesNothing(t *testing.T) {
 func TestDamagedRecord_ForcedResetAsksBeforeTheRefresh(t *testing.T) {
 	f := newResetStop(t)
 	mapNamedSession(t, f.root, otherMappedID, filepath.Join(f.root, "free"), "two")
+	launchedFor(t, f.root, ownerSID)
 	record := filepath.Join(workspace.SessionsDir(f.root), ownerSID+".json")
 	if err := os.Remove(record); err != nil {
 		t.Fatal(err)
@@ -499,12 +530,15 @@ func TestLinkedRecord_ForcedResetRefusesForEveryInstance(t *testing.T) {
 // What each kind of store says about an instance: removalpass.UnreadMayName and the
 // reason's shape, beside the commands above that read it.
 func TestDamagedRecord_UnreadMayName(t *testing.T) {
-	const inst = "/ws/inst"
+	root := t.TempDir()
+	inst := makeReapInstance(t, root, "inst")
+	other := makeReapInstance(t, root, "other")
 	named := workspace.SessionMapping{SessionID: "a", InstancePath: inst + "/"}
-	elsewhere := workspace.SessionMapping{SessionID: "b", InstancePath: "/ws/other"}
-	nowhere := workspace.SessionMapping{SessionID: "c"}
-	one := []error{errors.New("parsing session record x.json: cut short")}
-	two := append(slices.Clone(one), errors.New("reading session record y.json: denied"))
+	elsewhere := workspace.SessionMapping{SessionID: "b", InstancePath: other}
+	one := []error{&workspace.UnreadRecordError{File: "x.json", Err: errors.New("cut short")}}
+	two := append(slices.Clone(one), &workspace.UnreadRecordError{File: "y.json", Err: errors.New("denied")})
+	itsOwn := []error{&workspace.UnreadRecordError{File: "x.json", InstancePath: inst, Err: errors.New("wrong type")}}
+	others := []error{&workspace.UnreadRecordError{File: "x.json", InstancePath: other, Err: errors.New("wrong type")}}
 	for _, tc := range []struct {
 		name     string
 		mappings []workspace.SessionMapping
@@ -512,8 +546,10 @@ func TestDamagedRecord_UnreadMayName(t *testing.T) {
 		want     []string // nil when nothing may name the instance
 	}{
 		{"every record read", []workspace.SessionMapping{elsewhere}, nil, nil},
-		{"a readable record names it", []workspace.SessionMapping{elsewhere, named}, one, nil},
-		{"none names it", []workspace.SessionMapping{elsewhere, nowhere}, one, []string{"x.json", damagedStep}},
+		{"a readable record names it too", []workspace.SessionMapping{elsewhere, named}, one, []string{"x.json", "may name any instance", damagedStep}},
+		{"none names it", []workspace.SessionMapping{elsewhere}, one, []string{"x.json", "may name any instance", damagedStep}},
+		{"the damaged one still names it", []workspace.SessionMapping{named}, itsOwn, []string{"x.json", "may name this instance", damagedStep}},
+		{"the damaged one names another", []workspace.SessionMapping{named}, others, nil},
 		{"no readable record", nil, two, []string{"x.json", damagedStep, "1 more like it"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -561,7 +597,7 @@ func TestDamagedRecord_DiscardKeepsTheReview(t *testing.T) {
 		})
 		t.Run("another session's record", func(t *testing.T) {
 			d, rec, _ := judgeFirstReview(t)
-			mapOtherSession(t, d.root, filepath.Join(d.root, "another-instance"))
+			mapOtherSession(t, d.root, makeReapInstance(t, d.root, "another-instance"))
 			damage(d.root, secondID)
 			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
 			if got := decodeDiscard(t, out).Reviews[0]; err != nil || got.Outcome != clidoc.WatchDiscarded {

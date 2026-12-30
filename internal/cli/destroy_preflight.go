@@ -30,8 +30,10 @@ import (
 // each instance that has a mapped session, since niwa can't then tell whether
 // that session is running. So is a mapping, or a running session's directory,
 // whose path can't be resolved and might be the instance's: an unplaced path
-// never reads as no session. And so is a session record that can't be read or
-// parsed, for an instance no readable record names (removalpass.UnreadMayName).
+// never reads as no session. And so is a damaged session record that may name the
+// instance (removalpass.UnreadMayName): the command isn't asked then, since it
+// is told the instance's sessions and niwa doesn't know them all. So is a session
+// started for the instance that has no session record and is still listed.
 //
 // A third is a wake niwa owes a session of the instance, or gave up on
 // (removalpass.OwedWakeItems), read after the command was asked.
@@ -66,6 +68,12 @@ func reportDestroyKept(w io.Writer, kept []removalpass.DestroyKept, force bool) 
 		}
 		for _, r := range k.Reasons {
 			fmt.Fprintf(w, "  - %s\n", r)
+		}
+		if force && k.GateUnasked {
+			fmt.Fprintln(w, "  - the workspace's own check ([session.before_remove]) wasn't asked, and niwa doesn't know what it would have kept; to get its answer, repair the file first and run the command again")
+		}
+		if force && k.Damaged != "" {
+			fmt.Fprintf(w, "  - %s stays in .niwa/sessions and can hold up other removals until it is repaired or moved out\n", k.Damaged)
 		}
 	}
 }

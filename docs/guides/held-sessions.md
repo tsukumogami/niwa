@@ -233,8 +233,6 @@ run `niwa retire` again once the work in it is really over.
   `niwa sessions` answer as they did before.
 - **Codex sessions.** They have no such process records, so only registered holds
   count for them.
-- **A damaged session record beside a readable one for the same instance.** niwa
-  goes by the readable one. tsukumogami/niwa#1918 tracks this.
 
 A process takes no lock of niwa's, so a program that opens a session in the
 instant after the last question isn't seen.
