@@ -5303,6 +5303,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		unread := -1
 		// lit is the place after the first literal path.
 		files0, lit := false, -1
+		// deletes is whether a -delete or the rm of an -exec takes what it
+		// finds, and narrowed whether a test may leave some of that out.
+		deletes, narrowed := false, false
 		for _, p := range paths {
 			if p.literal {
 				if lit < 0 {
@@ -5327,6 +5330,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				if v == "-files0-from" {
 					files0 = true
 				}
+				narrowed = narrowed || v != "-mindepth" && v != "-maxdepth"
 				i += findValues(v)
 				if v == "-fprint" || v == "-fprint0" || v == "-fprintf" || v == "-fls" {
 					// These write the file they name, -fprintf with content
@@ -5336,7 +5340,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					}
 				}
 			case v == "-delete":
-				writes = true
+				writes, deletes = true, true
 			case v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir":
 				j := i + 1
 				var cmd, probe []arg
@@ -5386,11 +5390,14 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					if c.matchWritten(probe, sc, depth, via) {
 						writes = true
 					}
+					deletes = deletes || cmd[0].literal && foldName(path.Base(cmd[0].val)) == "rm" && takesFolders(probe[1:])
 				}
 				i, execEnd = j, j
 				if short >= 0 {
 					i = short
 				}
+			case !findTakesAll[v]:
+				narrowed = true
 			}
 		}
 		if !writes && unread < 0 {
@@ -5398,8 +5405,10 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		// A search path known only at run time is left out, as rm "$f"
 		// leaves its operand.
-		n := len(c.writes)
+		n, fate := len(c.writes), c.fate
+		c.fate = Fate{Deleted: deletes && !narrowed}
 		c.addLiteralWrites(paths, sc, via)
+		c.fate = fate
 		if !writes {
 			// Quoting makes a glob the literal it looks like. A word with a
 			// run-time part may be -delete quoted too.
@@ -6263,17 +6272,16 @@ func (c *classifier) unplacedProbe(words, may []arg, walk func(sub *classifier))
 		return
 	}
 	sub := c.probeMatch(walk)
-	seen, lost := map[WriteTarget]bool{}, false
-	for _, w := range sub.writes {
-		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
+	lost := false
+	for _, w := range distinct(sub.writes) {
+		if !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
 			continue
 		}
-		seen[w] = true
 		for _, a := range cands {
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix, NameRel: w.NameRel}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, Fate: Fate{Deleted: w.Fate.Deleted, MovedTo: fillMatch(w.Fate.MovedTo, a.val)}, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix, NameRel: w.NameRel}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}
@@ -7860,7 +7868,7 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// options wherever they stand, has others than those above.
 	var other []arg
 	if copies {
-		if g, dir := gnuOperands(base, rest); !dir && !slices.Equal(g, at) {
+		if g, dir := gnuOperands(base, rest); dir == nil && !slices.Equal(g, at) {
 			for _, i := range g {
 				other = append(other, rest[i])
 			}
@@ -7872,12 +7880,22 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			write(o, true)
 		}
 	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate", "touch", "shred":
-		prev := c.removing
+		prev, fate := c.removing, c.fate
 		c.removing = base == "rm" || base == "rmdir" || base == "unlink"
-		for _, o := range operands {
+		c.fate.Deleted = base == "rm" && takesFolders(rest)
+		var to string
+		var from []int
+		if base == "mv" {
+			to, from = moveDest(rest)
+		}
+		for i, o := range operands {
+			c.fate.MovedTo = ""
+			if slices.Contains(from, at[i]) {
+				c.fate.MovedTo = to
+			}
 			write(o, false)
 		}
-		c.removing = prev
+		c.removing, c.fate = prev, fate
 	case "cp", "install":
 		if link {
 			for _, o := range operands {
@@ -7928,10 +7946,10 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 
 // gnuOperands returns the places in rest of the operands of a cp, install, mv
 // or ln as GNU reads them: an option is one wherever it stands before a --,
-// and takes its value with it. dir is whether an option names the target
-// directory. A BSD command, or POSIXLY_CORRECT, stops reading options at the
+// and takes its value with it. dir is the target directory an option names, the
+// last one, or nil. A BSD command, or POSIXLY_CORRECT, stops reading options at the
 // first operand, so writer reads the words that way too.
-func gnuOperands(base string, rest []arg) (at []int, dir bool) {
+func gnuOperands(base string, rest []arg) (at []int, dir *arg) {
 	for i := 0; i < len(rest); i++ {
 		word, _, runTime := strings.Cut(rest[i].val, NonLiteral)
 		if word == "--" && !runTime {
@@ -7945,7 +7963,15 @@ func gnuOperands(base string, rest []arg) (at []int, dir bool) {
 			continue
 		}
 		o := readCopyOption(base, word)
-		dir = dir || o.target
+		switch {
+		case !o.target:
+		case runTime || !o.attached && i+1 >= len(rest):
+			dir = &runtimeArg
+		case o.attached:
+			dir = &arg{val: o.dir, literal: true}
+		default:
+			dir = &rest[i+1]
+		}
 		// What follows the letter in the same word is the value (-m"$M").
 		if !runTime && (o.value || o.target && !o.attached) {
 			i++
@@ -7966,7 +7992,7 @@ func gnuDest(base string, rest []arg) int {
 		return -1
 	}
 	at, dir := gnuOperands(base, rest)
-	if dir || len(at) == 0 || base == "cp" && len(at) == 1 && rest[at[0]].literal {
+	if dir != nil || len(at) == 0 || base == "cp" && len(at) == 1 && rest[at[0]].literal {
 		return -1
 	}
 	return at[len(at)-1]
@@ -8220,11 +8246,11 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 	if xp, ok := c.xpats[p]; ok && !c.probing {
 		// Under EXTENDED_GLOB the word is a pattern (.claude/settings.json~x
 		// is .claude/settings.json): the shell writes what it matches.
-		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via})
+		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via, Fate: c.fate})
 	}
-	c.writes = push(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
+	c.writes = push(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, Fate: c.fate, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
-		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, ownName: own})
+		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, Fate: c.fate, ownName: own})
 	}
 	c.addHomeAt(p, sc, via)
 }

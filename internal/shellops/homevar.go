@@ -152,7 +152,7 @@ func (c *classifier) homeRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, dep
 
 // addHomeWrite records a write target $HOME gave.
 func (c *classifier) addHomeWrite(p, dir, via string) {
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true, Removes: c.removing})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true, Removes: c.removing, Fate: c.fate})
 }
 
 // homeWriter reports a command whose writes homeWrites reads. find, fd and
@@ -199,17 +199,17 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 		}
 	})
 	c.absorb(sub)
-	prev := c.removing
+	prev, fate := c.removing, c.fate
 	for _, w := range sub.writes {
 		if c.keepFilledNameIn(w, via, true) {
 			continue
 		}
 		if path.IsAbs(w.Path) {
-			c.removing = w.Removes
+			c.removing, c.fate = w.Removes, w.Fate
 			c.addHomeWrite(w.Path, sc.dirOrEmpty(), via)
 		}
 	}
-	c.removing = prev
+	c.removing, c.fate = prev, fate
 	// The globs it writes through (an rsync destination, an in-place edit's
 	// operand) are expanded by the gate under the $HOME rules.
 	for _, w := range sub.redirectGlobs {
@@ -234,13 +234,15 @@ func (c *classifier) homeGlobs(argv []arg, sc *scope, via string) {
 		return
 	}
 	lastOnly, dest := base == "cp" || base == "gcp" || base == "install", copyDest(argv)
-	prev := c.removing
+	prev, fate := c.removing, c.fate
 	c.removing = base == "rm" || base == "rmdir" || base == "unlink"
-	defer func() { c.removing = prev }()
-	for i, p := range patterns(argv) {
+	defer func() { c.removing, c.fate = prev, fate }()
+	globs := patterns(argv)
+	for i, p := range globs {
 		if i == 0 || p == "" || lastOnly && i != len(argv)-1 && i != dest {
 			continue
 		}
+		c.fate = FateOf(words(argv), globs, i)
 		if path.IsAbs(p) {
 			c.addHomeWrite(p, sc.dirOrEmpty(), via)
 		} else {

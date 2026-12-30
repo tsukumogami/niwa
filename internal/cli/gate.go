@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -26,11 +27,13 @@ import (
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
-// The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap
+// The gate's seams. Production uses a 1.5 s watchdog, which a look through a
+// folder being removed may stretch to 2.7 s (deepLook), a 1 MiB payload cap
 // and the stores' own readers; tests stall a read or swap the reader to see
 // whether binding happened. Tests reach the verdict log through HOME.
 var (
 	gateWatchdog    = 1500 * time.Millisecond
+	gateDeepLimit   = 2700 * time.Millisecond
 	gatePayloadCap  = int64(1 << 20)
 	gateBindReader  = func(p *authcheck.LoadedPolicy) authority.BindReader { return authcheck.BindReader{Policy: p} }
 	gatePanicNotice = "niwa gate: recovered from an internal error; printed the failure verdict"
@@ -129,8 +132,9 @@ present with a different value, makes the payload unreadable too.
 
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
 load for a call that could be gated, a binding the call needed that failed,
-a stall past 1.5 s, or an internal error) it prints verdict deny with
-"failure" set, for every session. A policy failure carries "cause", the error
+a stall past 1.5 s, or 2.7 s with a look through a folder a command removes,
+or an internal error) it prints verdict deny with "failure" set, for every
+session. A policy failure carries "cause", the error
 that stopped the policy loading. While the policy can't load, niwa version
 and niwa gate explain still get none, so a blocked session can read why, and
 so do a fixed set of exact read-only git, gh and niwa forms unless the
@@ -147,8 +151,8 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				return err
 			}
 			stdin := cmd.InOrStdin()
-			return runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
-				doc, entry, step := gateHook(dir, stdin)
+			return runGateUnderWatchdog(cmd, gate.LogCallHook, func(deep *deepLook) ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
+				doc, entry, step := gateHook(dir, stdin, deep)
 				b, err := json.Marshal(doc)
 				if err != nil {
 					return nil, entry, nil, err
@@ -216,8 +220,8 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				}
 			}
 			diags := make(chan []authority.RoleDiagnostic, 1)
-			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
-				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput)
+			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func(deep *deepLook) ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
+				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput, deep)
 				diags <- d
 				b, err := json.Marshal(doc)
 				if err != nil {
@@ -261,15 +265,50 @@ func gateAnchor(cmd *cobra.Command, dir string) error {
 	return nil
 }
 
+// deepLook measures the time a call spends looking through whole folders
+// (gate.TakeWrites and gate.TreeWrites). The watchdog doesn't count it, up to
+// gateDeepLimit in all, so a large folder leaves every other check its time.
+type deepLook struct {
+	mu    sync.Mutex
+	since time.Time
+	spent time.Duration
+}
+
+// begin starts the time and returns what ends it. A nil d measures nothing.
+func (d *deepLook) begin() (end func()) {
+	if d == nil {
+		return func() {}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.since = time.Now()
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.spent, d.since = d.spent+time.Since(d.since), time.Time{}
+	}
+}
+
+// limit is what the watchdog allows the call as of now.
+func (d *deepLook) limit() time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	spent := d.spent
+	if !d.since.IsZero() {
+		spent += time.Since(d.since)
+	}
+	return max(gateWatchdog, min(gateDeepLimit, gateWatchdog+spent))
+}
+
 // runGateUnderWatchdog runs work under the gate's watchdog. work's document
 // is printed, and logged when gate.ShouldLog says so, and its step, if any,
-// goes to the session's record. A stall past
-// gateWatchdog or a panic prints the failure document instead and still
+// goes to the session's record. A stall past gateWatchdog (deepLook.limit)
+// or a panic prints the failure document instead and still
 // exits 0: the hook's caller reads a document, never a missing answer. A
 // panic's value is never printed; stderr gets a fixed line. Work the
 // watchdog gave up on keeps running; a test waits for it through
 // watchdogWorkStarted.
-func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, *gaterecord.Entry, error)) error {
+func runGateUnderWatchdog(cmd *cobra.Command, call string, work func(deep *deepLook) ([]byte, gate.LogEntry, *gaterecord.Entry, error)) error {
 	type result struct {
 		out      []byte
 		entry    gate.LogEntry
@@ -282,6 +321,7 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 	if watchdogWorkStarted != nil {
 		watchdogWorkStarted(finished)
 	}
+	deep := &deepLook{}
 	start := time.Now()
 	timer := time.NewTimer(gateWatchdog)
 	defer timer.Stop()
@@ -292,28 +332,34 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 				done <- result{panicked: true}
 			}
 		}()
-		out, entry, step, err := work()
+		out, entry, step, err := work(deep)
 		done <- result{out: out, entry: entry, step: step, err: err}
 	}()
-	select {
-	case r := <-done:
-		switch {
-		case r.panicked:
-			fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
-			return printGateFailure(cmd, call, gate.FailurePanic, "")
-		case r.err != nil:
-			return printGateFailure(cmd, call, gate.FailureInternal, "")
+	for {
+		select {
+		case r := <-done:
+			switch {
+			case r.panicked:
+				fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
+				return printGateFailure(cmd, call, gate.FailurePanic, "")
+			case r.err != nil:
+				return printGateFailure(cmd, call, gate.FailureInternal, "")
+			}
+			if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
+				return readError("writing the verdict: %v", err)
+			}
+			gateLog(r.entry)
+			if r.step != nil {
+				appendGateRecord(*r.step)
+			}
+			return nil
+		case <-timer.C:
+			limit, waited := deep.limit(), time.Since(start)
+			if waited >= limit {
+				return printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(waited, limit))
+			}
+			timer.Reset(max(limit-waited, 10*time.Millisecond))
 		}
-		if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
-			return readError("writing the verdict: %v", err)
-		}
-		gateLog(r.entry)
-		if r.step != nil {
-			appendGateRecord(*r.step)
-		}
-		return nil
-	case <-timer.C:
-		return printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(time.Since(start), gateWatchdog))
 	}
 }
 
@@ -520,13 +566,14 @@ func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
 
 // gateHook decides one payload and returns the hook document, its log entry
 // and, for a call with a guarded step, the entry for the session's record.
-func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry, *gaterecord.Entry) {
+func gateHook(dir string, stdin io.Reader, deep *deepLook) (gate.HookDoc, gate.LogEntry, *gaterecord.Entry) {
 	p, input, ok := readGatePayload(stdin)
 	if !ok {
 		doc := gate.FailureDoc(gate.FailurePayload)
 		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}, nil
 	}
 	g := newGateContext(dir, p.SessionID)
+	g.deep = deep
 	cwd := ""
 	if filepath.IsAbs(p.Cwd) {
 		cwd = filepath.Clean(p.Cwd)
@@ -554,8 +601,9 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry, *gatere
 // them, before the ask rule, and returns the explain document, one log
 // entry for the call (its most restrictive verdict) and the role
 // diagnostics of the policy it decided on.
-func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry, []authority.RoleDiagnostic) {
+func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any, deep *deepLook) (gate.ExplainDoc, gate.LogEntry, []authority.RoleDiagnostic) {
 	g := newGateContext(dir, sessionID)
+	g.deep = deep
 	g.cwdUp = gate.HasDotDot(dir)
 	doc := gate.NewExplainDoc(sessionID)
 	entry := gate.LogEntry{Call: gate.LogCallExplain, Session: sessionID, Instance: g.instanceName(), Tool: tool, Verdict: gate.VerdictNone}
@@ -614,8 +662,10 @@ func gateRank(v string) int {
 // policies from one config load, the dispatch marker and the binding, read
 // at most once.
 type gateContext struct {
-	// started is when the call's work began, for lineDirLimit.
+	// started is when the call's work began, for lineDirLimit and
+	// takeLimit, and deep the time it looks through folders.
 	started   time.Time
+	deep      *deepLook
 	sessionID string
 	found     workspace.FoundInstance
 	inInst    bool
@@ -948,11 +998,11 @@ func (g *gateContext) lineDirLimit() time.Duration {
 	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
 }
 
-// takeLimit is the time gate.TakeWrites may take, the last of the readings:
-// gate.TakeLimit, or less when a fifth of the watchdog's time wouldn't be left
-// after it for the verdict.
+// takeLimit is the time gate.TakeWrites and then gate.TreeWrites, the last of
+// the readings, may take together: gate.TreeLimit, or less when a tenth of a
+// second wouldn't be left after it for the verdict.
 func (g *gateContext) takeLimit() time.Duration {
-	return min(gate.TakeLimit, gateWatchdog*4/5-time.Since(g.started))
+	return min(gate.TreeLimit, max(gateWatchdog, gateDeepLimit)-100*time.Millisecond-time.Since(g.started))
 }
 
 // route turns a tool call into the gate's input: a Bash or Monitor command
@@ -985,12 +1035,16 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		res := gate.ClassifyLine(text, opts)
 		targets := append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...)
 		writes := gate.ResolveWrites(targets, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
-		// Three more readings that can only add a refusal. Their operations
+		// Four more readings that can only add a refusal. Their operations
 		// come after all others: a line refused without them keeps its reason.
 		until := time.Now().Add(g.lineDirLimit())
 		added := gate.LineDirWrites(text, opts, res, targets, env, time.Until(until))
 		added = append(added, gate.UnknownNameWrites(text, opts, res, env, time.Until(until))...)
-		added = append(added, gate.TakeWrites(text, opts, res, env, g.takeLimit())...)
+		looked := g.deep.begin()
+		until = time.Now().Add(g.takeLimit())
+		added = append(added, gate.TakeWrites(text, opts, res, env, time.Until(until))...)
+		added = append(added, gate.TreeWrites(res, slices.Concat(writes, added), env, time.Until(until))...)
+		looked()
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
