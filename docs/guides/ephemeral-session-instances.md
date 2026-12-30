@@ -375,7 +375,8 @@ uses. Stop the other one with `niwa stop <session-id>` if it's running. Once
 neither is needed, a person runs `niwa destroy <name>`. `retire` can't always tell
 which session the other one is, when no session record names it. It then says so and
 gives no id. While niwa owes a session of the instance a wake, or can't tell, `retire`
-says that too: leave the other session's job entry as it is.
+says that too: leave the other session's job entry as it is, and see [how the work goes
+on](held-sessions.md#when-niwa-retire-says-that-a-sessions-work-has-to-go-on-first).
 
 ## Teardown
 

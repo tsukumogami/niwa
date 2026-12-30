@@ -302,8 +302,10 @@ func shownEntry(jobsDir, entry string) string {
 // first, and is named only when list, Claude Code's own, gives its full id: a
 // person ends the session they are told of. One that list lacks may not be in
 // Claude Code's agent view either, so the refusal names its job entry and
-// says when that may go. While niwa owes a session of the instance a wake, or can't
-// tell, nothing of that session is to go: the refusal says so and how its work goes on.
+// says when that may go. While the watcher owes a session of the instance a wake, or
+// niwa can't tell, nothing of the other session is to go, and the refusal says so.
+// Which command takes the session that is owed one depends on more than is read
+// here, so the refusal points to the guide and names none.
 func retireLiveRefusal(root, name, reason, stopPrefix, jobsDir string, onInstance []workspace.SessionMapping, c sessionlist.Candidate, list func() ([]removalpass.ClaudeSessionRow, error)) error {
 	works := slices.ContainsFunc(onInstance, func(m workspace.SessionMapping) bool {
 		return m.SessionID == c.SessionID && removalpass.SessionWorks(m, jobsDir, time.Now(), idleGraceWarning)
@@ -326,11 +328,11 @@ func retireLiveRefusal(root, name, reason, stopPrefix, jobsDir string, onInstanc
 		}
 		// Asked last, so that no older answer decides what the person is told.
 		if owed := removalpass.OwedWakeItems(root, c.InstancePath); len(owed) > 0 {
-			next := repairFirst
-			if !repairable(owed) {
-				next = "a person can " + removalpass.WaysOnFromWake(root, c.InstancePath, len(owed) > 1).Resume
+			next := "its work has to go on first; niwa's guide held-sessions.md says how; no mark was written; run niwa retire again after that"
+			if repairable(owed) {
+				next = repairFirst + own + "; no mark was written"
 			}
-			return retireRefuse(cleanupInstanceShared, "%v", owedWakeError("cannot retire "+name+": "+holds+"; "+keep, owed, next+own+"; no mark was written"))
+			return retireRefuse(cleanupInstanceShared, "%v", owedWakeError("cannot retire "+name+": "+holds+"; "+keep, owed, next))
 		}
 		way += own + "; no mark was written; run niwa retire again after that"
 		return retireRefuse(cleanupInstanceShared, "cannot retire %s: %s; %s", name, holds, way)
