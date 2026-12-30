@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
 // tempFolders returns the system's temporary folders, with no link on the way:
@@ -23,6 +25,23 @@ var tempFolders = func() []string {
 		}
 	}
 	return out
+}
+
+// sessionTemp returns the calling session's own scratch folder, the tmp in the
+// job folder Claude Code makes for a background session and names after the
+// first eight characters of its id, or "". The home is the user database's,
+// since a session can set HOME and CLAUDE_CONFIG_DIR. With a link anywhere on
+// the way the folder doesn't count. The name is what Claude Code is seen to
+// use, not one it documents: under another, the whole list counts there.
+func sessionTemp(env PathEnv) string {
+	if !filepath.IsAbs(env.AccountHome) || !jobstate.ValidSessionID(env.SessionID) {
+		return ""
+	}
+	p := filepath.Join(env.AccountHome, ".claude", "jobs", env.SessionID[:8], "tmp")
+	if resolvePath(p) != p {
+		return ""
+	}
+	return p
 }
 
 // ownedByUser reports whether the file info describes belongs to the user this

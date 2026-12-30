@@ -142,7 +142,7 @@ const (
 	// repository none says to name what is inside, which would take it apart
 	// piece by piece. The last two are for the git commands too.
 	reasonTree         = "gate-write: {path}, which the gate protects, is in a folder this command removes or moves, and no role lifts that; name the other files or folders there, each in full; only a person removes or moves the protected ones, from a terminal"
-	reasonTreeRepo     = "gate-write: {path} is a repository in a folder this command removes or moves; the gate protects it, and no role lifts that; leave the folder as it is and name it in your report"
+	reasonTreeRepo     = "gate-write: {path} is a repository in a folder this command removes or moves, and no role lifts that; leave the folder as it is and name it in your report; put test clones at /tmp/<dir>/<name>: rm -r /tmp/<dir> works"
 	reasonTreeTied     = "gate-write: {path} is in a folder this command removes or moves, and is tied to a repository or worktree outside it; no role lifts that; leave the folder as it is and name it in your report"
 	reasonTreeInstance = "gate-write: {path} holds the record of a niwa instance and is in a folder this command removes or moves; no role lifts that; leave the folder as it is and name it in your report"
 	reasonTreeMount    = "gate-write: {path} is a mount in a folder this command removes or moves; no role lifts that; leave the folder as it is and name it in your report"

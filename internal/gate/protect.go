@@ -38,6 +38,9 @@ type PathEnv struct {
 	// session records from whatever HOME says. Its .config/niwa and
 	// .claude/sessions are protected beside Home's.
 	AccountHome string
+	// SessionID is the calling session's id, as the hook's input gives it. It
+	// names the session's own scratch folder (sessionTemp).
+	SessionID string
 	// ParallelConfigDirs are the config directories GNU parallel takes from
 	// the hook's environment: $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel and
 	// each $XDG_CONFIG_DIRS entry's parallel.

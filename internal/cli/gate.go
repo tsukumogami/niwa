@@ -961,6 +961,7 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	return gate.PathEnv{
 		ParallelConfigDirs: parallelConfigDirs(),
 		AccountHome:        accountHome,
+		SessionID:          g.sessionID,
 		NiwaConfigDir:      niwaConfigDir,
 		WorkspaceRoot:      g.root,
 		Instance:           g.found.Instance,

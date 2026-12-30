@@ -116,7 +116,8 @@ type treeLook struct {
 	env   PathEnv
 	until time.Time
 	left  int
-	// temps are the system's temporary folders where the shorter list counts.
+	// temps are the folders where the shorter list counts below them: the
+	// system's temporary ones and the session's own (sessionTemp).
 	temps [][]string
 	// clear are the folders looked through without a find, each with whether
 	// that was with the whole list.
@@ -195,7 +196,11 @@ type clearTree struct {
 
 func newTreeLook(env PathEnv, until time.Time, entries int) *treeLook {
 	l := &treeLook{env: env, until: until, left: entries, clear: map[clearTree]bool{}}
-	for _, t := range tempFolders() {
+	temps := tempFolders()
+	if t := sessionTemp(env); t != "" {
+		temps = append(temps, t)
+	}
+	for _, t := range temps {
 		if info, err := os.Lstat(t); err != nil || !info.IsDir() {
 			continue
 		}
@@ -299,9 +304,10 @@ func removedFolders(p, cwd string) []string {
 }
 
 // short reports whether the shorter list counts in the folder p, whose links
-// are resolved: it lies in one of the system's temporary folders, or inside a
-// repository, where build tools keep clones of their own. Below the first
-// level a plain clone or a .claude then passes.
+// are resolved: it lies in one of the system's temporary folders or in the
+// session's own scratch folder, or inside a repository, where build tools keep
+// clones of their own. Below the first level a plain clone or a .claude then
+// passes.
 func (l *treeLook) short(p string) bool {
 	at := splitFold(p)
 	for _, t := range l.temps {

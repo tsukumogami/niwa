@@ -1666,7 +1666,7 @@ A folder removed as a whole is judged by all it holds. For `rm` with `-r`, and
 for a `find` that deletes all it finds (`-delete`, or `-exec rm -r`), the gate
 looks all the way through the folder, without following links, and refuses the
 command as a `gate-write` when it finds a protected name: `.claude`, `.niwa`, `.niwa-launch`, the lineage
-directories, `.mcp.json` or `.git`. In two kinds of place a shorter list counts
+directories, `.mcp.json` or `.git`. In three kinds of place a shorter list counts
 from the second level down, since a plain clone in a scratch folder or a build
 folder is an everyday thing:
 
@@ -1674,6 +1674,15 @@ folder is an everyday thing:
   `/private/tmp` and the user's own folder under `/private/var/folders`. The gate
   doesn't read `TMPDIR`, so a temporary folder anywhere else gets the whole list.
   So does one of these with the workspace, the instance or a home folder in it;
+- in the calling session's own scratch folder, for a background session of Claude
+  Code: `~/.claude/jobs/<id>/tmp`, where `<id>` is the first eight characters of
+  the session's id. Only what lies below it counts, not the folder itself, the job
+  folder or another session's. The gate takes the id from the hook's input and the
+  home from the system's user database, and reads neither `HOME` nor
+  `CLAUDE_CONFIG_DIR` for it. With a link on the way, or an id of another shape, it
+  doesn't count. Claude Code is seen to use this name but doesn't document it. If
+  the name changes, or the session goes on under another id, folders with a clone
+  in them are refused there as anywhere else, and nothing more is let through;
 - inside a repository, which is where build tools keep clones of their own. A
   repository that is or holds a home folder, the workspace root or the instance
   doesn't count as one here, nor does one kept at Claude Code's configuration
