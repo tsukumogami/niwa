@@ -40,9 +40,13 @@ func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 			t.Errorf("%s: no gate-write", cmd)
 			continue
 		}
+		read := "cat, jq or git config"
+		if strings.Contains(cmd, "settings.") {
+			read = "use jq keys <file>, then jq .<key> <file>, but not env"
+		}
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
-			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "nothing lifts", "cat, jq or git config")
+			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "nothing lifts", read)
 			if v.Rule != RuleGateWrite {
 				t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
 			}

@@ -1580,6 +1580,14 @@ and refusing the `mkdir` would need a lift that nothing else here has. A
 target in a folder known only at run time (`> "$D/x.sh"`) isn't seen here
 either, as for every protected path.
 
+For one of Claude Code's settings files the reason names a read that leaves
+out `env`, which can hold secrets: `jq keys <file>` lists the keys, and
+`jq .<key> <file>` prints one of them. For the other protected files that can
+hold a secret (any `.mcp.json`, `.niwa/launch-settings.json`, and
+`config.toml` and `provider-auth.toml` in niwa's config directory) it says to
+read only the key you need. `niwa gate explain` shows the operation's reason
+as `settings-file` or `secrets-file`.
+
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. Removing a name with `rm`, `rmdir` or `unlink` takes the
 name and leaves what it leads to alone, so a symbolic link or a hard link to
@@ -2650,7 +2658,8 @@ The gate doesn't parse the language, so it can't tell a read from a write:
 the name alone counts. Nothing lifts a protected write from interpreter
 code: no role, not even for a repository's own `.niwa/`, and no machine
 setting. The reason names the forms the gate can see instead: read the file
-with `cat`, `jq` or `git config`, or, for a file a role's entry could name, write
+with `cat`, `jq` or `git config` (one of Claude Code's settings files with
+`jq`, by key), or, for a file a role's entry could name, write
 it with the edit tools. Code that
 names only ordinary paths (`json.load(open('package.json'))`, a test
 fixture under `tests/`) gets no verdict from this.
