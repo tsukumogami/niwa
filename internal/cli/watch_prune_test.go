@@ -584,8 +584,8 @@ func TestPruneDocument_NamesTheRecordedOutcome(t *testing.T) {
 			if err := os.RemoveAll(f.inst); err != nil {
 				t.Fatal(err)
 			}
-			if reason := d.discard(f.discardRow()); !strings.Contains(reason, hint) {
-				t.Errorf("reason = %q, want it to say %q", reason, hint)
+			if reason := d.discard(f.discardRow()); !strings.Contains(reason, "in "+f.store.Decided()+": "+hint) {
+				t.Errorf("reason = %q, want it to name decided/ and say %q", reason, hint)
 			}
 			if !f.hasRecord(t) || len(*destroyed) != 0 {
 				t.Errorf("the draft was cleaned up (destroyed %v)", *destroyed)
@@ -593,6 +593,45 @@ func TestPruneDocument_NamesTheRecordedOutcome(t *testing.T) {
 			f.assertDecisionKept(t, tc.koto)
 		})
 	}
+}
+
+// With more than one decision in decided/ there is no outcome to name: a pass
+// and niwa watch discard keep everything and name the guide's section.
+func TestPruneDocument_MoreThanOneDecision(t *testing.T) {
+	check := func(t *testing.T, f *watchDecideFixture, said string, destroyed []string) {
+		t.Helper()
+		for _, want := range []string{f.store.Decided(), "it holds more than one decision", finishSection} {
+			if !strings.Contains(said, want) {
+				t.Errorf("%q isn't in: %s", want, said)
+			}
+		}
+		if strings.Contains(said, "run niwa watch decide") {
+			t.Errorf("it gives a decide command: %s", said)
+		}
+		if !f.hasRecord(t) || len(destroyed) != 0 {
+			t.Errorf("the draft was cleaned up (destroyed %v)", destroyed)
+		}
+		f.assertDecisionKept(t, "accepted")
+	}
+	t.Run("a pass", func(t *testing.T) {
+		f := setupDecide(t)
+		destroyed := stubDestroyAll(t)
+		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 accepted")
+		f.koto.outOn["decisions list"] = twoDecisions
+		out := f.prunePass(t, false)
+		check(t, f, out, *destroyed)
+	})
+	t.Run("niwa watch discard", func(t *testing.T) {
+		f := setupDecide(t)
+		d, _, destroyed, _ := documentDiscarder(t, f)
+		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 accepted")
+		f.koto.outOn["decisions list"] = twoDecisions
+		if err := os.RemoveAll(f.inst); err != nil {
+			t.Fatal(err)
+		}
+		reason := d.discard(f.discardRow())
+		check(t, f, reason, *destroyed)
+	})
 }
 
 // A deciding/ holds no decision: koto isn't asked about it, and it goes with

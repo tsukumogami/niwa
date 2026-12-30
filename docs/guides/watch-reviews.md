@@ -2122,8 +2122,11 @@ If the recorded outcome is your decision, run decide with that verb. If it
 isn't, or the export is missing:
 
 - **`accepted` is recorded and you want to discard.** Finish with `accept`,
-  publish nothing, and remove the instance with `niwa destroy`. The next pass
-  deletes the record. Nothing is published unless you do it.
+  publish nothing, and remove the instance with `niwa destroy`. It refuses
+  while the draft is unsaved work there: move out what you want to keep, then
+  name the instance with `--force`, which deletes the rest. The next pass
+  deletes the record; `decided/` and the export stay until you remove them.
+  Nothing is published unless you do it.
 - **`discarded` is recorded and you want to accept.** First copy the draft out
   of the instance, then finish with `discard` and publish your copy. Keep that
   order: the next pass destroys the instance.

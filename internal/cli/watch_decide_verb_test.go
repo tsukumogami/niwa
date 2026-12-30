@@ -192,6 +192,26 @@ func TestDecideRemovesAnUnfinishedCopy(t *testing.T) {
 	})
 }
 
+// The copy takes the name decided/ only while nothing else has it. An empty
+// directory counts, though a rename would replace it without an error.
+func TestDecideRefusesADecidedThatAppears(t *testing.T) {
+	f := setupDecide(t)
+	run := decideRunKoto
+	decideRunKoto = func(ctx context.Context, bin string, env kotoEnv, args ...string) ([]byte, int, error) {
+		if env.KotoHome == f.decidingDir() && kotoVerb(args) == "decisions open" {
+			if err := os.Mkdir(f.store.Decided(), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		return run(ctx, bin, env, args...)
+	}
+	_, _, err := runDecide(t, false, decideTestHandle, "accept")
+	if decideWord(err) != decideStoreTampered || !strings.Contains(err.Error(), f.store.Decided()+" appeared during the decide") {
+		t.Fatalf("err = %v, want store-tampered naming decided/", err)
+	}
+	f.assertNothingRecorded(t)
+}
+
 // An interrupted decide is finished by the verb it recorded. The other verb
 // changes nothing and is told the recorded outcome, and how to finish it if that
 // outcome is the person's decision.
@@ -248,18 +268,30 @@ func TestDecideFinishesAnAcceptWithItsExport(t *testing.T) {
 		writeDecideFile(t, f.exportDir(t), "x")
 		f.runRefusedFinish(t, "accept", finishDecisionID, watch.DecisionAccepted, f.exportDir(t))
 	})
+
+	t.Run("a link in the export's place", func(t *testing.T) {
+		f := setup(t)
+		if err := os.MkdirAll(filepath.Dir(f.exportDir(t)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), f.exportDir(t)); err != nil {
+			t.Fatal(err)
+		}
+		f.runRefusedFinish(t, "accept", finishDecisionID, watch.DecisionAccepted, f.exportDir(t))
+	})
 }
+
+// twoDecisions is a koto decisions list with two decisions in it.
+const twoDecisions = `{"v":1,"decisions":[` +
+	`{"id":"0000000005","status":"in-effect","decision":{"id":"0000000005","kind":"accept","outcome":"accepted","time":"2026-12-14T10:00:00.000Z"}},` +
+	`{"id":"0000000006","status":"in-effect","decision":{"id":"0000000006","kind":"accept","outcome":"accepted","time":"2026-12-14T10:01:00.000Z"}}]}`
 
 // decide records exactly one decision, so it finishes a store that lists
 // exactly one.
 func TestDecideRefusesMoreThanOneDecision(t *testing.T) {
-	const two = `{"v":1,"decisions":[` +
-		`{"id":"0000000005","status":"in-effect","decision":{"id":"0000000005","kind":"accept","outcome":"accepted","time":"2026-12-14T10:00:00.000Z"}},` +
-		`{"id":"0000000006","status":"in-effect","decision":{"id":"0000000006","kind":"accept","outcome":"accepted","time":"2026-12-14T10:01:00.000Z"}}]}`
-
 	t.Run("the record isn't marked", func(t *testing.T) {
 		f := setupFinish(t)
-		f.koto.outOn["decisions list"] = two
+		f.koto.outOn["decisions list"] = twoDecisions
 		for _, verb := range []string{"accept", "discard"} {
 			f.runRefusedFinish(t, verb, "more than one decision")
 		}
@@ -270,7 +302,7 @@ func TestDecideRefusesMoreThanOneDecision(t *testing.T) {
 		f := setupFinish(t)
 		want := f.markWithoutAnswer(t)
 		writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-answer"), "0000000007")
-		f.koto.outOn["decisions list"] = two
+		f.koto.outOn["decisions list"] = twoDecisions
 		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
 			t.Fatalf("err = %v, want already-decided", err)
 		}
