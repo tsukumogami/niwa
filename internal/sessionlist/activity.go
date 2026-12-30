@@ -139,7 +139,9 @@ func ScanSessionTranscript(c Candidate) (activity.Result, bool) {
 // The person's activity also says how late a person may have been active in an
 // entry it doesn't count (Activity.MaybeAt), a slash command or a compaction
 // among them, whether a turn or a checkpoint gave the activity, and, for an
-// ambiguous claim, when the turn in doubt was (Activity.DoubtAt).
+// ambiguous claim, when the turn in doubt was (Activity.DoubtAt). The
+// unattributed activity says that too, but not when known is false: without the
+// ledger no turn shows as unattributed, any may be, and no time ends that.
 func ResolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
 	return resolveActivity(res, now, st, known, ActivityLedger(st))
 }
@@ -149,6 +151,7 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 	person, unattributed = countedActivity(res, now, st, known, ledger)
 	person.MaybeAt = activity.MaybeNewer(res, person, now, ledger...)
 	person.DoubtAt = activity.LatestDoubt(res, person, now, ledger...)
+	unattributed.DoubtAt = activity.LatestUnattributedDoubt(res, unattributed, now, ledger...)
 	return person, unattributed
 }
 
