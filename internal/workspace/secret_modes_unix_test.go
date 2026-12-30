@@ -35,6 +35,9 @@ const (
 // each writer of secrets names 0600 itself. This test pins that for the
 // writers it runs and for no other. A new writer of secrets needs its own row.
 //
+// It covers files niwa creates. A file that already exists keeps the mode it
+// has, even when that is looser than 0600; niwa#334 tracks that.
+//
 // The umask belongs to the whole process and this package has parallel tests,
 // so it is set in a helper process, as in applyplan_mode_unix_test.go.
 func TestSecretFilesStayPrivateUnderLooseUmask(t *testing.T) {
