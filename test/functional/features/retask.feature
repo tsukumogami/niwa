@@ -71,7 +71,8 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     When I retask the worker by instance name with "FOLLOW-UP-TWO"
     Then the exit code is not 0
     And the error output contains "policy-tightened: the worker runs in permission mode auto and current policy gives a new dispatch acceptEdits"
-    And the error output contains "To bring it back in default, take its job out of Claude Code with claude rm"
+    And the error output contains "To bring it back in default, stop it if it's still running (niwa stop"
+    And the error output contains "take its job out of Claude Code with claude rm"
     And the worker's transcript ends with "FOLLOW-UP-ONE"
 
   # A crash of the host leaves every session that ran there listed with no

@@ -331,12 +331,18 @@ The refusal names both modes, the mode a resume would use and the commands for
 it. Claude Code still lists the worker's job at that point, and resume doesn't
 start a session that is listed, so the job comes out first.
 
-`claude rm` deletes the worker's job directory, `jobs/<short id>/` in Claude
-Code's configuration directory (`~/.claude` unless you moved it), and doesn't
-look for unsaved work there. Copy or push anything you need from it, then run:
+If the worker is still running, stop it, so that it writes nothing more:
 
 ```
-niwa stop <instance>            # only if it's still running
+niwa stop <instance>
+```
+
+Then save its work. `claude rm` deletes the worker's job directory,
+`jobs/<short id>/` in Claude Code's configuration directory (`~/.claude` unless
+you moved it), and doesn't look for unsaved work there. Copy or push anything
+you need from it, then run:
+
+```
 claude rm <short id>
 niwa resume <instance> "<prompt>"
 ```

@@ -132,12 +132,13 @@ func TestRetask_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 		for _, want := range []string{
 			"the worker runs in permission mode " + displayMode(recorded),
 			"current policy gives a new dispatch " + displayMode(current) + ", " + wakeModeRelation(recorded, current) + ";",
-			"bring it back in " + cell + ",",
-			"claude rm " + retaskTestShort,
-			"niwa stop " + resumeTestInstance,
-			"niwa resume " + resumeTestInstance + " <prompt>",
-			// What claude rm deletes, and why it may keep the job.
-			"Save any work in the worker's job directory first",
+			// The stop comes before the save, so the worker can't write more
+			// after it, and both come before claude rm deletes the directory.
+			"bring it back in " + cell + ", stop it if it's still running (niwa stop " + resumeTestInstance +
+				"), save any work in its job directory, since claude rm deletes that directory, " +
+				"take its job out of Claude Code with claude rm " + retaskTestShort +
+				", then run niwa resume " + resumeTestInstance + " <prompt>",
+			// Why claude rm may keep the job.
 			"rename the worktree, run claude rm again, and give it its old name back",
 		} {
 			if !strings.Contains(msg, want) {
@@ -162,7 +163,7 @@ func TestResume_GivesRetasksWayBackForAListedWorker(t *testing.T) {
 		"still lists the job entry of session " + resumeTestSessionID,
 		"niwa retask doesn't take the session as it is now either: ",
 		"the worker runs in permission mode auto and current policy gives a new dispatch acceptEdits",
-		"Save any work in the worker's job directory first",
+		"save any work in its job directory",
 		"claude rm " + retaskTestShort,
 		"niwa resume " + resumeTestInstance + " <prompt>",
 	} {
