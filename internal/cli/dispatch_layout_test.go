@@ -68,7 +68,7 @@ var dispatchPathFiles = []string{
 	"../removalpass/session_records.go",
 }
 
-// The two files that sit beside the dispatch path and are deliberately not
+// The three files that sit beside the dispatch path and are deliberately not
 // scanned, each because the capability it delivers exists for one agent by
 // declaration rather than by omission:
 //
@@ -82,6 +82,10 @@ var dispatchPathFiles = []string{
 //	                     AgentCannotReceive for Codex) and for `niwa watch`'s
 //	                     review continuation, which is Claude Code harness
 //	                     surface throughout.
+//
+//	dispatch_trust.go    asks Claude Code's user configuration whether it
+//	                     would start a worker in the workspace. A Codex
+//	                     launch grants its own directory the trust it needs.
 //
 // Naming them here rather than leaving them silently uncovered is the point: an
 // exclusion a reader can check against a declaration is a different thing from
@@ -542,6 +546,10 @@ var excusedAgentNamingFiles = map[string]string{
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.
 	"../removalpass/launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",
+
+	// Kept to its own file so the excusal covers the trust check and not the
+	// rest of dispatch or init.
+	"dispatch_trust.go": "asks one agent's user configuration whether a background launch (DispatchLaunch, row 22) would be refused for trust; the other agent's launch, under the same row, grants its own working directory the trust it needs",
 
 	// Kept to its own file so the excusal covers the activity read and not
 	// the rest of the session facts.

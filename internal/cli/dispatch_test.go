@@ -99,6 +99,11 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 	prevAttach := dispatchAttach
 	prevDestroy := destroyInstanceFunc
 	prevListMCP := dispatchListMCPServers
+	prevRootTrust := workspaceRootTrust
+
+	// The developer's own Claude Code configuration says nothing about a
+	// test's workspace; a test about trust sets what it says.
+	workspaceRootTrust = func(string) rootTrust { return rootTrustNoConfig }
 
 	lookAgentBinary = func(string) (string, error) { return "/usr/bin/claude", nil }
 	// The plugin prewarm looks the binary up for itself, so a test that makes a
@@ -154,6 +159,7 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 		dispatchAttach = prevAttach
 		destroyInstanceFunc = prevDestroy
 		dispatchListMCPServers = prevListMCP
+		workspaceRootTrust = prevRootTrust
 	})
 	// The reap a dispatch runs first takes a process listing; none of these
 	// tests starts a process in an instance, so an empty one stands in.

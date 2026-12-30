@@ -855,6 +855,11 @@ func runInit(cmd *cobra.Command, args []string) error {
 			}
 		}
 	}
+	if rootConfigInstalls(mode) {
+		if note := initTrustNote(workspaceRoot); note != "" {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", note)
+		}
+	}
 
 	// Rebind confirmation warning (after success). Prominent on stderr
 	// per Security Considerations §6 — `--rebind` opens a registry-write

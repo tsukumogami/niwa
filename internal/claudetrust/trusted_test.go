@@ -35,6 +35,9 @@ func TestIsTrusted(t *testing.T) {
 	if trusted, known := IsTrusted(env, instance); trusted || !known {
 		t.Errorf("no config file: got trusted=%v known=%v, want untrusted and known", trusted, known)
 	}
+	if !ConfigMissing(env) {
+		t.Error("ConfigMissing = false with no config file")
+	}
 
 	writeConfig(t, home, `{"projects":{"`+instanceKey+`":{"hasTrustDialogAccepted":true}}}`)
 	if trusted, known := IsTrusted(env, instance); !trusted || !known {
@@ -47,6 +50,9 @@ func TestIsTrusted(t *testing.T) {
 	}
 
 	writeConfig(t, home, `{"projects":{"`+instanceKey+`":{"hasTrustDialogAccepted":false}}}`)
+	if ConfigMissing(env) {
+		t.Error("ConfigMissing = true with a config file")
+	}
 	if trusted, known := IsTrusted(env, instance); trusted || !known {
 		t.Errorf("explicitly untrusted: got trusted=%v known=%v", trusted, known)
 	}

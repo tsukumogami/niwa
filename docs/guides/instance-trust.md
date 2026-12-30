@@ -41,6 +41,32 @@ that existed before you turned the option on catch up on their next `niwa
 apply`. Review instances are the exception: niwa never trusts their
 repository directories (see [Review instances](#review-instances)).
 
+## When dispatch refuses an untrusted workspace
+
+Claude Code won't start a background session in a directory it doesn't trust,
+and `bypassPermissions` mode doesn't change that. So before `niwa dispatch` asks for a prompt or creates anything, it reads Claude Code's user config and
+refuses, with the reason word `workspace-untrusted`, when both of these hold:
+
+- `trust_instances` isn't on in the workspace config or its overlay. niwa
+  fetches both again before it refuses, so a setting you've just merged counts
+  without a `niwa apply`.
+- Neither the workspace root nor any directory above it is trusted.
+
+Either of these lets the dispatch through:
+
+- Trust the workspace root once. Run `claude` there, accept the trust prompt
+  and leave. That covers every instance niwa makes under it, on this machine.
+- Set `trust_instances = true`. It works with the root still untrusted, on
+  every machine, and allows what [trust lets Claude Code do](#what-trust-lets-claude-code-do)
+  in each instance and repository.
+
+`niwa init` prints the first of the two when a dispatch from the new workspace
+wouldn't start. The check is for Claude Code workers only, and only reads. When
+the user config doesn't exist yet, dispatch goes on without a word, and when it
+can't be read, dispatch says so and goes on. Claude Code then decides at the
+launch, and if it refuses, the error names the workspace root as the directory
+to trust, not the instance, which the rollback removes.
+
 ## What niwa writes
 
 niwa sets one flag, `projects[<key>].hasTrustDialogAccepted = true`, in Claude

@@ -155,6 +155,7 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
     Then the exit code is 0
     Given a fake claude for dispatch with session "abababab-abab-4bab-8bab-abababababab"
     And the Claude Code configuration in HOME holds a hand-made trust entry, settings and a stale marketplace entry
+    And the Claude Code configuration in HOME trusts the workspace root
     And the plugin registry has records:
       | plugin           | projectPath          | installPath        |
       | demo@demo-market | {abs}/does/not/exist | {abs}/gone/cache/a |

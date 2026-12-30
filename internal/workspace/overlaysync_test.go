@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 func TestEnsureOverlaySnapshot_FirstCloneReportsFresh(t *testing.T) {
@@ -95,4 +97,75 @@ func overlaysyncGitRun(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git %v failed: %v\n%s", args, err, out)
 	}
+}
+
+// TestSyncOverlay checks a commit pushed to the overlay reaches its snapshot,
+// that a workspace set to have no overlay fetches none, and which failures are
+// reported.
+func TestSyncOverlay(t *testing.T) {
+	setup := func(t *testing.T) (root, remote, snapshot string) {
+		t.Helper()
+		tmp := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "xdg"))
+		remote = overlaysyncMakeBareRepo(t, filepath.Join(tmp, "remote"), "workspace-overlay.toml", "old")
+		dir, err := config.OverlayDir(remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(tmp, "root"), remote, filepath.Join(dir, "workspace-overlay.toml")
+	}
+	save := func(t *testing.T, root string, state *InstanceState) {
+		t.Helper()
+		if err := SaveState(root, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("a pushed commit reaches the snapshot", func(t *testing.T) {
+		root, remote, snapshot := setup(t)
+		save(t, root, &InstanceState{OverlayURL: remote})
+		work := filepath.Join(filepath.Dir(root), "work-remote")
+		for i, want := range []string{"old", "new"} {
+			if i > 0 {
+				if err := os.WriteFile(filepath.Join(work, "workspace-overlay.toml"), []byte(want), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				overlaysyncGitRun(t, work, "commit", "-am", "change")
+				overlaysyncGitRun(t, work, "push", "origin", "main")
+			}
+			if err := SyncOverlay(context.Background(), root, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(snapshot)
+			if err != nil || string(got) != want {
+				t.Errorf("sync %d: snapshot holds %q (err %v), want %q", i, got, err, want)
+			}
+		}
+	})
+
+	t.Run("no overlay", func(t *testing.T) {
+		root, remote, snapshot := setup(t)
+		save(t, root, &InstanceState{OverlayURL: remote, NoOverlay: true})
+		if err := SyncOverlay(context.Background(), root, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(snapshot); !os.IsNotExist(err) {
+			t.Errorf("the overlay was fetched (stat err %v)", err)
+		}
+	})
+
+	t.Run("a recorded overlay that can't be fetched is an error", func(t *testing.T) {
+		root, remote, _ := setup(t)
+		save(t, root, &InstanceState{OverlayURL: remote + "-gone"})
+		if err := SyncOverlay(context.Background(), root, "", nil, nil); err == nil {
+			t.Error("no error")
+		}
+	})
+
+	t.Run("a root with no state and no source has none", func(t *testing.T) {
+		root, _, _ := setup(t)
+		if err := SyncOverlay(context.Background(), root, "", nil, nil); err != nil {
+			t.Error(err)
+		}
+	})
 }

@@ -948,7 +948,9 @@ Claude Code checks workspace trust before it resolves any hook source. In a
 directory where neither the directory itself nor anything above it is trusted,
 it runs none of the root hooks: no worktree integration, no guard, no context.
 It also won't start a background session there, so a `niwa dispatch` worker
-that's running at all is under a trusted directory.
+that's running at all is under a trusted directory, and dispatch
+[refuses before it creates anything](instance-trust.md#when-dispatch-refuses-an-untrusted-workspace)
+when it can tell there won't be one.
 
 niwa doesn't change your trust records to work around this. Instead, after it
 writes the integration into a root, it reads Claude Code's user config

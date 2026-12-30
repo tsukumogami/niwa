@@ -595,6 +595,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return &dispatchRefusal{err: fmt.Errorf("niwa: error: %w", err), reason: clidoc.ReasonGitHubAPIURLInvalid}
 	}
 
+	// (3a'') Claude Code starts no background session in a directory it
+	// doesn't trust. Where neither it nor this workspace's configuration would
+	// give the new instance that trust, refuse here, before the prompt is
+	// captured or anything is created.
+	if err := checkWorkspaceTrust(cmd.Context(), cmd.ErrOrStderr(), dispatchedAgent, workspaceRoot, wsCfg, auth.overlay, gc); err != nil {
+		return err
+	}
+
 	// (3b) A worker is launched at the instance root, and for an agent whose
 	// project layer niwa writes only inside repositories it starts without the
 	// skills, MCP servers and posture the workspace declares -- which it will
@@ -1490,7 +1498,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Stdout:      cmd.OutOrStdout(),
 		Stderr:      cmd.ErrOrStderr(),
 	}); err != nil {
-		return fmt.Errorf("niwa: error: launching dispatch worker: %w", err)
+		return withTrustRemedy(fmt.Errorf("niwa: error: launching dispatch worker: %w", err), workspaceRoot)
 	}
 
 	// (10) Capture the worker's session id AND the handle a developer reaches it

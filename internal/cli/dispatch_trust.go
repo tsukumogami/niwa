@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/authcheck"
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shellword"
+	"github.com/tsukumogami/niwa/internal/source"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// rootTrust is what Claude Code's user configuration says about a workspace
+// root.
+type rootTrust int
+
+const (
+	// rootTrustUnknown: the configuration is there but can't be read.
+	rootTrustUnknown rootTrust = iota
+	// rootTrustNoConfig: there is no configuration yet.
+	rootTrustNoConfig
+	// rootTrusted: the root or a directory above it is trusted, which covers
+	// an instance root beneath it, since that is in no git repository.
+	rootTrusted
+	// rootUntrusted: the configuration trusts none of them.
+	rootUntrusted
+)
+
+// workspaceRootTrust reads what Claude Code's user configuration says about
+// root. It is a variable so a test's dispatch never reads the developer's own.
+var workspaceRootTrust = func(root string) rootTrust {
+	env := claudetrust.EnvFor(enginebase.HomeDir())
+	trusted, known := claudetrust.IsTrusted(env, root)
+	switch {
+	case !known:
+		return rootTrustUnknown
+	case trusted:
+		return rootTrusted
+	case claudetrust.ConfigMissing(env):
+		return rootTrustNoConfig
+	}
+	return rootUntrusted
+}
+
+// checkWorkspaceTrust refuses a dispatch Claude Code would refuse at the
+// launch: its user configuration trusts neither the workspace root nor a
+// directory above it, and the workspace doesn't have niwa trust the instances
+// it makes. It only reads the user configuration, and where that is missing or
+// can't be read it lets the dispatch go on, since Claude Code then decides.
+//
+// cfg and overlay are the copies on disk. Provisioning refreshes both before
+// it reads trust_instances, so before refusing this does the same: a setting
+// that was just merged must not be missed.
+func checkWorkspaceTrust(ctx context.Context, warn io.Writer, a agent.Agent, workspaceRoot string, cfg *config.ParseResult, overlay *config.WorkspaceOverlay, gc *config.GlobalConfig) error {
+	if a != agent.AgentClaude || cfg == nil || trustsInstances(cfg.Config, overlay) {
+		return nil
+	}
+	switch workspaceRootTrust(workspaceRoot) {
+	case rootTrustUnknown:
+		fmt.Fprintf(warn, "niwa dispatch: couldn't read Claude Code's user configuration to check that %s is trusted; Claude Code checks it at the launch\n", workspaceRoot)
+		return nil
+	case rootUntrusted:
+	default:
+		return nil
+	}
+	layers, err := refreshedTrustLayers(contextOrBackground(ctx), warn, workspaceRoot, cfg, gc)
+	// Provisioning runs into the same failure and reports it in full.
+	if err != nil || trustsInstances(layers.Config, layers.Overlay) {
+		return nil
+	}
+	text := fmt.Sprintf("Claude Code doesn't trust %s, so it would refuse to start a worker there; nothing was created. %s", workspaceRoot, trustRootRemedy(workspaceRoot))
+	if !leavesUserConfig(layers.Config, layers.Overlay) {
+		text += ". Or set trust_instances = true under [claude] in the workspace's configuration, and niwa trusts each instance it makes"
+	}
+	return &dispatchRefusal{err: fmt.Errorf("niwa: error: %s", text), reason: clidoc.ReasonWorkspaceUntrusted}
+}
+
+// refreshedTrustLayers brings the workspace's configuration and overlay up to
+// date the way provisioning is about to, and loads them.
+func refreshedTrustLayers(ctx context.Context, warn io.Writer, workspaceRoot string, cfg *config.ParseResult, gc *config.GlobalConfig) (authcheck.PolicyLayers, error) {
+	reporter := workspace.NewReporter(warn)
+	fetcher, err := newSourceFetcher(source.Source{})
+	if err != nil {
+		return authcheck.PolicyLayers{}, err
+	}
+	configPath := filepath.Join(workspaceRoot, workspace.StateDir, workspace.WorkspaceConfigFile)
+	fresh, err := workspace.ReconcileAndReloadConfig(ctx, configPath, fetcher, reporter, cfg)
+	if err != nil {
+		return authcheck.PolicyLayers{}, err
+	}
+	sourceURL, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, fresh.Config, gc)
+	if err != nil {
+		return authcheck.PolicyLayers{}, err
+	}
+	if err := workspace.SyncOverlay(ctx, workspaceRoot, sourceURL, fetcher, reporter); err != nil {
+		return authcheck.PolicyLayers{}, err
+	}
+	return authcheck.LoadPolicyLayers(workspaceRoot)
+}
+
+// trustsInstances reports whether [claude] trust_instances is on. The base
+// wins when it sets the key, as the overlay merge has it.
+func trustsInstances(base *config.WorkspaceConfig, overlay *config.WorkspaceOverlay) bool {
+	if base != nil && base.Claude.TrustInstances != nil {
+		return *base.Claude.TrustInstances
+	}
+	return overlay != nil && overlay.Claude.TrustInstances != nil && *overlay.Claude.TrustInstances
+}
+
+// leavesUserConfig is trustsInstances for [claude] leave_user_config, which
+// can't be on together with trust_instances.
+func leavesUserConfig(base *config.WorkspaceConfig, overlay *config.WorkspaceOverlay) bool {
+	if base != nil && base.Claude.LeaveUserConfig != nil {
+		return *base.Claude.LeaveUserConfig
+	}
+	return overlay != nil && overlay.Claude.LeaveUserConfig != nil && *overlay.Claude.LeaveUserConfig
+}
+
+// trustRootRemedy is what a person does so Claude Code trusts root, and with
+// it every instance beneath it.
+func trustRootRemedy(root string) string {
+	return "A person has to trust it once: run `cd " + shellword.Token(root) + " && claude`, accept the trust prompt, leave Claude Code, and dispatch again"
+}
+
+// withTrustRemedy adds to err, a failed launch, what to trust when Claude Code
+// refused it for trust. Claude Code names the directory it was started in,
+// which is an instance the rollback is about to remove, so trusting that one
+// wouldn't help the next dispatch.
+func withTrustRemedy(err error, workspaceRoot string) error {
+	if !strings.Contains(childoutput.Text(err), claudeNotTrusted) || workspaceRootTrust(workspaceRoot) == rootTrusted {
+		return err
+	}
+	return fmt.Errorf("%w\nEach dispatch gets a new instance, so what needs trust is the workspace root, %s. %s", err, workspaceRoot, trustRootRemedy(workspaceRoot))
+}
+
+// initTrustNote is init's line for a workspace whose first dispatch Claude
+// Code would refuse, or "" when it wouldn't or that can't be told.
+func initTrustNote(workspaceRoot string) string {
+	layers, err := authcheck.LoadPolicyLayers(workspaceRoot)
+	if err != nil || trustsInstances(layers.Config, layers.Overlay) {
+		return ""
+	}
+	configPath := filepath.Join(workspaceRoot, workspace.StateDir, workspace.WorkspaceConfigFile)
+	if a, err := resolveSessionAgent("", layers.Config, configPath, layers.Global); err != nil || a != agent.AgentClaude {
+		return ""
+	}
+	switch workspaceRootTrust(workspaceRoot) {
+	case rootUntrusted, rootTrustNoConfig:
+		return "niwa dispatch can't start a Claude Code worker here yet. " + trustRootRemedy(workspaceRoot)
+	}
+	return ""
+}
