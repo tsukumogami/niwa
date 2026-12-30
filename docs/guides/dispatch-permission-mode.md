@@ -285,7 +285,8 @@ any source niwa passes none. Two cases still have one:
 
 `niwa retask` and `niwa resume` compare the mode a worker was launched in with
 the mode a new dispatch would get now. A wake never makes a worker looser than
-the mode it was launched in or, with one exception below, than current policy.
+the mode it was launched in or than current policy, with the two exceptions named
+below.
 
 The two commands differ in what they can do about it. A retask continues the
 worker with the options Claude Code saved for it, so it keeps the recorded mode
@@ -312,13 +313,13 @@ refuses.
   other, comes back in `default`.
 - **`dontAsk`** denies whatever `default` would ask about, so a worker recorded in
   it keeps it under every policy but `plan`. On a machine set to `dontAsk`, a
-  worker recorded in a mode that can stop at a prompt comes back in `dontAsk`,
-  since there may be nobody to answer.
+  worker recorded in any mode but `plan` comes back in `dontAsk`, since there may
+  be nobody to answer a prompt.
 - **On a machine set to `auto`**, a worker in `default` or `dontAsk` keeps its
-  mode. One thing is looser there: `auto` ignores broad allow rules in Claude
+  mode. This is the first exception: `auto` ignores broad allow rules in Claude
   Code's settings, such as one for every Bash command, and in `default` and
   `dontAsk` those rules count again.
-- **A worker with no recorded mode** is the exception. A retask passes no mode, so
+- **A worker with no recorded mode** is the second exception. A retask passes no mode, so
   the worker takes the one Claude Code's own settings name, and niwa doesn't know
   which that is. `niwa resume` does pass one when policy gives `auto`, `plan` or
   `dontAsk`: `default` for `auto`, else policy's own.
