@@ -193,6 +193,9 @@ const (
 	// reasonSettingsInterpreter is that reason for one of Claude Code's
 	// settings files, with reasonSettingsWrite's read.
 	reasonSettingsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; use jq keys <file>, then jq .<key> <file>, but not env; to change it, ask a person"
+	// reasonSecretsInterpreter is that reason for the other protected files
+	// that can hold a secret.
+	reasonSecretsInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; it can hold secrets, so read only the key you need; to change it, ask a person"
 	// reasonGateWriteInterpreterRole is reasonGateWriteInterpreter for a file a role's
 	// writes entry could let the edit tools write.
 	reasonGateWriteInterpreterRole = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; read it with cat, jq or git config; a role may let the edit tools write it"

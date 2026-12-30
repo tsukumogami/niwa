@@ -615,8 +615,11 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			// Before any role lift: the code may read the file as well
 			// as write it, and no role's entry names interpreter code.
 			it.why = reasonGateWriteInterpreter
-			if op.Reason == ReasonSettingsFile {
+			switch op.Reason {
+			case ReasonSettingsFile:
 				it.why = reasonSettingsInterpreter
+			case ReasonSecretsFile:
+				it.why = reasonSecretsInterpreter
 			}
 			if op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0 {
 				it.why = reasonGateWriteInterpreterRole

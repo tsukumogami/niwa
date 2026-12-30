@@ -99,6 +99,12 @@ func TestSecretsFileWriteReasonSaysNotToPrintIt(t *testing.T) {
 				t.Errorf("%s: the reason suggests cat: %s", cmd, v.Reason)
 			}
 		}
+		cmd := `python3 -c "print(open('` + f + `').read())"`
+		v := decideHookLine(cmd, "/bin/bash", inst, env, b)
+		wantVerdict(t, cmd, v, VerdictDeny, "interpreter code", "can hold secrets, so read only the key you need", "ask a person")
+		if catWord.MatchString(v.Reason) {
+			t.Errorf("%s: the reason suggests cat: %s", cmd, v.Reason)
+		}
 	}
 }
 
