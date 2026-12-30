@@ -295,7 +295,7 @@ give it another mode.
 
 Each row is a recorded mode, each column the mode current policy gives. "Wakes"
 means that both commands wake the worker in its recorded mode. Any other cell is
-the mode `niwa resume` brings the worker back in, and there `niwa retask`
+the mode a `niwa resume` launches the worker in, and there `niwa retask`
 refuses.
 
 | Recorded | none | `default` | `plan` | `acceptEdits` | `auto` | `dontAsk` | `bypassPermissions` |

@@ -140,16 +140,16 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source launchplan.Permissi
 }
 
 // wakeNote says what a worker narrowed to capped loses while current policy
-// gives policy, the mode it was narrowed from: retask won't wake it, and resume
-// brings it back in another mode (launchplan.ModeAtWake). "" for one retask
-// wakes.
+// gives policy, the mode it was narrowed from: retask won't wake it
+// (launchplan.ModeAtWake), so its work goes on in a new dispatch. "" for one
+// retask wakes.
 func wakeNote(capped, policy string) string {
 	mode, kept := launchplan.ModeAtWake(capped, policy)
 	if kept {
 		return ""
 	}
-	return fmt.Sprintf(". niwa retask won't wake this worker while current policy gives %s, %s; once its job is out of Claude Code, niwa resume brings it back in %s",
-		displayMode(policy), policyAgainst(capped, policy, mode), mode)
+	return fmt.Sprintf(". niwa retask won't wake this worker while current policy gives %s, %s; continue its work with a new dispatch",
+		displayMode(policy), policyAgainst(capped, policy, mode))
 }
 
 // dispatcherModes finds the modes this dispatch is held to, from the same
