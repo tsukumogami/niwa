@@ -1824,9 +1824,9 @@ documents included; they stay pending.
 session name its workflow addresses the acceptance question to. That `live/`
 directory is the only place it can write outside its instance. koto's trust and
 identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
-`.host-id.*` and `prompt-uses/`) are denied to its Bash by the sandbox. Before the launch, niwa
-writes `config.toml` there itself, read-only and holding only comments, so
-koto reads an empty config and takes its defaults: the sandbox can then bind
+`.host-id.*`, `home-id.json` and `prompt-uses/`) are denied to its Bash by the
+sandbox. Before the launch, niwa writes `config.toml` there itself, read-only
+and holding only comments, so koto reads an empty config and takes its defaults: the sandbox can then bind
 the file read-only instead of putting an unreadable placeholder at a missing
 path, which koto would fail on. `niwa watch decide` accepts that file only
 while it's exactly what niwa wrote, and leaves it out of `decided/`. Your own
@@ -2001,7 +2001,8 @@ works in this order:
 2. It checks for tampering. The instance's settings must still be the ones
    niwa wrote at staging, and `live/` must hold no link, no hard-linked or
    non-regular file, none of koto's trust or identity names, and no answer
-   already aimed at a question. A refusal here leaves the session running.
+   already aimed at a question, nor a copy of one. A refusal here
+   leaves the session running.
 3. It stops the session with `claude stop`. Then it lists processes until none
    has a working directory or an open file in the instance or `live/`, killing
    what's left for up to five rounds. A process group is killed only when every
@@ -2027,10 +2028,12 @@ works in this order:
    seals `live/` read-only.
 
 Each copy follows no link and refuses anything over 4096 entries or 64 MiB.
-A workflow state copied out of `live/` names its template under
-`live/cache/`, so decide rewrites that path to the `cache/` of the place the
-copy is used at: the snapshot's own, or the one in `decided/`. A state that
-names a template anywhere else is `store-tampered`.
+A workflow's log copied out of `live/` names its template under `live/cache/`,
+in the event that started the workflow, so decide rewrites that path to the
+`cache/` of the place the copy is used at: the snapshot's own, or the one in
+`decided/`. A template named without a folder is in the session's own folder,
+which the copy has too, and its name stays as it is. A log that names a template
+anywhere else is `store-tampered`.
 
 The export holds the draft and nothing else. Only files under `docs/` are
 read, links and other non-regular files are skipped, a file with more than one

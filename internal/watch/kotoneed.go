@@ -295,6 +295,9 @@ func parseWait(out []byte, anchor string) (KotoWait, error) {
 // SetWait records the review's one wait, ended by niwa, with one need item
 // per entry of items. koto counts an item met once every need in it is
 // closed, so needs that must each wake the review go in items of their own.
+// --ended-by-host has to stay: without it koto takes the wait as the session's
+// own, marks it "unseen", and a reader can't tell from it whether the review is
+// waiting.
 func (c NeedClient) SetWait(ctx context.Context, items [][]string) error {
 	if len(items) == 0 || len(items) > MaxWaitItems {
 		return fmt.Errorf("%d wait items, and koto takes 1 to %d", len(items), MaxWaitItems)

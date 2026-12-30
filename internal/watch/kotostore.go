@@ -25,13 +25,14 @@ import (
 // (~/.niwa/w-<key>/) that holds one koto store per staged document session.
 const KotoStoresDirName = "watch-koto"
 
-// KotoStoreDeniedNames are koto's trust and identity files, as koto 0.49
-// through 0.51 keep them at the top of its home. A staged document session may write its
-// store's live/ directory but none of these inside it: with them it could
-// trust a template of its own or sign an answer to its own question. A name
-// ending in "/" is a directory, denied with everything under it; ".host-id.*"
-// is a glob over the files koto writes beside host-id.
-var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "prompt-uses/"}
+// KotoStoreDeniedNames are koto's trust and identity files, as koto keeps them
+// at the top of its home. home-id.json, which names the home, is there from
+// koto 0.64 on; the others are in 0.49 already. A staged document session may
+// write its store's live/ directory but none of these inside it: with them it
+// could trust a template of its own or sign an answer to its own question. A
+// name ending in "/" is a directory, denied with everything under it;
+// ".host-id.*" is a glob over the files koto writes beside host-id.
+var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "home-id.json", "prompt-uses/"}
 
 // KotoStoreSeedName is the one denied name niwa writes itself: koto's user
 // config, which Create seeds in live/ before the session launches. koto
@@ -41,7 +42,7 @@ var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host
 // placeholder there. A seeded file exists, so the sandbox binds it read-only
 // instead and koto reads it. The other denied names need no seed: koto reads
 // trust.toml, host-id, owner/ and prompt-uses/ as absent when they can't be
-// read.
+// read, and goes on without the home's id when it can't read home-id.json.
 const KotoStoreSeedName = "config.toml"
 
 // kotoStoreSeed is the seeded config: comments only, so koto reads it as an

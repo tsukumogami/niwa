@@ -167,7 +167,7 @@ func TestApplyDocumentSettings_StoreIsTheOnlyAddedWritePath(t *testing.T) {
 	if got := doc.Sandbox.Filesystem.AllowWrite; len(got) != 1 || got[0] != store.Live {
 		t.Errorf("allowWrite = %v; want only %s", got, store.Live)
 	}
-	for _, n := range []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "prompt-uses/"} {
+	for _, n := range []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "home-id.json", "prompt-uses/"} {
 		want := filepath.Join(store.Live, strings.TrimSuffix(n, "/"))
 		if !slices.Contains(doc.Sandbox.Filesystem.DenyWrite, want) {
 			t.Errorf("denyWrite lacks %s: %v", want, doc.Sandbox.Filesystem.DenyWrite)
@@ -221,6 +221,7 @@ func TestDocumentSettings_KotoStoreWrites(t *testing.T) {
 		filepath.Join(store.Live, "trust.toml"):                                    false,
 		filepath.Join(store.Live, "owner", "key"):                                  false,
 		filepath.Join(store.Live, "host-id"):                                       false,
+		filepath.Join(store.Live, "home-id.json"):                                  false,
 		filepath.Join(store.Live, "prompt-uses", "x"):                              false,
 		filepath.Join(store.Dir(), "decided", "sessions", "s", "state"):            false,
 		filepath.Join(store.StoresRoot, "other", "live", "x"):                      false,

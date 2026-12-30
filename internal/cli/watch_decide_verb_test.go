@@ -91,10 +91,10 @@ func TestDecideRenamesTheCheckedCopy(t *testing.T) {
 	run := decideRunKoto
 	decideRunKoto = func(ctx context.Context, bin string, env kotoEnv, args ...string) ([]byte, int, error) {
 		switch verb := kotoVerb(args); verb {
-		case "decisions list", "decisions open":
-			// The question is first looked for in a snapshot, whose state names
-			// its template in the snapshot. The copy's state names it where the
-			// copy will be.
+		case "status", "decisions list", "decisions open":
+			// The question and its asker are first looked for in a snapshot,
+			// whose state names its template in the snapshot. The copy's state
+			// names it where the copy will be.
 			usedAt := env.KotoHome
 			if env.KotoHome == f.decidingDir() {
 				usedAt = f.store.Decided()
@@ -126,6 +126,9 @@ func TestDecideRenamesTheCheckedCopy(t *testing.T) {
 		if reads[verb] == 0 {
 			t.Errorf("koto %s never read the copy in deciding/", verb)
 		}
+	}
+	if len(f.koto.callsOf("status")) == 0 {
+		t.Errorf("koto status never read the snapshot")
 	}
 	if !pathGone(f.decidingDir()) {
 		t.Errorf("deciding/ is left behind")

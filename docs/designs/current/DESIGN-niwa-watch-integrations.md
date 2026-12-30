@@ -306,7 +306,7 @@ niwa creates `~/.niwa/w-<key>/watch-koto/<handle>/live/` and launches the
 staged session with `KOTO_HOME` pointing there. It adds that directory alone
 to the session's sandbox write allowance, with koto's trust and identity
 files inside it denied (`config.toml`, `trust.toml`, `owner/`, `host-id`,
-`.host-id.*`, `prompt-uses/`). The workflow runs there, so its state
+`.host-id.*`, `home-id.json`, `prompt-uses/`). The workflow runs there, so its state
 survives instance removal. `niwa watch decide` checks the caller first. It
 refuses on any sign of tampering (a symlink, a hard link, or a file type
 other than a regular file) before it stops the session for good, and again
@@ -797,7 +797,7 @@ second line meant for accidents, not as the boundary. The review settings
 keep unsandboxed commands disallowed. The session's one write path outside
 the instance is its own per-handle koto store, with koto's trust and
 identity files (`config.toml`, `trust.toml`, `owner/`, `host-id`,
-`.host-id.*`, `prompt-uses/`) denied inside it. The file guard hook carries
+`.host-id.*`, `home-id.json`, `prompt-uses/`) denied inside it. The file guard hook carries
 the same root and the same denied names, so Write and Edit match the
 sandbox. Without those denies the session could forge a verified answer to
 its own question.

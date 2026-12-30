@@ -28,6 +28,10 @@ import (
 
 const decideStubRaiser = "doc-worker"
 
+// decideStubKillFile, under HOME and not empty, has the stub koto kill the niwa
+// that asks it for an answer, once, with nothing answered.
+const decideStubKillFile = "koto-stub-kill"
+
 var (
 	decideStoresMu sync.Mutex
 	decideStores   = map[*testState][]string{}
@@ -40,6 +44,8 @@ func registerWatchDecideSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the draft export of "([^"]*)" in workspace "([^"]*)" holds "([^"]*)"$`, theDraftExportHolds)
 	ctx.Step(`^the live store of "([^"]*)" in workspace "([^"]*)" is read-only$`, theLiveStoreIsReadOnly)
 	ctx.Step(`^the stub koto recorded (\d+) decisions?$`, theStubKotoRecordedDecisions)
+	ctx.Step(`^niwa is killed when it next asks the stub koto to record an answer$`, niwaIsKilledAtTheNextAnswer)
+	ctx.Step(`^the staged document "([^"]*)" in workspace "([^"]*)" isn't marked$`, theStagedDocumentIsntMarked)
 	ctx.Step(`^the staged document "([^"]*)" in workspace "([^"]*)" names session "([^"]*)" of dispatch "([^"]*)" as its eligible coordinator$`, theStagedDocumentNamesACoordinator)
 	ctx.Step(`^session "([^"]*)" in workspace "([^"]*)" was dispatched holding caller key "([^"]*)"$`, sessionWasDispatchedHoldingCallerKey)
 	ctx.Step(`^I run "([^"]*)" from workspace "([^"]*)" holding caller key "([^"]*)"$`, iRunFromWorkspaceHoldingCallerKey)
@@ -96,8 +102,9 @@ func plantStagedDocument(s *testState, root, ws, handle string) error {
 	decideStores[s] = append(decideStores[s], store.Dir())
 	decideStoresMu.Unlock()
 	files := map[string]string{
-		filepath.Join(store.Live, "sessions", decideStubRaiser, "koto-"+decideStubRaiser+".state.jsonl"): `{"schema_version":1,"template_path":"` + store.Live + `/cache/t.json"}` + "\n",
-		filepath.Join(store.Live, "cache", "t.json"):                                                     "{}\n",
+		filepath.Join(store.Live, "sessions", decideStubRaiser, "koto-"+decideStubRaiser+".state.jsonl"): `{"schema_version":1,"workflow":"` + decideStubRaiser + `"}` + "\n" +
+			`{"seq":1,"type":"workflow_initialized","payload":{"template_path":"` + store.Live + `/cache/t.json","variables":{}}}` + "\n",
+		filepath.Join(store.Live, "cache", "t.json"): "{}\n",
 	}
 	inst := filepath.Join(root, ws+"+"+handle)
 	files[filepath.Join(inst, "tools", "app", "docs", "briefs", "BRIEF-alpha.md")] = "# Alpha\n\nThe accepted draft.\n"
@@ -194,6 +201,11 @@ case "$1 $2" in
   printf '0000000001 %s\n' "$outcome" > "$KOTO_HOME/stub-decision"
   printf '{"v":1,"session":"%s","id":"0000000001","status":"in-effect"}\n' "$staged"; exit 0 ;;
 "decisions answer")
+  if [ -s "$HOME/` + decideStubKillFile + `" ]; then
+    : > "$HOME/` + decideStubKillFile + `"
+    kill -9 "$PPID"
+    exit 3
+  fi
   printf '0000000002\n' > "$KOTO_HOME/stub-answer"
   printf '{"v":1,"session":"%s","id":"0000000002","status":"in-effect"}\n' "$staged"; exit 0 ;;
 "session pin")
@@ -203,6 +215,21 @@ echo "koto: stubbed by the functional suite" >&2
 exit 3
 `
 	return os.WriteFile(filepath.Join(dir, "koto"), []byte(script), 0o755)
+}
+
+func niwaIsKilledAtTheNextAnswer(ctx context.Context) error {
+	return os.WriteFile(filepath.Join(getState(ctx).homeDir, decideStubKillFile), []byte("1\n"), 0o600)
+}
+
+func theStagedDocumentIsntMarked(ctx context.Context, handle, ws string) error {
+	rec, err := watch.LoadStagedRecord(decideWorkspaceRoot(getState(ctx), ws), handle)
+	if err != nil {
+		return err
+	}
+	if rec.Decided != nil {
+		return fmt.Errorf("the record of %s is marked %q", handle, rec.Decided.Outcome)
+	}
+	return nil
 }
 
 func theStagedDocumentIsMarked(ctx context.Context, handle, ws, outcome string) error {
