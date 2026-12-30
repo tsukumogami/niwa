@@ -385,6 +385,11 @@ type Watcher struct {
 	// stalled session whose kept state can't be read, so its line is written
 	// once per run rather than on every pass (keepStop).
 	stopUnkept map[string]BringBackState
+	// stopDoubts holds the turn in doubt on the last line written about each
+	// session's stop or stall, "" for none. It isn't in the kept state, so
+	// after a start the watcher writes the line of a session whose activity
+	// it can't tell once more (sameDoubt).
+	stopDoubts map[string]Doubt
 	// markLooks holds, for each session with a mark, the transcript the mark
 	// was last held against (lookAtMark).
 	markLooks map[string]markLook
@@ -891,6 +896,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		delete(w.seenLive, id)
 		delete(w.orphanUnreadable, id)
 		delete(w.stopUnkept, id)
+		delete(w.stopDoubts, id)
 		delete(w.markLooks, id)
 		afterMarkerRemoved()
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
@@ -1134,6 +1140,10 @@ func (w *Watcher) renameSession(from, to string) {
 		w.stopUnkept[to] = b
 		delete(w.stopUnkept, from)
 	}
+	if d, ok := w.stopDoubts[from]; ok {
+		w.stopDoubts[to] = d
+		delete(w.stopDoubts, from)
+	}
 	if a, ok := w.alerts[from]; ok {
 		if there, both := w.alerts[to]; !both || earlierAlert(a, there) {
 			w.alerts[to] = a
@@ -1189,7 +1199,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
 		in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 		decision, reason := Decide(in)
-		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason, Would: promptOwnerWould(reason)}}, false
+		line := DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason, Would: promptOwnerWould(reason)}
+		line.showDoubt(in.Facts)
+		return []DecisionLine{line}, false
 	}
 	changed := st.resetAttempts(endedFree, now)
 	if class != ClassTurnEndedIdle && st.Orphan != nil {
@@ -1330,6 +1342,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			}
 		}
 	}
+	line.showDoubt(in.Facts)
 	return append(lines, line), wakeWaits
 }
 
