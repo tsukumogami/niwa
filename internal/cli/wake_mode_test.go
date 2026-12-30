@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -28,11 +29,11 @@ type wakeModeRow struct {
 var wakeModeTable = []wakeModeRow{
 	{"", map[string]string{
 		"": wakeModeWakes, "default": wakeModeWakes, "plan": "plan", "acceptEdits": wakeModeWakes,
-		"auto": wakeModeWakes, "dontAsk": wakeModeWakes, "bypassPermissions": wakeModeWakes,
+		"auto": wakeModeWakes, "dontAsk": "dontAsk", "bypassPermissions": wakeModeWakes,
 	}},
 	{"default", map[string]string{
 		"": wakeModeWakes, "default": wakeModeWakes, "plan": "plan", "acceptEdits": wakeModeWakes,
-		"auto": wakeModeWakes, "dontAsk": wakeModeWakes, "bypassPermissions": wakeModeWakes,
+		"auto": wakeModeWakes, "dontAsk": "dontAsk", "bypassPermissions": wakeModeWakes,
 	}},
 	{"plan", map[string]string{
 		"": wakeModeWakes, "default": wakeModeWakes, "plan": wakeModeWakes, "acceptEdits": wakeModeWakes,
@@ -40,20 +41,32 @@ var wakeModeTable = []wakeModeRow{
 	}},
 	{"acceptEdits", map[string]string{
 		"": "default", "default": "default", "plan": "plan", "acceptEdits": wakeModeWakes,
-		"auto": "default", "dontAsk": "default", "bypassPermissions": wakeModeWakes,
+		"auto": "default", "dontAsk": "dontAsk", "bypassPermissions": wakeModeWakes,
 	}},
 	{"auto", map[string]string{
 		"": "default", "default": "default", "plan": "plan", "acceptEdits": "default",
-		"auto": wakeModeWakes, "dontAsk": "default", "bypassPermissions": wakeModeWakes,
+		"auto": wakeModeWakes, "dontAsk": "dontAsk", "bypassPermissions": wakeModeWakes,
 	}},
 	{"dontAsk", map[string]string{
-		"": "default", "default": "default", "plan": "plan", "acceptEdits": "default",
-		"auto": "default", "dontAsk": wakeModeWakes, "bypassPermissions": wakeModeWakes,
+		"": wakeModeWakes, "default": wakeModeWakes, "plan": "plan", "acceptEdits": wakeModeWakes,
+		"auto": wakeModeWakes, "dontAsk": wakeModeWakes, "bypassPermissions": wakeModeWakes,
 	}},
 	{"bypassPermissions", map[string]string{
 		"": "default", "default": "default", "plan": "plan", "acceptEdits": "acceptEdits",
 		"auto": "auto", "dontAsk": "dontAsk", "bypassPermissions": wakeModeWakes,
 	}},
+}
+
+// wakeModeRelation is what the texts say of current policy against a recorded
+// mode it doesn't let stand, by hand like the table.
+func wakeModeRelation(recorded, current string) string {
+	switch {
+	case current == "dontAsk" && recorded != "bypassPermissions":
+		return "which never asks"
+	case recorded == "acceptEdits" && current == "auto", recorded == "auto" && current == "acceptEdits":
+		return "which niwa can't rank against " + recorded
+	}
+	return "which is stricter"
 }
 
 // eachWakeMode runs f on every pair of the table, as a subtest named by both
@@ -118,8 +131,8 @@ func TestRetask_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 		msg := assertRefusal(t, err, resumeTestInstance, retaskPolicyTightened)
 		for _, want := range []string{
 			"the worker runs in permission mode " + displayMode(recorded),
-			"current policy gives a new dispatch " + displayMode(current),
-			"bring it back in " + cell,
+			"current policy gives a new dispatch " + displayMode(current) + ", " + wakeModeRelation(recorded, current) + ";",
+			"bring it back in " + cell + ",",
 			"claude rm " + retaskTestShort,
 			"niwa stop " + resumeTestInstance,
 			"niwa resume " + resumeTestInstance + " <prompt>",
@@ -142,7 +155,7 @@ func TestResume_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 		want := cell
 		if cell == wakeModeWakes {
 			want = recorded
-			if recorded == "" && (current == "auto" || current == "dontAsk") {
+			if recorded == "" && current == "auto" {
 				// With no flag Claude Code would take the mode its own
 				// settings name.
 				want = "default"
@@ -158,6 +171,13 @@ func TestResume_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 		if changed != (want != recorded) {
 			t.Errorf("a line about the mode was printed: %v, want %v\n%s", changed, want != recorded, stderr)
 		}
+		if cell != wakeModeWakes {
+			why := "instead of the recorded " + displayMode(recorded) + ", because current policy gives " +
+				displayMode(current) + ", " + wakeModeRelation(recorded, current)
+			if !strings.Contains(stderr, why) {
+				t.Errorf("the line about the mode lacks %q\n%s", why, stderr)
+			}
+		}
 	})
 }
 
@@ -167,6 +187,9 @@ func TestResume_EveryRecordedModeUnderEveryPolicy(t *testing.T) {
 func resumeUnderPolicy(t *testing.T, recorded, current string) (launched, record, stderr string) {
 	t.Helper()
 	f := newResumeFixture(t, "")
+	// The stub lists no session, so the id capture always runs to its bound,
+	// and nothing here reads what it captures.
+	resumeCaptureTimeout = 10 * time.Millisecond
 	rec := f.record()
 	rec.PermissionMode = recorded
 	f.writeRecord(t, rec)
@@ -194,16 +217,18 @@ func resumeUnderPolicy(t *testing.T, recorded, current string) (launched, record
 	return launched, after.PermissionMode, stderr
 }
 
-// notLooserThan lists, for each mode, the modes in which a worker does nothing
-// without a person's yes that it wouldn't do in that mode. It is written out
-// by hand and asks none of niwa's own rules. default asks a person for
-// whatever auto would decide for itself and dontAsk would deny.
+// notLooserThan lists, for each mode, the modes a worker held to it may end
+// in. It is written out by hand and asks none of niwa's own rules. default
+// asks a person for whatever auto would decide for itself. dontAsk denies
+// whatever default would ask about, so it is no looser than any mode but plan.
+// default isn't under dontAsk, since a machine set never to ask takes no
+// worker that stops at a prompt.
 var notLooserThan = map[string][]string{
 	"plan":              {"plan"},
-	"default":           {"plan", "default"},
-	"acceptEdits":       {"plan", "default", "acceptEdits"},
-	"auto":              {"plan", "default", "auto"},
-	"dontAsk":           {"plan", "default", "dontAsk"},
+	"default":           {"plan", "default", "dontAsk"},
+	"acceptEdits":       {"plan", "default", "acceptEdits", "dontAsk"},
+	"auto":              {"plan", "default", "auto", "dontAsk"},
+	"dontAsk":           {"plan", "dontAsk"},
 	"bypassPermissions": {"plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"},
 }
 
@@ -229,7 +254,15 @@ func TestWake_NeverLooserThanTheRecordOrThePolicy(t *testing.T) {
 		launched, _, _ := resumeUnderPolicy(t, recorded, current)
 		check(t, "resume", launched, recorded, current)
 
-		// A retask passes no mode, so a worker it wakes keeps the saved one.
+		// A worker with no recorded mode is left out for retask. Its wake
+		// passes no mode, since a flag would make Claude Code start a copy, so
+		// the worker takes the mode Claude Code's own settings name, and niwa
+		// doesn't know which that is. The guide says so, and names resume.
+		if recorded == "" {
+			return
+		}
+		// Any other worker a retask wakes keeps the mode saved with its job,
+		// which retask has checked is the recorded one.
 		rf := newWakeModeFixture(t, recorded, current)
 		if _, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err == nil {
 			check(t, "retask", recorded, recorded, current)
@@ -239,8 +272,8 @@ func TestWake_NeverLooserThanTheRecordOrThePolicy(t *testing.T) {
 
 // TestWake_EveryCallerTakesAnAutoWorker: each command and pass that wakes a
 // worker through retask's lookup takes one recorded in auto or dontAsk on a
-// machine set to the same mode, and refuses it where policy can't be ranked
-// against it.
+// machine set to the same mode, and refuses it under a policy that doesn't let
+// it keep that mode.
 func TestWake_EveryCallerTakesAnAutoWorker(t *testing.T) {
 	core := func(kind string) func(*testing.T, *retaskFixture) error {
 		return func(t *testing.T, rf *retaskFixture) error {
@@ -268,7 +301,7 @@ func TestWake_EveryCallerTakesAnAutoWorker(t *testing.T) {
 			return err
 		}},
 	} {
-		for _, mode := range []string{"auto", "dontAsk"} {
+		for mode, refusedUnder := range map[string]string{"auto": "acceptEdits", "dontAsk": "plan"} {
 			t.Run(c.name+" "+mode, func(t *testing.T) {
 				rf := newWakeModeFixture(t, mode, mode)
 				if err := c.wake(t, rf); err != nil {
@@ -276,8 +309,8 @@ func TestWake_EveryCallerTakesAnAutoWorker(t *testing.T) {
 				}
 				assertOneWake(t, rf)
 			})
-			t.Run(c.name+" "+mode+" under acceptEdits", func(t *testing.T) {
-				rf := newWakeModeFixture(t, mode, "acceptEdits")
+			t.Run(c.name+" "+mode+" under "+refusedUnder, func(t *testing.T) {
+				rf := newWakeModeFixture(t, mode, refusedUnder)
 				err := c.wake(t, rf)
 				if err == nil || refusalWord(err) != retaskPolicyTightened {
 					t.Errorf("got %v, want a refusal as %s", err, retaskPolicyTightened)

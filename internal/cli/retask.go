@@ -597,8 +597,8 @@ type workerView struct {
 	// HostMode is the machine's [global] dispatch_permission_mode, and
 	// ConfigPosture the permissions posture the workspace configuration gives
 	// now. Together with the instance's recorded posture they are the mode
-	// current policy gives a new dispatch, which the recorded mode must not
-	// be looser than.
+	// current policy gives a new dispatch, which the recorded mode is held to
+	// (launchplan.WakePermissionMode).
 	HostMode      string
 	ConfigPosture string
 	// Unset is the workspace's [session.dispatch_env] unset list, kept out of
@@ -959,8 +959,8 @@ func checkRetaskPrompt(target, prompt string) error {
 
 // resolveRetaskTarget resolves target, under the workspace at root, to the
 // worker retask acts on, without a cobra command. It reads the machine's
-// dispatch permission mode as the cobra path does (machineHostMode and
-// applyHostMode), so the policy check sees the host's mode.
+// dispatch permission mode as the cobra path does (machineHostMode), so the
+// policy check sees the host's mode.
 func resolveRetaskTarget(root, target string) (workerView, error) {
 	hostMode, err := machineHostMode()
 	if err != nil {
@@ -974,9 +974,7 @@ func resolveRetaskTarget(root, target string) (workerView, error) {
 	if err != nil {
 		return workerView{}, err
 	}
-	if err := applyHostMode(&t, verbRetask, target, hostMode); err != nil {
-		return workerView{}, err
-	}
+	t.HostMode = hostMode
 	return retaskViewFor(t, target)
 }
 
@@ -2016,7 +2014,8 @@ func (r *retaskRun) decline(preStopWaiting bool) {
 
 // checkOptionsAndPolicy is step 4 for the CLI: the options Claude Code saved
 // with the job must be the launch record's, since the wake re-applies them,
-// and the recorded permission mode must not be looser than current policy.
+// and the recorded permission mode must be one the worker may keep under
+// current policy, since a wake can't give it another.
 func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, error) {
 	v := r.v
 	if v.Record == nil {
@@ -2037,9 +2036,10 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 		posture = st.ClaudePermissions
 	}
 	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
-	if mode, tightened := launchplan.StricterPermissionMode(v.Spec.PermissionModes, v.Record.PermissionMode, current); tightened {
-		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, which is stricter; a wake keeps the recorded mode, so retask won't wake it",
-			displayMode(v.Record.PermissionMode), mode)
+	recorded := v.Record.PermissionMode
+	if mode, kept := launchplan.WakePermissionMode(recorded, current); !kept {
+		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, %s; a wake keeps the recorded mode, so retask won't wake it. To bring it back in %s, take its job out of Claude Code with claude rm %s (niwa stop %s first if it's still running), then run niwa resume %s <prompt>",
+			displayMode(recorded), displayMode(current), policyAgainst(recorded, current, mode), mode, v.ShortID, v.Record.InstanceName, v.Record.InstanceName)
 	}
 	return r.res, nil
 }

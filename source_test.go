@@ -484,8 +484,8 @@ var sharedParts = map[string]parts{
 			PathErrCause PluginDirArgs PluginManifestPath ProgramAttributes ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
-			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
-			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
+			StartDirTrustRemedy UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
+			WakePermissionMode WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
 			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap

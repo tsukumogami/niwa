@@ -18,9 +18,9 @@ func TakesClaudeModes(flags agentplan.LaunchFlags) bool {
 }
 
 // TakesPermissionMode reports whether mode is one the agent spec describes
-// can have been launched with. The spec's own list is the set resume can put
-// in order, which leaves out auto and dontAsk; dispatch launches Claude Code
-// in those too, and a record of one is as good as any other.
+// can have been launched with. The spec's own list holds the modes that
+// compare with each other, which leaves out auto and dontAsk; dispatch launches
+// Claude Code in those too, and a record of one is as good as any other.
 func TakesPermissionMode(spec agentplan.LaunchSpec, mode string) bool {
 	return slices.Contains(spec.PermissionModes, mode) ||
 		TakesClaudeModes(spec.Flags) && slices.Contains(config.DispatchPermissionModes, mode)

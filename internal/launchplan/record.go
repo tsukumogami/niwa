@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -104,8 +105,8 @@ func CheckRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthro
 	if !enginebase.ValidInstanceName(rec.InstanceName) || !removalpass.IsDispatchInstanceName(rec.InstanceName) {
 		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
 	}
-	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
-		return recordFieldError("permission mode", fmt.Errorf("permission mode %q is not one resume can order (%s)", rec.PermissionMode, strings.Join(spec.PermissionModes, ", ")))
+	if rec.PermissionMode != "" && !authcheck.TakesPermissionMode(spec, rec.PermissionMode) {
+		return recordFieldError("permission mode", fmt.Errorf("permission mode %q is not one of Claude Code's (%s)", rec.PermissionMode, strings.Join(config.DispatchPermissionModes, ", ")))
 	}
 	for _, f := range []struct {
 		name, value string
