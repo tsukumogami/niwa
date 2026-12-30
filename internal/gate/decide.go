@@ -590,6 +590,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonTakesUnread
 		case op.Reason == ReasonTakesMany:
 			it.why = reasonTakesMany
+		case treeReasons[op.Reason] != "":
+			it.why = treeReasons[op.Reason]
 		case op.Reason == ReasonLinkUnread:
 			it.why = reasonLinkUnread
 		case op.Reason == ReasonPathSpace:

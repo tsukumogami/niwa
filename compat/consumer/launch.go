@@ -39,9 +39,16 @@ func userMessage(text string) any {
 	}
 }
 
+// shown is how much of what the session's process printed an error holds, in bytes.
+// A session can print a lot, and the reason it ended comes last. The text can hold a
+// value that should stay private: this program prints the error to the person who ran
+// it and stores it nowhere.
+const shown = 1000
+
 // start starts the registered session, sends its first message once niwa's hooks
 // ran in it, and waits for its process to end. A session in which they didn't is
-// ended, and never gets the message. When the process prints the line ready, its
+// ended, and never gets the message. If its process ended by itself, the error
+// holds the end of what it printed. When the process prints the line ready, its
 // start hooks are over, and start waits for them no longer.
 func start(ctx context.Context, reg *niwa.Registration, ready string) (*started, error) {
 	l, err := niwa.ComposeLaunch(ctx, reg)
@@ -84,13 +91,19 @@ func start(ctx context.Context, reg *niwa.Registration, ready string) (*started,
 				stop()
 			}
 		}
-		stop() // a process that ended reports nothing more
-		said <- all.String()
+		said <- all.String() // before stop, so that it's there when ConfirmHooks returns
+		stop()               // a process that ended reports nothing more
 	}()
 	if err := niwa.ConfirmHooks(waiting, l); err != nil {
+		ended := len(said) > 0 // read before Kill, which ends the process too
 		_ = cmd.Process.Kill()
-		<-said
-		_ = cmd.Wait()
+		printed := <-said
+		_ = cmd.Wait() // complaints is whole after it
+		if ended {
+			// The hooks may not be at fault then.
+			printed += complaints.String()
+			err = fmt.Errorf("%w\nThe session's process ended by itself and printed %q", err, printed[max(0, len(printed)-shown):])
+		}
 		return nil, err
 	}
 

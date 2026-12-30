@@ -89,6 +89,19 @@ const (
 	ReasonTakes       = "takes"
 	ReasonTakesUnread = "takes-unread"
 	ReasonTakesMany   = "takes-many"
+	// ReasonTree marks the gate-write of a removal or a move of a folder that
+	// holds a protected name further down (TreeWrites). The others say what
+	// else is in the folder: a repository, one tied to a place outside, an
+	// instance or a mount; or why the look didn't end: a part that can't be
+	// read, too many entries, or no time left.
+	ReasonTree         = "tree"
+	ReasonTreeRepo     = "tree-repo"
+	ReasonTreeTied     = "tree-tied"
+	ReasonTreeInstance = "tree-instance"
+	ReasonTreeMount    = "tree-mount"
+	ReasonTreeUnread   = "tree-unread"
+	ReasonTreeMany     = "tree-many"
+	ReasonTreeTime     = "tree-time"
 	// ReasonLinkUnread marks a gate-write whose target has another name, where
 	// there are too many launch record copies to tell whether it is one of
 	// theirs (LinkUnread), so its reason doesn't say it is protected.
@@ -125,6 +138,17 @@ const (
 	reasonTakes       = "gate-write: this git command removes ignored files too, and {path}, which the gate protects, is in what it covers; no role lifts that; for git clean, name only files or folders without it; for git stash, use -u, or commit"
 	reasonTakesUnread = "gate-write: this git command removes ignored files too, and {path} is too large to check, or part of it can't be read; no role lifts that; for git clean, name the files or folders to remove; for git stash, use -u, or commit"
 	reasonTakesMany   = "gate-write: this line runs git clean -x or git stash --all on more files or folders than the gate can check, and one may be or hold a path it protects; no role lifts that; name fewer in each command"
+	// The reasonTree texts are for a folder removed or moved as a whole. For a
+	// repository none says to name what is inside, which would take it apart
+	// piece by piece. The last two are for the git commands too.
+	reasonTree         = "gate-write: {path}, which the gate protects, is in a folder this command removes or moves, and no role lifts that; name the other files or folders there, each in full; only a person removes or moves the protected ones, from a terminal"
+	reasonTreeRepo     = "gate-write: {path} is a repository in a folder this command removes or moves, and no role lifts that; leave the folder as it is and name it in your report; put test clones at /tmp/<dir>/<name>: rm -r /tmp/<dir> works"
+	reasonTreeTied     = "gate-write: {path} is in a folder this command removes or moves, and is tied to a repository or worktree outside it; no role lifts that; leave the folder as it is and name it in your report"
+	reasonTreeInstance = "gate-write: {path} holds the record of a niwa instance and is in a folder this command removes or moves; no role lifts that; leave the folder as it is and name it in your report"
+	reasonTreeMount    = "gate-write: {path} is a mount in a folder this command removes or moves; no role lifts that; leave the folder as it is and name it in your report"
+	reasonTreeUnread   = "gate-write: the gate can't read all of {path}, or the list of mounts, so it can't tell what this command removes or moves; no role lifts that; leave the folder as it is and name it in your report"
+	reasonTreeMany     = "gate-write: {path} is too large to check, and no role lifts that; remove the folders in it one by one"
+	reasonTreeTime     = "gate-write: the gate ran out of time looking through {path}; this says nothing about the folder, so trying again may help; no role lifts that"
 	// reasonParallelName is for a name parallel writes in a directory that
 	// counts as its input, since it may be one of the gate's own names.
 	reasonParallelName = "gate-write: parallel writes a name from its input in {path}, and it may be a protected one (.git, .claude, .mcp.json); no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command"

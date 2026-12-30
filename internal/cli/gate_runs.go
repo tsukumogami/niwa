@@ -14,10 +14,10 @@ import (
 )
 
 // The gate reads a re-run's or a dispatch's workflow from GitHub inside its
-// own 1.5 s watchdog: every lookup of one call shares gateRunLookupBudget,
-// and a gh call past gateRunLookupMax isn't made. A lookup that can't finish
-// in time fails, and the command is decided as it was before the lookup
-// existed.
+// own watchdog (1.5 s, up to 2.7 s with a look through a folder): every lookup
+// of one call shares gateRunLookupBudget, and a gh call past gateRunLookupMax
+// isn't made. A lookup that can't finish in time fails, and the command is
+// decided as it was before the lookup existed.
 var (
 	gateRunLookupBudget = time.Second
 	gateRunLookupMax    = 6

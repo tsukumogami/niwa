@@ -233,7 +233,8 @@ func (g guard) grantWords(r reading) string {
 var writeSentences = []string{
 	reasonGateWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
 	reasonParallelConfig, reasonParallelUnplaced, reasonTakes, reasonTakesUnread, reasonTakesMany,
-	reasonLinkUnread, reasonParallelName,
+	reasonTree, reasonTreeRepo, reasonTreeTied, reasonTreeInstance, reasonTreeMount, reasonTreeUnread,
+	reasonTreeMany, reasonTreeTime, reasonLinkUnread, reasonParallelName,
 	reasonLineDir, reasonLineBounds, reasonUnknownName, reasonNamesUnread, reasonGateWriteEncloses,
 	reasonGateWriteInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
 	reasonGateWriteTilde, reasonGateWriteSpace, reasonGateWriteFullPath, reasonGlobOver,

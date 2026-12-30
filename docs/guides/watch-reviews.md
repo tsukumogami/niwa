@@ -2067,9 +2067,37 @@ the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
 `decided/` and export, and leaves the record undecided. The session stays
 stopped, and the message says so. Running decide on a handle that's already decided
 records no new decision. It finishes any step an earlier run left undone (the
-answer, the mark, the pins, the seal) and reports `already-decided`. A
-`decided/` that holds no decision is an unfinished run's: decide removes it,
-with any export, and starts over.
+answer, the mark, the pins, the seal) and reports `already-decided`. When that
+run can't tell whether the question is still open (koto's read fails or prints
+something niwa can't use, or koto lists more than one question for the session),
+it stops with `koto-failed` before the mark, the pins and the seal, and keeps
+`decided/`. The message gives the cause and says that the decision stands, that
+its question may still be open, and that running the command again tries once
+more. With more than one question, running it again may not be enough: look at
+the questions in `decided/` first.
+
+An older niwa passed over a failed read and marked the record without the
+question or its answer. Decide on such a handle still answers the question if
+it's open, and then adds its asker, the question and the answer to the record.
+The record keeps its decider, even when somebody else runs the command that
+gives the answer. If the question isn't open any more, those fields stay empty.
+A record that names its answer has no open question left, so decide doesn't ask
+koto for one.
+
+A `decided/` that holds no decision is an unfinished run's: decide removes it,
+with any export, and starts over. When koto can't list the decisions in
+`decided/`, or lists one it can't read, niwa can't tell what is recorded there.
+Decide then stops with `koto-failed`, and removes, stops and records nothing:
+fix the cause it names and run it again. When a file is
+damaged, look in the staged session's folder in `decided/`: decisions are in
+`ctx/koto/decisions/`, answers under `ctx/koto/aimed/`. A wrong file mode can be
+put right there. Damaged content only comes back from a backup of `decided/`,
+since `live/` never held the decision, and until then niwa keeps the draft. The
+one exception is a copy that broke off before it reached the staged
+session's state file. koto can't list that one either, but no decision can be
+in it, so decide starts over. It takes `decided/` for such a copy only when the
+state file is missing and the session's `ctx/koto/decisions/` is missing or
+empty.
 
 `niwa watch open` refuses a decided document, since its session is over.
 
@@ -2093,8 +2121,11 @@ as decide does, whether `decided/` holds a decision. One there means a decide
 recorded the decision and stopped before marking the record. The pass then
 treats the draft as decided: it removes `live/`, keeps `decided/`, the record
 and the instance, and says to run `niwa watch decide <handle>` again, which
-finishes the run and reports `already-decided`. When koto can't say, nothing
-is removed until a later pass can.
+finishes the run and reports `already-decided`, or `koto-failed` as above. When koto can't say, nothing
+is removed until a later pass can. That includes a decision koto lists but
+can't read, where the pass names the decision and koto's reason, and a copy
+that broke off before the staged session's state file, which stays until decide
+runs again.
 
 A document staging that fails once its instance is provisioned (the
 workflow plugin refused, Claude Code refusing the launch, or any other step
@@ -2202,7 +2233,8 @@ has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
-decision. A discarded document stays staged in `documents.json`, so no later
+decision. When koto lists a decision it can't read, discard keeps the same and
+names the decision and koto's reason: fix that first. A discarded document stays staged in `documents.json`, so no later
 pass stages it again unless the document leaves Accepted and is accepted again
 in a new commit.
 

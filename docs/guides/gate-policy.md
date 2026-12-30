@@ -1475,7 +1475,8 @@ write under a repository's
 binding is read only for a write such an entry could lift. The surface is
 matched by pattern, so no repo, worktree or instance is missed:
 
-- any `.claude/settings*.json` and anything under a `.claude/hooks/`,
+- any `.claude/settings*.json`, Claude Code's `remote-settings.json` beside
+  them, and anything under a `.claude/hooks/`,
   `.claude/skills/`, `.claude/commands/` or `.claude/agents/` directory, under
   the workspace root or Claude Code's user directory (`~/.claude/`, or
   `CLAUDE_CONFIG_DIR`), `~/.claude.json`, every `.mcp.json`, and the plugin
@@ -1661,6 +1662,51 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+A folder removed as a whole is judged by all it holds. For `rm` with `-r`, and
+for a `find` that deletes all it finds (`-delete`, or `-exec rm -r`), the gate
+looks all the way through the folder, without following links, and refuses the
+command as a `gate-write` when it finds a protected name: `.claude`, `.niwa`, `.niwa-launch`, the lineage
+directories, `.mcp.json` or `.git`. In three kinds of place a shorter list counts
+from the second level down, since a plain clone in a scratch folder or a build
+folder is an everyday thing:
+
+- in the system's temporary folder: `/tmp` and `/var/tmp`, and on macOS
+  `/private/tmp` and the user's own folder under `/private/var/folders`. The gate
+  doesn't read `TMPDIR`, so a temporary folder anywhere else gets the whole list.
+  So does one of these with the workspace, the instance or a home folder in it;
+- in the calling session's own scratch folder, for a background session of Claude
+  Code: `~/.claude/jobs/<id>/tmp`, where `<id>` is the first eight characters of
+  the session's id. Only what lies below it counts, not the folder itself, the job
+  folder or another session's. The gate takes the id from the hook's input and the
+  home from the system's user database, and reads neither `HOME` nor
+  `CLAUDE_CONFIG_DIR` for it. With a link on the way, or an id of another shape, it
+  doesn't count. Claude Code is seen to use this name but doesn't document it. If
+  the name changes, or the session goes on under another id, folders with a clone
+  in them are refused there as anywhere else, and nothing more is let through;
+- inside a repository, which is where build tools keep clones of their own. A
+  repository that is or holds a home folder, the workspace root or the instance
+  doesn't count as one here, nor does one kept at Claude Code's configuration
+  folder or its job folders.
+
+The shorter list is: a niwa instance's record (`.niwa/instance.json`); a mount,
+or a list of mounts the gate can't read; a worktree of a repository outside the
+folder; a repository with a worktree outside it, gone ones left out unless they
+are locked; and a submodule. A submodule passes only with the whole clone it
+belongs to, or where its git folder lies in the git folder of the repository
+around it and, as far as the gate can read the line, nothing else on it removes
+or changes that git folder. One the gate can't read is refused. For `git clean`
+with `-f` twice a submodule inside a folder it names passes only with its whole
+clone.
+
+An `mv` that takes a folder from elsewhere into one of those places, or into a
+job folder's `tmp`, is looked at that way too, with the whole list.
+
+The look ends after 300,000 files and folders, or 2 seconds, for the whole line.
+A larger folder is refused, and the way on is to remove the folders in it one by
+one. Out of time says nothing about the folder, so trying again may help. No
+role lifts any of this. A line refused for another reason that no role lifts
+isn't looked at further, and keeps that reason.
+
 Two git commands take files git ignores along, and those are judged by what
 the folder they cover holds: `git clean` with `-x` or `-X`, unless it is a dry
 run (`-n`), and `git stash` with `--all` or `-a`, `push` and `save` included.
@@ -1678,11 +1724,12 @@ counts as an ignored one does, and `-e` changes nothing. A path with a pattern
 is looked at from the folder before the first special character (`'build/*'`
 is `build`, `'*.log'` the whole folder).
 
-The look ends after 100,000 files and folders or half a second; a larger
-folder is refused, and so is one the gate can't read. A line whose loops name
-more than 256 folders for these commands, or that names more files than the
-gate can check in that time, is refused too: name fewer in each command. No
-role lifts any of this. For `git clean`, name the files or folders to remove;
+The look ends after 100,000 files and folders, or 300,000 for folders named by
+themselves. Both are counted apart from the 300,000 above; the 2 seconds are
+shared with it. A larger folder is refused, and so is one the gate can't
+read. A line whose loops name more than 256 folders for these commands, or
+that names more files than the gate can check in that time, is refused too:
+name fewer in each command. No role lifts any of this. For `git clean`, name the files or folders to remove;
 for `git stash`, use `-u`, or commit. In a function body, or after a call to
 one or a sourced file, the folders looked at are the one the line starts in
 and those its own `cd`s lead to. A folder or path known only at run time (`cd
@@ -3038,13 +3085,14 @@ looks workflows up the same way.
 
 ## When niwa can't decide
 
-`niwa gate` gives itself 1.5 seconds. When it can't answer it prints a
-failure document, verdict `deny` for every session, with `failure` naming
-why:
+`niwa gate` gives itself 1.5 seconds. Time spent looking through a folder that
+a command removes comes on top, up to 2.7 seconds in all. When it can't answer
+it prints a failure document, verdict `deny` for every session, with `failure`
+naming why:
 
 | `failure` | Cause |
 |---|---|
-| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk, a busy machine); `cause` says how long the gate waited and what the watchdog allows |
+| `timeout` | The decision ran past the watchdog's 1.5 s, or 2.7 s with a look through a folder (a stalled read, a slow disk, a busy machine); `cause` says how long the gate waited and what the watchdog allows |
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated; `cause` says why |
@@ -3168,8 +3216,10 @@ Denying every session never widens anything. What the hook script does with a
 failure for a session niwa didn't dispatch is its own choice: dot-niwa's shim
 falls back to the verdict its earlier text-match gate gives, so such a session
 loses nothing while niwa is down. The script's own kill should sit above
-niwa's 1.5 s (the design sets it at 3 s, inside a 5 s bound for the whole
-hook) and treat a missing or invalid answer like a failure document.
+niwa's 2.7 s (the design sets it at 3 s, inside a 5 s bound for the whole
+hook) and treat a missing or invalid answer like a failure document. After its
+answer niwa may take up to 100 ms more to write [the step
+record](#the-step-record), so a call ends within about 2.8 s.
 
 ## The verdict log
 

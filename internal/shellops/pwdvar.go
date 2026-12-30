@@ -181,7 +181,7 @@ func (c *classifier) keepFilledNameIn(w WriteTarget, via string, home bool) bool
 
 // addPWDWrite records a write target $PWD gave.
 func (c *classifier) addPWDWrite(p, dir, via string) {
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Fate: c.fate})
 }
 
 // pwdRedirect records the file a redirect of s writes when its name holds
@@ -315,7 +315,10 @@ func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via 
 			continue
 		}
 		if path.IsAbs(w.Path) {
+			fate := c.fate
+			c.fate = w.Fate
 			c.addPWDWrite(w.Path, sc.dirOrEmpty(), via)
+			c.fate = fate
 		}
 	}
 	// An in-place editor's glob operands are glob targets (addEditWrite).
@@ -329,10 +332,13 @@ func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via 
 		return
 	}
 	lastOnly, dest := base == "cp" || base == "gcp" || base == "install", copyDest(argv)
-	for i, p := range patterns(argv) {
+	fate, globs := c.fate, patterns(argv)
+	defer func() { c.fate = fate }()
+	for i, p := range globs {
 		if i == 0 || p == "" || !path.IsAbs(p) || lastOnly && i != len(argv)-1 && i != dest {
 			continue
 		}
+		c.fate = FateOf(words(argv), globs, i)
 		c.addPWDWrite(p, sc.dirOrEmpty(), via)
 	}
 }

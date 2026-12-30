@@ -835,6 +835,12 @@ func TestDecideNotWaiting(t *testing.T) {
 			if decideWord(err) != decideNotWaiting {
 				t.Fatalf("err = %v, want not-waiting", err)
 			}
+			switch name {
+			case "no question", "another addressee", "two questions", "unparsable output":
+				if !strings.Contains(err.Error(), "no open question is addressed to "+staged) {
+					t.Errorf("err = %v, want it to say that no question is open", err)
+				}
+			}
 			if name == "no question" && !strings.Contains(err.Error(), "it won't ask. In that case: "+discardDocumentAdvice(f.rec)) {
 				t.Errorf("the refusal doesn't say how to end a session that won't ask: %v", err)
 			}
@@ -1254,17 +1260,30 @@ func TestRunKotoFixedSetsOnlyThreeVariables(t *testing.T) {
 
 func TestParseOpenQuestion(t *testing.T) {
 	staged := "niwa-staged-h"
-	if q, ok := parseOpenQuestion([]byte(openQuestionJSON(staged, "i", "w", "0000000001", staged)), staged); !ok || q.Session != "w" || q.ID != "0000000001" {
-		t.Errorf("= %+v, %v", q, ok)
-	}
-	for _, bad := range []string{
-		openQuestionJSON(staged, "i", "-w", "0000000001", staged),
-		openQuestionJSON(staged, "i", "w", "--x", staged),
-		openQuestionJSON(staged, "", "w", "0000000001", staged),
-		`{"questions":[{"identity":"i","session":"w","id":"1","addressee":{"typed":true,"kind":"person","handle":"x"}}]}`,
+	one := openQuestion{Identity: "i", Session: "w", ID: "0000000001"}
+	for _, tc := range []struct {
+		name, out string
+		want      openFound
+	}{
+		{"one", openQuestionJSON(staged, "i", "w", "0000000001", staged), openOne},
+		{"an empty list", `{"v":1,"questions":[]}`, openNone},
+		{"a question to a person", `{"questions":[{"identity":"i","session":"w","id":"1","addressee":{"typed":true,"kind":"person","handle":"x"}}]}`, openNone},
+		{"an unusable question to another session", openQuestionJSON(staged, "", "-w", "--x", "someone-else"), openNone},
+		{"two", twoQuestions(staged), openSeveral},
+		{"not JSON", "not json", openUnreadable},
+		{"no output", "", openUnreadable},
+		{"no list", `{"v":1}`, openUnreadable},
+		{"a null list", `{"v":1,"questions":null}`, openUnreadable},
+		{"an unusable session", openQuestionJSON(staged, "i", "-w", "0000000001", staged), openUnreadable},
+		{"an unusable id", openQuestionJSON(staged, "i", "w", "--x", staged), openUnreadable},
+		{"no identity", openQuestionJSON(staged, "", "w", "0000000001", staged), openUnreadable},
 	} {
-		if _, ok := parseOpenQuestion([]byte(bad), staged); ok {
-			t.Errorf("accepted %s", bad)
+		wantQ := openQuestion{}
+		if tc.want == openOne {
+			wantQ = one
+		}
+		if q, found := parseOpenQuestion([]byte(tc.out), staged); found != tc.want || q != wantQ {
+			t.Errorf("%s: = %+v, %d; want %+v, %d", tc.name, q, found, wantQ, tc.want)
 		}
 	}
 }

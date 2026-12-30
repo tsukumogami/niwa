@@ -29,7 +29,7 @@ func TestCheckRecordedHooksOfAProgramsLaunch(t *testing.T) {
 	if older == good {
 		t.Fatal("the older record is no other one")
 	}
-	for what, raw := range map[string]string{"this version's": good, "an earlier version's, at a resume only": older} {
+	for what, raw := range map[string]string{"this version's": good, "an earlier build's, at a resume only": older} {
 		if err := CheckRecordedHooks(json.RawMessage(raw), name); err != nil {
 			t.Errorf("%s hook with the instance's own link is refused: %v", what, err)
 		}

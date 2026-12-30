@@ -42,7 +42,9 @@ const unstickMax = 64 << 10
 // isn't drained yet, zero when none is. PendingWake is set while the session
 // is stopped by an act whose wake wasn't delivered. DroppedWake is for such a
 // wake once it was given up on: the watcher writes and clears it
-// (dropped_wake.go), and a removal reads it.
+// (dropped_wake.go), and a removal reads it. Both are set when a later act's
+// stop wasn't confirmed: the wake is about that stop, and the mark about the
+// earlier one, which stays until the later one is.
 type UnstickState struct {
 	Schema      string       `json:"schema"`
 	Class       Class        `json:"class,omitempty"`
@@ -129,15 +131,16 @@ const PendingWakeMaxAge = 24 * time.Hour
 // TurnID are the dropped wake's, DroppedAt is when it was dropped and Why a
 // word for the reason (the Drop words, dropped_wake.go). UnconfirmedStop is
 // PendingWake's, and set for a stop command that failed too; Standing doesn't
-// look at it. The mark stands until a turn ran
-// after the stop. A
-// removal finds it through the session's marker, or through the session's own id
-// when no marker is there, so whoever writes it keeps the marker and this file
-// for as long as it stands, also for a session that is gone or finished.
-// Both go once a pass reads the session finished or gone, with no act under way
-// and none of its instances there, since nothing is left to protect then. An
-// instance is gone when its folder is, or when another dispatch's is at its
-// path. While niwa can't tell, both stay (keepsWatching, hasInstance).
+// look at it. The mark stands until a turn ran after the stop, or a later stop
+// that took effect takes its place. One with UnconfirmedStop also goes when a
+// pass sees the session running (checkMark). A removal finds the mark through
+// the session's marker, or through the session's own id when no marker is there,
+// so whoever writes it keeps the marker and this file for as long as it stands,
+// also for a session that is gone or finished. Both go once a pass reads the
+// session finished or gone, with no act under way and none of its instances
+// there, since nothing is left to protect then. An instance is gone when its
+// folder is, or when another dispatch's is at its path. While niwa can't tell,
+// both stay (keepsWatching, hasInstance).
 type DroppedWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
@@ -371,9 +374,10 @@ func RemoveUnstickState(home, sessionID string) error {
 // and a state that can't be read moves as it is. No state under from is no
 // error, which makes a move that was cut short safe to run again.
 //
-// The replaced state's owed wake or mark isn't lost: when its stop is the
-// later one, or the moved state has neither, it is written into the moved
-// state before the rename. A move cut short between the two finds it there.
+// The replaced state's owed wake and mark aren't lost: when their stop is the
+// later confirmed one, or the moved state has neither, they are written into
+// the moved state before the rename. A move cut short between the two finds
+// them there.
 func moveUnstickState(home, from, to string) error {
 	src, err := unstickPath(home, from)
 	if err != nil {

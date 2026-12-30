@@ -128,6 +128,28 @@ func TestWatchDiscardDocument_KeepsARecordedDecision(t *testing.T) {
 	}
 }
 
+// A decision koto lists but can't read keeps the record and the store too, and
+// the reason says which decision it is and why.
+func TestWatchDiscardDocument_KeepsADecisionKotoCantRead(t *testing.T) {
+	f := setupDecide(t)
+	d, out, destroyed, _ := documentDiscarder(t, f)
+	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 accepted")
+	f.koto.outOn["decisions list"] = unreadableDecisionList
+	// As above: with the instance gone the rule has nothing to keep.
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
+
+	reason := d.discard(f.discardRow())
+	want := "whether " + f.store.Decided() + " holds a decision can't be read (koto can't read decision 0000000004: can't be opened as a regular file: Permission denied (os error 13))"
+	if !strings.Contains(reason, want) {
+		t.Fatalf("reason = %q, want it to say %q\n%s", reason, want, out)
+	}
+	if !f.hasRecord(t) || pathGone(f.store.Decided()) || pathGone(f.store.Live) || len(*destroyed) != 0 {
+		t.Errorf("the session was cleaned up: destroyed %v", *destroyed)
+	}
+}
+
 // A document session the removal rule keeps is left whole: its session isn't
 // stopped, and its instance, record and koto store stay.
 func TestWatchDiscardDocument_ASessionTheRuleKeepsIsLeftWhole(t *testing.T) {
