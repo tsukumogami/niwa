@@ -2088,9 +2088,12 @@ A `decided/` that holds no decision is an unfinished run's: decide removes it,
 with any export, and starts over. When koto can't list the decisions in
 `decided/`, or lists one it can't read, niwa can't tell what is recorded there.
 Decide then stops with `koto-failed`, and removes, stops and records nothing:
-fix the cause it names and run it again. A damaged decision file has to be
-restored first; it's in the staged session's `ctx/koto/decisions/` in
-`decided/`. The one exception is a copy that broke off before it reached the staged
+fix the cause it names and run it again. When a file is
+damaged, look in the staged session's folder in `decided/`: decisions are in
+`ctx/koto/decisions/`, answers under `ctx/koto/aimed/`. A wrong file mode can be
+put right there. Damaged content only comes back from a backup of `decided/`,
+since `live/` never held the decision, and until then niwa keeps the draft. The
+one exception is a copy that broke off before it reached the staged
 session's state file. koto can't list that one either, but no decision can be
 in it, so decide starts over. It takes `decided/` for such a copy only when the
 state file is missing and the session's `ctx/koto/decisions/` is missing or
