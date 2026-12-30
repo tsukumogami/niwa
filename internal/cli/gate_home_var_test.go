@@ -81,7 +81,7 @@ func TestGateHookHomeVariableWrites(t *testing.T) {
 	for _, c := range []string{
 		"echo x > $HOME/notes.txt",
 		"cp x \"$HOME/notes.txt\"",
-		"cat $HOME/.claude/settings.json",
+		"ls -l $HOME/.claude/settings.json",
 		"cp $HOME/.claude/settings.json /tmp/x",
 		"cd $HOME/src && make > log",
 		"cd $HOME/.claude; cd /tmp; echo x > settings.json",
@@ -90,6 +90,9 @@ func TestGateHookHomeVariableWrites(t *testing.T) {
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
+	// Printing the file writes nothing either, but it's refused as a read.
+	c := "cat $HOME/.claude/settings.json"
+	wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "secret-read")
 }
 
 // TestGateHookHomeVariableDotDotAfterALink pins that a .. after a link in a

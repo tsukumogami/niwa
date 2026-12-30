@@ -137,7 +137,7 @@ func TestPositionalSetMayBindItsWords(t *testing.T) {
 	// of its own, writes nothing protected.
 	positionalTwins(t, env, true, []struct{ line, like string }{
 		{`true && set -- notes.txt; rm -f "$1"`, `rm -f notes.txt`},
-		{`true && set -- .claude/settings.json; cat "$1"`, `cat .claude/settings.json`},
+		{`true && set -- .claude/settings.json; wc -l "$1"`, `wc -l .claude/settings.json`},
 		{`for i in 1; do set -- .claude/settings.json; done; cp "$1" out`, `cp .claude/settings.json out`},
 		{`true && set -- .claude/settings.json; set -- notes.txt; rm -f "$1"`, `rm -f notes.txt`},
 		{`true && set -- .claude/settings.json; sh -c 'rm -f "$1"' sh notes.txt`, `rm -f notes.txt`},
