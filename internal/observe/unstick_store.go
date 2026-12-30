@@ -133,15 +133,14 @@ const PendingWakeMaxAge = 24 * time.Hour
 // PendingWake's, and set for a stop command that failed too; Standing doesn't
 // look at it. The mark stands until a turn ran after the stop, or a later stop
 // that took effect takes its place. One with UnconfirmedStop also goes when a
-// pass sees the session running (checkMark), or when any later act stops the
-// session (cutBefore). A removal finds the mark through the session's marker,
-// or through the session's own id when no marker is there, so whoever writes it
-// keeps the marker and this file for as long as it stands, also for a session
-// that is gone or finished. Both go once a pass reads the session finished or
-// gone, with no act under way and none of its instances there, since nothing is
-// left to protect then. An instance is gone when its folder is, or when another
-// dispatch's is at its path. While niwa can't tell, both stay (keepsWatching,
-// hasInstance).
+// pass sees the session running (checkMark). A removal finds the mark through
+// the session's marker, or through the session's own id when no marker is there,
+// so whoever writes it keeps the marker and this file for as long as it stands,
+// also for a session that is gone or finished. Both go once a pass reads the
+// session finished or gone, with no act under way and none of its instances
+// there, since nothing is left to protect then. An instance is gone when its
+// folder is, or when another dispatch's is at its path. While niwa can't tell,
+// both stay (keepsWatching, hasInstance).
 type DroppedWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
