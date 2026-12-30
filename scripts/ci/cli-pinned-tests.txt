@@ -39,10 +39,16 @@
 #
 # They stayed where they were when the others began to go by their names: the
 # estimate below puts each part well below its limit of 30 minutes. They stayed
-# again when each part became two halves. Only the unit is pinned to a half. The
-# other pins go to the half their name gives: in run 52284997826, the one run that
-# had timed all the halves on macOS by then, the two of a part were at most 58 s
-# apart. All of internal/removal ran beside part 3 then, and nothing beside part 4.
+# again when each part became two halves, and only the unit was pinned to a half:
+# in run 52284997826, the one run that had timed all the halves on macOS by then,
+# the two of a part were at most 58 s apart. All of internal/removal ran beside
+# part 3 then, and nothing beside part 4.
+#
+# Later the halves of part 2 drifted apart: a and b took 630 and 796, 713 and 905,
+# and 634 and 827 s in runs 52656517150, 52671014243 and 52675265906. So four tests
+# of half b are pinned to half a, 1a below. They took 84 to 90 s together there.
+# Two of them had no pin before, and their lines give their slowest time in these
+# three runs. Every other pin still goes to the half its name gives.
 #
 # With the 5365 tests macOS had at 049b281ec the parts get 1352, 1367, 1350 and
 # 1296, the 50 pinned ones among them. Their go test time is estimated from three
@@ -95,9 +101,9 @@
 1 TestCleanupConfirm_LooksOnceMoreRightBeforeTheDeletion             # 80.7 s
 2 TestObserverSettlesALongTranscript                                 # 65.2 s
 3 TestALongTranscriptUnderEitherID                                   # 53.6 s
-1 TestWatchGuardsPrintOnlyTheirAnswer                                # 37.7 s
+1a TestWatchGuardsPrintOnlyTheirAnswer                               # 37.7 s
 0 TestResumeNeedsTheGateWhereItStarts                                # 37.3 s
-1 TestRemovalGate_BackstopBudget                                     # 30.1 s
+1a TestRemovalGate_BackstopBudget                                    # 30.1 s
 2 TestReap_StepBudget                                                # 30.1 s
 3 TestCleanupList_ALongListIsCountedAboveTheCode                     # 28.3 s
 1 TestWatchCallers_Discard                                           # 28.2 s
@@ -134,3 +140,5 @@
 2 TestCleanupConfirm_TheListComesWithNoStopLeft                      # 12.6 s
 3 TestResumeKeepsRecordedWindow                                      # 12.5 s
 0 TestRetaskNeedsTheGateWhereItWakes                                 # 12.4 s
+1a TestWakeCoreSaysAStopCutATurnShort                                # 13.6 s, in the later runs
+1a TestReset_GoesOnWithoutAConfigFinding                             # 13.2 s, in the later runs
