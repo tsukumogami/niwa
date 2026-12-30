@@ -334,8 +334,9 @@ func UnplacedMapping(mappings []workspace.SessionMapping, instancePath string) s
 // in the workspace is damaged: the record is of the instance, or nobody can tell
 // which one it is of (placeDamaged). Its session may still need the instance,
 // whatever a readable record that names it too says. It is "" when every record
-// was read, and when each damaged one is of another instance. mappings and unread
-// are one ReadSessionStore reading, and instancePath is spelled under the root.
+// was read, and when a readable one names the instance and each damaged one is of
+// another (damagedFor). mappings and unread are one ReadSessionStore reading, and
+// instancePath is spelled under the root.
 func UnreadMayName(mappings []workspace.SessionMapping, unread []error, instancePath string) string {
 	return damagedWhy(mappings, unread, instancePath, anywhereByHand)
 }

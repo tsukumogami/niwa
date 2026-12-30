@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // goneReview is the staged review of heldSession on a machine where Claude Code
@@ -124,6 +125,12 @@ func TestGoneReviewHold(t *testing.T) {
 			dir := filepath.Dir(stagedPath(t, f.root))
 			must(t, os.WriteFile(filepath.Join(dir, "review_b-0a1b2c3d.json"), []byte("{"), 0o600))
 		}, false, "review_b-0a1b2c3d"},
+		"a damaged record of another instance": {func(t *testing.T, f *heldFixture) {
+			other := f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch)
+			f.mapSession(t, other, otherSession, otherDispatch)
+			record := filepath.Join(workspace.SessionsDir(f.root), otherSession+".json")
+			must(t, os.WriteFile(record, []byte("{"), 0o600))
+		}, false, otherSession + ".json"},
 		"a wake owed to the session": {oweWake, false, "niwa stopped it"},
 	} {
 		t.Run(name, func(t *testing.T) {

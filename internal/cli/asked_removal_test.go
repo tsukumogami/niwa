@@ -244,7 +244,8 @@ func listProcesses(t *testing.T, listing removal.Listing) {
 }
 
 // A damaged session record of another instance changes nothing when no run needs
-// this one: the pre-removal command, told that its sessions ended, lets it go.
+// this one: the pre-removal command, told an empty value, lets it go. The value is
+// withheld while any record of the workspace is damaged.
 func TestAskedRemoval_ADamagedRecordHoldsNothingByItself(t *testing.T) {
 	for _, c := range askedCommands {
 		t.Run(c.name, func(t *testing.T) {
@@ -258,8 +259,8 @@ func TestAskedRemoval_ADamagedRecordHoldsNothingByItself(t *testing.T) {
 			if err != nil || !f.removedFromDisk(t) {
 				t.Errorf("niwa %s kept the instance (error %v):\n%s%s", c.name, err, out, f.stderr.String())
 			}
-			if got := endedRuns(t, seen); len(got) != 1 || got[0] != "[1]" {
-				t.Errorf("the command saw %q; want one run with 1", got)
+			if got := endedRuns(t, seen); len(got) != 1 || got[0] != "[]" {
+				t.Errorf("the command saw %q; want one run with an empty value", got)
 			}
 		})
 	}

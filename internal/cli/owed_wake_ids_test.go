@@ -173,7 +173,17 @@ func breakMappingElsewhere(t *testing.T, dir, id string) {
 func damagedElsewhere(t *testing.T, root, id string) {
 	t.Helper()
 	dir := makeReapInstance(t, root, "elsewhere")
-	writeTestFile(t, filepath.Join(workspace.SessionsDir(root), id+".json"), fmt.Sprintf(`{"session_id":%q,"instance_path":%q,"ephemeral":"yes"}`, id, dir))
+	writeTestFile(t, filepath.Join(workspace.SessionsDir(root), id+".json"), damagedRecordAt(id, dir, time.Now()))
+}
+
+// damagedRecordAt is a session record of id, written at created, that doesn't parse
+// and still names the instance at dir. The zero time leaves out when it was.
+func damagedRecordAt(id, dir string, created time.Time) string {
+	date := ""
+	if !created.IsZero() {
+		date = fmt.Sprintf(`"created":%q,`, created.UTC().Format(time.RFC3339Nano))
+	}
+	return fmt.Sprintf(`{"session_id":%q,%s"instance_path":%q,"ephemeral":"yes"}`, id, date, dir)
 }
 
 // oweLost is oweWake for a session whose transcript is gone.

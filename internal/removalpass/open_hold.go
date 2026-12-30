@@ -396,6 +396,9 @@ func (r *recordReader) mappings() {
 	if why := UnplacedMapping(mappings, r.q.Instance); why != "" {
 		r.mayName(why)
 	}
+	if why := anyDamagedWhy(mappings, unread); why != "" {
+		r.mayName(why)
+	}
 	r.unplaced = damagedWhy(mappings, unread, r.q.Instance, anywhereInPass)
 }
 

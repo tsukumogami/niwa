@@ -513,10 +513,12 @@ func ListSessionMappingsLocked(workspaceRoot string) ([]SessionMapping, error) {
 // UnreadRecordError is why one session record couldn't be read or parsed. File
 // is the record's file name, which niwa makes from the session's id.
 // InstancePath and InstanceName are what the record says of its instance, each
-// read by itself, and empty when it doesn't or that can't be read either.
+// read by itself, and empty when it doesn't or that can't be read either. So is
+// Created, when the record was written.
 type UnreadRecordError struct {
 	File                       string
 	InstancePath, InstanceName string
+	Created                    time.Time
 	doing                      string
 	Err                        error
 }
@@ -537,7 +539,7 @@ func (m SessionMapping) Pathless() *UnreadRecordError {
 	if m.pathlessFile == "" {
 		return nil
 	}
-	return &UnreadRecordError{File: m.pathlessFile, InstanceName: m.InstanceName, doing: "reading", Err: errors.New("it gives no instance_path")}
+	return &UnreadRecordError{File: m.pathlessFile, InstanceName: m.InstanceName, Created: m.Created, doing: "reading", Err: errors.New("it gives no instance_path")}
 }
 
 // readInstance fills in what data, a record that doesn't parse as a whole,
@@ -550,6 +552,7 @@ func (e *UnreadRecordError) readInstance(data []byte) {
 	// A field of another type leaves the string empty, which says nothing.
 	_ = json.Unmarshal(fields["instance_path"], &e.InstancePath)
 	_ = json.Unmarshal(fields["instance_name"], &e.InstanceName)
+	_ = json.Unmarshal(fields["created"], &e.Created)
 }
 
 func (e *UnreadRecordError) Error() string {

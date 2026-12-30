@@ -30,13 +30,14 @@ type EndedReading struct {
 // as running.
 //
 // mappings and unreadRecords are one reading of the session store
-// (workspace.ReadSessionStore).
+// (workspace.ReadSessionStore). The sessions aren't said to have ended while any
+// record of the workspace is damaged, one of another instance included.
 //
 // jobsRoot resolves Claude Code's jobs root. processes takes the process
 // listing, and is nil when the instance's directory is gone and no process
 // can be in it. Neither is called for an instance no session is mapped to.
 func ReadSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.SessionMapping, unreadRecords []error, jobsRoot func() (string, error), processes func() *removal.Listing, at time.Time, grace *sessionlist.GraceWarning) EndedReading {
-	if why := UnreadMayName(mappings, unreadRecords, instancePath); why != "" {
+	if why := anyDamagedWhy(mappings, unreadRecords); why != "" {
 		return EndedReading{Why: why}
 	}
 	mapped := MappingsByInstance(mappings)[filepath.Clean(instancePath)]

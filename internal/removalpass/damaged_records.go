@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -39,9 +40,11 @@ const (
 // for, and that session's staged review record. It is elsewhere only when a
 // source names another instance directly under root and nothing contradicts it: a
 // path that leads to no instance, two sources that disagree and a source that
-// can't be read all leave it unplaced.
-func placeDamaged(root, instancePath string, rec *workspace.UnreadRecordError) damagedPlace {
-	paths, sure := damagedSources(root, rec)
+// can't be read all leave it unplaced. So does an instance that isn't known to be
+// as old as the record: somebody may have renamed the one the record is of, and a
+// younger one has its name now. age says so then (unlikeAge).
+func placeDamaged(root, instancePath string, rec *workspace.UnreadRecordError) (place damagedPlace, age string) {
+	paths, written, sure := damagedSources(root, rec)
 	instance := filepath.Clean(instancePath)
 	here, other := false, ""
 	for _, p := range paths {
@@ -60,17 +63,35 @@ func placeDamaged(root, instancePath string, rec *workspace.UnreadRecordError) d
 	}
 	switch {
 	case here && other == "":
-		return damagedHere
+		return damagedHere, ""
 	case !here && other != "" && sure:
-		return damagedElsewhere
+		if age = unlikeAge(other, written); age == "" {
+			return damagedElsewhere, ""
+		}
 	}
-	return damagedAnywhere
+	return damagedAnywhere, age
 }
 
-// damagedSources is every instance path a source gives for rec. sure is false
-// when a source that may give one can't be read.
-func damagedSources(root string, rec *workspace.UnreadRecordError) (paths []string, sure bool) {
-	sure = true
+// unlikeAge is why the instance at path isn't known to have been there when a
+// record of it was written, or "" when it is.
+func unlikeAge(path string, written time.Time) string {
+	created, err := removal.InstanceCreated(path)
+	switch {
+	case written.IsZero():
+		return " (its age can't be told)"
+	case err != nil:
+		return " (its instance is undated)"
+	case created.After(written):
+		return " (older than its instance)"
+	}
+	return ""
+}
+
+// damagedSources is every instance path a source gives for rec, and when the
+// record was written, or its session launched where the record doesn't say. sure
+// is false when a source that may give a path can't be read.
+func damagedSources(root string, rec *workspace.UnreadRecordError) (paths []string, written time.Time, sure bool) {
+	written, sure = rec.Created, true
 	named := func(name string) {
 		if name == "" {
 			return
@@ -87,7 +108,7 @@ func damagedSources(root string, rec *workspace.UnreadRecordError) (paths []stri
 	named(rec.InstanceName)
 	id := rec.SessionID()
 	if id == "" {
-		return paths, sure
+		return paths, written, sure
 	}
 
 	launches, err := workspace.ListLaunchRecords(root)
@@ -99,6 +120,9 @@ func damagedSources(root string, rec *workspace.UnreadRecordError) (paths []stri
 			sure = false
 		} else if l.Record.SessionID == id {
 			named(l.Record.InstanceName)
+			if written.IsZero() {
+				written = l.Record.WrittenAt
+			}
 		}
 	}
 	handles, err := watch.ListStagedHandles(root)
@@ -116,7 +140,7 @@ func damagedSources(root string, rec *workspace.UnreadRecordError) (paths []stri
 			paths = append(paths, staged.InstancePath)
 		}
 	}
-	return paths, sure
+	return paths, written, sure
 }
 
 // isInstance reports whether path is an instance directly under root, one whose
@@ -152,15 +176,21 @@ func damagedRecords(mappings []workspace.SessionMapping, unread []error) []*work
 }
 
 // damagedFor is the damaged records that keep the instance at instancePath, the
-// ones that are of it first, and whether the first of them is.
+// ones that may be of it before the ones that may be of any, and whether the first
+// of them is one of the former. An instance no readable record names is kept beside
+// a record of another one too: somebody may have renamed it since, and then nothing
+// else says that a session needs it.
 func damagedFor(mappings []workspace.SessionMapping, unread []error, instancePath string) (recs []*workspace.UnreadRecordError, here bool) {
 	var anywhere []*workspace.UnreadRecordError
 	root := filepath.Dir(filepath.Clean(instancePath))
+	named := slices.ContainsFunc(mappings, func(m workspace.SessionMapping) bool {
+		return m.InstancePath != "" && filepath.Clean(m.InstancePath) == filepath.Clean(instancePath)
+	})
 	for _, rec := range damagedRecords(mappings, unread) {
-		switch placeDamaged(root, instancePath, rec) {
-		case damagedHere:
+		switch place, _ := placeDamaged(root, instancePath, rec); {
+		case place == damagedHere || place == damagedElsewhere && !named:
 			recs = append(recs, rec)
-		case damagedAnywhere:
+		case place == damagedAnywhere:
 			anywhere = append(anywhere, rec)
 		}
 	}
@@ -170,8 +200,8 @@ func damagedFor(mappings []workspace.SessionMapping, unread []error, instancePat
 // Who reads the reason for a file nobody can place: a person who named the
 // instance, or whoever looks at what an automatic removal left.
 const (
-	anywhereByHand = "may name any instance, this one too"
-	anywhereInPass = "may name any instance, so no automatic removal runs"
+	anywhereByHand = " and may name any instance, this one too"
+	anywhereInPass = " and may name any instance, so no automatic removal runs"
 )
 
 // damagedWhy is why the damaged records keep the instance at instancePath, or "".
@@ -181,9 +211,23 @@ func damagedWhy(mappings []workspace.SessionMapping, unread []error, instancePat
 		return ""
 	}
 	if here {
-		return damagedStep(recs, "may name this instance")
+		return damagedStep(recs, " and may name this instance")
+	}
+	// A pass's reason has no room for the age: the pass's own line gives it.
+	if _, age := placeDamaged(filepath.Dir(filepath.Clean(instancePath)), instancePath, recs[0]); age != "" && anywhere == anywhereByHand {
+		return damagedStep(recs, age+" and may name any instance")
 	}
 	return damagedStep(recs, anywhere)
+}
+
+// anyDamagedWhy is what a person does about the damaged records of the workspace,
+// whatever instance each is of, or "" when there is none.
+func anyDamagedWhy(mappings []workspace.SessionMapping, unread []error) string {
+	recs := damagedRecords(mappings, unread)
+	if len(recs) == 0 {
+		return ""
+	}
+	return damagedStep(recs, "")
 }
 
 // damagedStep names the first of recs, says what it means for the reader and what
@@ -194,9 +238,6 @@ func damagedStep(recs []*workspace.UnreadRecordError, means string) string {
 	more := ""
 	if n := len(recs) - 1; n > 0 {
 		more = fmt.Sprintf("; %d more like it", n)
-	}
-	if means != "" {
-		means = " and " + means
 	}
 	return "session record " + damagedFile(recs[0]) + " is damaged" + means +
 		"; repair it in .niwa/sessions as niwa's guide ephemeral-session-instances.md says. Or, if its session's work is over and niwa owes it no wake (leave it when unsure), a person stops and removes it in Claude Code's agent view, then moves the file out: " +
@@ -216,14 +257,18 @@ func reportUnplaced(w io.Writer, root string) {
 		return
 	}
 	var recs []*workspace.UnreadRecordError
+	first := ""
 	for _, rec := range damagedRecords(mappings, unread) {
-		if placeDamaged(root, "", rec) == damagedAnywhere {
+		if place, age := placeDamaged(root, "", rec); place == damagedAnywhere {
+			if len(recs) == 0 {
+				first = age
+			}
 			recs = append(recs, rec)
 		}
 	}
 	if len(recs) > 0 {
 		fmt.Fprintln(w, "niwa: "+removal.ScrubEvidence(damagedStep(recs,
-			"may name any instance, so every automatic removal in this workspace stops until it is repaired or moved out"), GateReasonMax))
+			first+" and may name any instance, so every automatic removal in this workspace stops until it is repaired or moved out"), GateReasonMax))
 	}
 }
 

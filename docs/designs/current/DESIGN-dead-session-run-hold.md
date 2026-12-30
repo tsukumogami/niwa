@@ -304,10 +304,12 @@ The three commands that name an instance make the same reading by two routes:
   a mapped session.
 
 **A record that can't be read.** A session record that can't be read or
-parsed, or that names no instance, may be of the instance being removed.
+parsed, or that names no instance, may be of the instance being removed. While
+the workspace holds one, the three commands withhold the bit for every instance.
 `workspace.ReadSessionStore` returns those records beside the mappings, and
-`removalpass.UnreadMayName` says whether one is of the instance or can't be
-placed. While one is, every command that removes an instance, the automatic reap
+`removalpass.UnreadMayName` says whether one may be of the instance: it is, it
+can't be placed, or no readable record names the instance. While that holds,
+every command that removes an instance, the automatic reap
 included, keeps it, whatever a readable record says, and doesn't run the gate.
 Two don't keep it: `niwa destroy --force` warns and removes it, and a
 `niwa watch` pass removing a finished review goes by its own staged record.
@@ -475,9 +477,10 @@ before printing it.
   and that other workspaces may start depending on.
 - Destroy takes a process listing it didn't take before, in a workspace that
   declares a gate command.
-- One damaged session record keeps the instance it is of, and every instance in
-  the workspace when nobody can tell which that is, until the file is repaired or
-  moved out.
+- One damaged session record keeps koto's hold on every instance in the workspace
+  for the three commands, until the file is repaired or moved out. It keeps the
+  instance it is of and those no readable record names, and every instance when
+  nobody can tell which it is of.
 - The removal question and the automatic reap can differ on a stopped, marked
   unit with an unfinished run.
 - Runs left behind accumulate in koto's store until someone cancels them.

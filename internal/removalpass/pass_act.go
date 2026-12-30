@@ -328,14 +328,14 @@ type UnitSteps struct {
 }
 
 // unreadRecords is why a removal somebody asked for by name withholds the
-// sessions-ended value from the instance: a damaged session record that may name
-// it (UnreadMayName), or "". The pass never asks.
-func (a *PassActor) unreadRecords(instancePath string) string {
+// sessions-ended value from the instance: any damaged session record of the
+// workspace (anyDamagedWhy), or "". The pass never asks.
+func (a *PassActor) unreadRecords() string {
 	mappings, unread, err := workspace.ReadSessionStore(a.Root)
 	if err != nil {
 		return "the session store can't be read again: " + err.Error()
 	}
-	return UnreadMayName(mappings, unread, instancePath)
+	return anyDamagedWhy(mappings, unread)
 }
 
 // SessionsEnded is the bit a removal hands the gate as
@@ -727,7 +727,7 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 				return keepFor(why)
 			}
 		}
-		if withheld = a.unreadRecords(t.InstancePath); withheld != "" {
+		if withheld = a.unreadRecords(); withheld != "" {
 			ended = false
 		}
 	}

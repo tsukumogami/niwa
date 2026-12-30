@@ -249,10 +249,15 @@ What follows depends on the answer:
 - **It names this instance.** The instance is kept, even when another record that
   can be read names it too and that one's session is gone. Two sessions can use one
   instance, and the readable record says nothing about the other session.
-- **It names another instance that is there.** Only that one is kept. Every other
-  removal goes on.
+- **It names another instance that is there.** That one is kept, and so is an
+  instance no readable record names: when somebody renamed it, the damaged record
+  can be its own. The removal of an instance a readable record names goes on.
 - **niwa can't tell.** Nothing names an instance, the sources disagree, one of
-  them can't be read, or the path leads to no instance. The record may then name
+  them can't be read, or the path leads to no instance. It can't tell either
+  unless the instance the record names is known to be at least as old as the
+  record: a younger one can have been given the name of an instance somebody
+  renamed. The message then says that the record is older than its instance, that
+  its age can't be told, or that its instance is undated. The record may name
   any instance, so every instance is kept. An automatic pass removes nothing in
   the workspace until the file is repaired or moved out, and says so in a line of
   its own.
@@ -301,6 +306,12 @@ Restore the file's permissions, or write these fields again:
 For a session `niwa dispatch` started, set `"origin": "dispatch"` too, or niwa
 won't read what keeps that session's instance, and for a Codex session `"agent":
 "codex"`: a record without one reads as Claude's.
+
+When the message says that the record is older than its instance, or that one of
+the two can't be dated, look first whether somebody renamed the instance its session
+works in. The launch record still has the old name then, and another instance can
+have that name by now. Write the name the session's own instance has today, in
+`instance_name` and in `instance_path`.
 
 Don't guess a value. A record with the wrong `instance_path` names another
 instance, and the one its session does use reads as free: the next command
@@ -3548,7 +3559,9 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   - Every other step leaves it empty, and so does a path no session is mapped
     to, whatever made the mapping (dispatch or the SessionStart hook).
 
-  When a fact can't be read, the value is empty. While a damaged session record
+  When a fact can't be read, the value is empty, and for a removal somebody asked
+  for by name it's empty while any session record in the workspace is damaged.
+  While a damaged session record
   may name the instance, niwa doesn't ask the command at all, since it can't give
   it every session (see [When a session record is
   damaged](#when-a-session-record-is-damaged)). If a command that heard an empty

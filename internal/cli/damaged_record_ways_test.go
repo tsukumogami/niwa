@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -240,7 +241,7 @@ func TestDamagedRecordWays_TheFileRepaired(t *testing.T) {
 func TestDamagedRecordWays_AnotherInstancesRecord(t *testing.T) {
 	eachTwoSessions(t, func(t *testing.T, _ string, s twoSessions) {
 		other := makeReapInstance(t, s.root, "another-instance")
-		writeTestFile(t, s.record(), fmt.Sprintf(`{"session_id":%q,"instance_path":%q,"ephemeral":"yes"}`, besideID, other))
+		writeTestFile(t, s.record(), damagedRecordAt(besideID, other, time.Now()))
 		s.put(t, secondRunning)
 		if said := s.goes(t); strings.Contains(said, "is damaged") {
 			t.Errorf("the command speaks of another instance's record:\n%s", said)
@@ -249,6 +250,51 @@ func TestDamagedRecordWays_AnotherInstancesRecord(t *testing.T) {
 			t.Errorf("the other instance: %v", err)
 		}
 	})
+}
+
+// Somebody renamed the instance of a damaged record by hand, and a new instance has
+// the name the record gives. The renamed one stays, though a readable record names it
+// and that one's session is gone, and the refusal says why the record isn't taken for
+// the new one's: it is the older of the two, or gives no date. Both ways out it names
+// let the instance go.
+func TestDamagedRecordWays_ANewInstanceUnderTheOldName(t *testing.T) {
+	for _, tc := range []struct {
+		age     string
+		written time.Time
+	}{
+		{"its age can't be told", time.Time{}},
+		{"older than its instance", time.Now().Add(-time.Hour)},
+	} {
+		for _, way := range []string{"repaired", "moved out"} {
+			t.Run(tc.age+", "+way, func(t *testing.T) {
+				eachTwoSessions(t, func(t *testing.T, command string, s twoSessions) {
+					other := makeReapInstance(t, s.root, "another-instance")
+					writeTestFile(t, s.record(), damagedRecordAt(besideID, other, tc.written))
+					s.put(t, secondGone)
+					said := s.stays(t, besideID+".json is damaged ("+tc.age+") and may name any instance", damagedStep, "then moves the file out")
+					if command == "reap" && !strings.Contains(said, "every automatic removal in this workspace stops") {
+						t.Errorf("the pass doesn't say that it stops for every instance:\n%s", said)
+					}
+					if way == "repaired" {
+						writeTestFile(t, s.record(), fmt.Sprintf(`{"session_id":%q,"instance_name":%q,"instance_path":%q,"ephemeral":true}`, besideID, filepath.Base(s.inst), s.inst))
+					} else if err := os.Remove(s.record()); err != nil {
+						t.Fatal(err)
+					}
+					if way == "repaired" && command == "reap" {
+						// The pass waits for the first session now, as beside any whole record.
+						if said := s.stays(t); strings.Contains(said, "is damaged") {
+							t.Errorf("the repaired record still reads as damaged:\n%s", said)
+						}
+						return
+					}
+					s.goes(t)
+					if _, err := os.Stat(other); err != nil {
+						t.Errorf("the new instance: %v", err)
+					}
+				})
+			})
+		}
+	}
 }
 
 // A path to no instance places nothing, so neither a repair that got it wrong nor
