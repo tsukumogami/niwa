@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/protect"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -26,6 +29,23 @@ func secretLookups(t *testing.T) *[]string {
 	return &names
 }
 
+// protectInstance puts the fixture's instance on its workspace's list of
+// protected instances, in the fixture's own home.
+func (f *answerFixture) protectInstance(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", f.home)
+	if err := workspace.SaveState(f.inst, &workspace.InstanceState{InstanceName: filepath.Base(f.inst), Created: f.now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	facts := workspace.ProtectFacts(f.inst)
+	if _, err := protect.Add(f.home, f.root, facts, protect.Entry{Instance: facts.Folder, Name: facts.Name, Created: facts.Created, By: suitePerson, At: f.now(), Reason: "only copy"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.CheckProtected(f.root, f.inst); !errors.Is(err, protect.ErrProtected) {
+		t.Fatalf("the instance isn't protected: %v", err)
+	}
+}
+
 // While acting is off, a pass starts no command about a dialog or a stop,
 // looks up none of the secrets one lists, and leaves what earlier answers left
 // in the kept state. The first pass after a person turned acting on asks about
@@ -35,15 +55,20 @@ func TestAnUnarmedWatcherAsksNoCommand(t *testing.T) {
 	for name, c := range map[string]struct {
 		question, table string
 		extra           []string
+		prepare         func(*answerFixture, *testing.T)
 	}{
-		"mode with final_say": {"mode", "mode", []string{"final_say = true", secrets}},
-		"mode":                {"mode", "mode", []string{secrets}},
-		"leave_standing":      {"leave-standing", "leave_standing", []string{secrets}},
-		"needs":               {"needs", "needs", []string{secrets}},
+		"mode with final_say":                     {"mode", "mode", []string{"final_say = true", secrets}, nil},
+		"mode with final_say, protected instance": {"mode", "mode", []string{"final_say = true", secrets}, (*answerFixture).protectInstance},
+		"mode":           {"mode", "mode", []string{secrets}, nil},
+		"leave_standing": {"leave-standing", "leave_standing", []string{secrets}, nil},
+		"needs":          {"needs", "needs", []string{secrets}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			lookups := secretLookups(t)
 			f := newAnswerFixture(t, "")
+			if c.prepare != nil {
+				c.prepare(f, t)
+			}
 			f.writeConfig(t, answersTable(c.table, f.script(t, "word.sh", wordScript), c.extra...)+answerSecretDecls)
 			f.setWord(t, "mode", "interactive")
 			f.setWord(t, "leave-standing", "leave")
