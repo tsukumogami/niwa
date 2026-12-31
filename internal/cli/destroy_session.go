@@ -21,8 +21,8 @@ import (
 
 // listClaudeSessionsOnce returns a lister that asks removalpass.ListClaudeSessionsFunc on
 // its first call and hands every later call the same answer, error included,
-// so one destroy lists Claude Code's sessions at most once. The call carries
-// cc, so claude runs from cc's checked empty directory.
+// so the steps of one destroy that share it list Claude Code's sessions at most
+// once. The call carries cc, so claude runs from cc's checked empty directory.
 func listClaudeSessionsOnce(cc *removalpass.ClaudeCalls) removalpass.ClaudeSessionLister {
 	var (
 		done bool
@@ -164,10 +164,11 @@ func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinishe
 }
 
 // damagedRecords is why each session record of a workspace that couldn't be
-// read or parsed when its removal began couldn't, or why none could. One
-// damaged file doesn't hold up a whole workspace, so the records go with it,
-// and niwa never removes a job directory on such a record's word. report names
-// the directories, since nothing else leads to them afterwards.
+// read or parsed when its removal began couldn't, or why none could. One that
+// may name an instance still there has kept the workspace by then
+// (removalpass.UnreadMayName); the others go with it, and niwa never removes a job
+// directory on such a record's word. report names the directories, since nothing
+// else leads to them afterwards.
 type damagedRecords []error
 
 // readDamagedRecords reads the damaged session records of the workspace at
@@ -215,6 +216,19 @@ func (d damagedRecords) report(out io.Writer, cc *removalpass.ClaudeCalls) {
 func destroySessions(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister) []removalpass.ClaudeSessionRow {
 	remove, _ := destroySessionsByInstance(ctx, workspaceRoot, instanceDirs, list)
 	return remove
+}
+
+// nameSessions names the sessions a destroy of instanceDir removes with it when
+// there are several, before anything goes: whoever asked may know of one only.
+func nameSessions(w io.Writer, instanceDir string, sessions []removalpass.ClaudeSessionRow) {
+	if len(sessions) < 2 {
+		return
+	}
+	names := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		names = append(names, otherSession(s.SessionID))
+	}
+	fmt.Fprintf(w, "niwa: %d sessions use %s, and destroying it removes each of them: %s\n", len(names), removalpass.SanitizeRemovalGateText(filepath.Base(instanceDir), 80), strings.Join(names, ", "))
 }
 
 // destroySessionsByInstance is destroySessions, and the same sessions again

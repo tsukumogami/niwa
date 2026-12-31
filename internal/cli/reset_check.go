@@ -79,12 +79,17 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 // resetRefused adds the way to force to a refusal of the check an unforced
 // reset runs. While the session records can't be read, or one that may name the
 // instance can't be read or placed, a forced reset refuses too, so the refusal
-// is left as it is. The same goes for an instance niwa owes a wake.
-func resetRefused(workspaceRoot, instanceDir string, err error) error {
+// is left as it is. The same goes for an instance niwa owes a wake, and for one
+// a listed session without a session record was started for: the refusal says how
+// a person ends that one.
+func resetRefused(ctx context.Context, workspaceRoot, instanceDir string, err error) error {
 	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || removalpass.UnownedWhy(mappings, unread, instanceDir) != "" {
 		return err
 	}
 	if len(removalpass.OwedWakeItems(workspaceRoot, instanceDir)) > 0 {
+		return err
+	}
+	if removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir) != "" {
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))
@@ -113,7 +118,9 @@ func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) (
 // recheckReset is what an unforced reset reads again after the flip to
 // removing and before its first removal: the worktrees it judged, whether a
 // session runs in the instance now, and whether a stopped one's process still
-// does.
+// does. A listed session without a session record isn't looked for again: the
+// preflight asked for one before every other reading (checkReset), and its
+// listing here would make what judgeReset read older.
 func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *removalpass.DestroyWorktrees) error {
 	if err := worktrees.Recheck(ctx); err != nil {
 		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
@@ -249,7 +256,7 @@ func forcedResetRecords(workspaceRoot, instanceDir string) error {
 // counts once Claude Code's listing shows it and the session's process has
 // exited. Whether or not one was listed as running, no Claude Code process may
 // be left of the instance's sessions (checkClaudeExited). The caller holds the
-// instance's lock.
+// instance's lock, and has asked for a listed session without a record.
 //
 // Any reading or stop that fails is an error, and the caller deletes nothing.
 // So is a running session that is the caller's own, since ending it would end
@@ -299,8 +306,8 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 // resumed under a new id is still placed by the id its mapping records.
 //
 // The records it can't read are left out: a forced reset has refused already
-// when one of them may name an instance no readable record does
-// (forcedResetRecords), and a caller running in the instance is in running.
+// when one of them may name the instance (forcedResetRecords), and a caller
+// running in the instance is in running.
 func resetCallerInside(workspaceRoot, instanceDir string, running []removalpass.RunningSession, place attribution.Attribution) (bool, error) {
 	if !place.Identified() {
 		return false, nil

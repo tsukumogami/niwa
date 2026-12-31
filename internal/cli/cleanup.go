@@ -633,7 +633,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 		state, err := workspace.LoadState(c.InstancePath)
 		plan.removalBegan = err == nil && state.EffectiveLifecycle() == workspace.LifecycleRemoving
 	}
+	// Asked before the readings below, which aren't all taken again before the
+	// removal: its listing can take a while, and they would be that much older.
+	unrecorded := removalpass.UnrecordedSessionWhy(ctx, c.WorkspaceRoot, c.InstancePath, c.SessionID)
 	others := readCleanupSharing(c)
+	others.unrecorded = unrecorded
 	listing, runningID := cleanupReadEntry(ctx, c, spec, others, &plan, b)
 	// Every removal below is of this one session, listed under runningID.
 	ctx = removalpass.WithContinuedRemovalSession(ctx, c.SessionID, runningID)
@@ -647,10 +651,12 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 
 // cleanupSharing is the workspace's session records, read once: the other
 // ones that name the instance, by its name or its stored path, or err when
-// they can't all be read or placed.
+// they can't all be read or placed. unrecorded is the reason a listed session
+// without a record keeps the instance, read before them.
 type cleanupSharing struct {
-	mappings []workspace.SessionMapping
-	err      error
+	mappings   []workspace.SessionMapping
+	err        error
+	unrecorded string
 }
 
 func readCleanupSharing(c sessionlist.Candidate) cleanupSharing {
@@ -683,14 +689,14 @@ func readCleanupSharing(c sessionlist.Candidate) cleanupSharing {
 	return s
 }
 
-// names reports whether a session record for session names the instance.
-func (s cleanupSharing) names(session string) bool {
-	for _, m := range s.mappings {
-		if m.SessionID == session {
-			return true
+// mapping is the session record for session that names the instance, or nil.
+func (s cleanupSharing) mapping(session string) *workspace.SessionMapping {
+	for i := range s.mappings {
+		if s.mappings[i].SessionID == session {
+			return &s.mappings[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // cleanupReadEntry reads the session's state the way its agent's declaration
@@ -753,7 +759,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		}
 		for _, s := range obs.Strays {
 			b.namesSession(s)
-			b.refuse(cleanupInstanceShared, "Claude Code lists %s working in instance %s; %s", otherSession(s.SessionID), c.InstanceName, b.strayWayOut(s.SessionID, s.ID, others.names(s.SessionID)))
+			b.refuse(cleanupInstanceShared, "Claude Code lists %s working in instance %s; %s", otherSession(s.SessionID), c.InstanceName, b.strayWayOut(s.SessionID, s.ID, others.mapping(s.SessionID)))
 		}
 		unremovable := true
 		switch {
@@ -849,6 +855,10 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
 	}
+	if why := others.unrecorded; why != "" {
+		b.refuse(retaskStateUnknown, "%s; %s", removal.ScrubEvidence(why, removalpass.UnitEvidenceMax), cleanupRunAgain)
+		return nil
+	}
 	ids := []string{c.SessionID}
 	now := time.Now()
 	for _, m := range others.mappings {
@@ -872,7 +882,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 						continue
 					}
 					if listing.lists(m.SessionID) {
-						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", &m))
 						continue
 					}
 				}
@@ -903,7 +913,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 			}
 			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, why)
 		default:
-			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", &m))
 		}
 	}
 	return ids

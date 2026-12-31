@@ -52,7 +52,8 @@ const (
 	// being able to answer.
 	CheckGate CheckName = "gate"
 	// CheckSession is a Claude Code session of the instance that is running,
-	// or a session listing that couldn't be read.
+	// one still listed that has no session record, or a session listing that
+	// couldn't be read.
 	CheckSession CheckName = "session"
 	// CheckForge is a branch whose work did not land (its pull request
 	// merged or closed without its commits reaching the default branch) or

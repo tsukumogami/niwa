@@ -332,6 +332,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		if err != nil {
 			return res, err
 		}
+		reportUnplaced(scope.Out, workspaceRoot)
 		ReportSparedInstances(scope.Out, unreadable)
 		// The stored mappings go first, on a share of the pass of their own,
 		// so the mapped units can't use all of it pass after pass and leave
@@ -404,6 +405,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		}
 		for _, u := range stopped {
 			if !markLooksValid(ledger, u.InstancePath, time.Now()) {
+				reportDamagedHere(scope.Out, workspaceRoot, u)
 				continue
 			}
 			targets = append(targets, PassUnit{ReapTarget: ReapTarget{
@@ -735,7 +737,8 @@ func reapTargetName(t ReapTarget) string {
 // Every other mapping that names the instance now, read from the store
 // again, has to be gone too, as selection required: a mapping written since
 // selection counts. A store that can't be read leaves the liveness
-// unreadable, and so does a record that can't be when none names the instance.
+// unreadable, and so does a damaged record that may be the instance's
+// (UnreadMayName), whatever the readable ones say.
 func RereadLiveness(workspaceRoot string, t ReapTarget, jobsDir string, at time.Time, grace *sessionlist.GraceWarning) (removal.Liveness, string) {
 	r := removal.ReadLiveness(context.Background(), sessionlist.LivenessEnv(jobsDir, at, grace),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)

@@ -168,7 +168,16 @@ if there are two:
   its ids holds a `pending_wake`, a `dropped_wake` or an `in_flight`. For a session you
   know only by the folder's name, look at every file whose name starts with it. A session
   can go on under a new id, so a file that holds one of the three and is named for an id
-  you can't place may be this session's too.
+  you can't place may be this session's too. That folder says nothing of a wake for a koto
+  wait: if the session has waited on koto, or you can't tell, leave the entry.
+
+One line of `niwa retire` says that a session Claude Code doesn't list also uses the
+instance, and when to clear its job entry. For that line, check the list above and then
+run `niwa retire` again right before you clear the entry. If it still says to clear it,
+it has found no wake that the session watcher owes there. It doesn't look for a wake for
+a koto wait ([what the check
+covers](ephemeral-session-instances.md#a-wake-niwa-still-owes)). For every other line that
+says to clear a job entry, the list above applies.
 
 Once an entry is cleared, niwa may take its session for deleted, and a later pass may
 then remove the folders it kept for it. Putting the entry back doesn't bring those back.
@@ -192,6 +201,29 @@ can't tell which one is meant: leave the entry then.
 Where you can't tell one of these, leave the entry. The passes niwa runs by itself then
 go on keeping the folders the entry is about. An entry that gives no id keeps every
 session's folders until it can be read or is cleared.
+
+### When `niwa retire` says that a session's work has to go on first
+
+niwa owes a session of the instance a wake, or can't tell whether it does, and the line
+names that session. Leave the instance and its sessions' job entries as they are. If the
+session is working, let it finish. Otherwise a person hands it its next prompt, and what
+Claude Code lists decides which command takes it:
+
+| Claude Code lists | Command |
+|---|---|
+| that session, stopped or idle, and no other in the instance | `niwa retask <session-id> <prompt>` |
+| not that session, and no other running in the instance | `niwa resume <session-id> <prompt>` |
+| that session and another one in the instance | neither, while the other is listed |
+| not that session, but another one running in the instance | neither, while the other runs |
+
+A command can still refuse for another reason: do what its message says then.
+Neither command reaches the session when both answer `no launch record names it`.
+
+Where neither works, the instance and the job entries still stay as they are. Opening
+the session in Claude Code itself may help, but that hasn't been tried. The last way is
+to give up the work: `niwa destroy --force <name>` removes the instance with any work in
+it that isn't pushed, so push that or copy it out first, and read [what it goes
+past](ephemeral-session-instances.md#a-wake-niwa-still-owes) before you run it.
 
 ## Retiring a held session
 
@@ -233,8 +265,6 @@ run `niwa retire` again once the work in it is really over.
   `niwa sessions` answer as they did before.
 - **Codex sessions.** They have no such process records, so only registered holds
   count for them.
-- **A damaged session record beside a readable one for the same instance.** niwa
-  goes by the readable one. tsukumogami/niwa#1918 tracks this.
 
 A process takes no lock of niwa's, so a program that opens a session in the
 instant after the last question isn't seen.
