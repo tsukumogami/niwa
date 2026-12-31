@@ -745,8 +745,8 @@ func TestLineDirWritesOutOfTime(t *testing.T) {
 	}
 }
 
-// When the second reading is slow, the line is refused. When it panics it adds
-// nothing and the first answer stands, a refusal and a pass alike.
+// When the second reading is slow or panics, the line is refused, and a refusal
+// the first reading gave stands. A line with nothing to judge isn't refused.
 func TestLineDirWritesGivesUp(t *testing.T) {
 	env, inst := lineDirectoryFixture(t)
 	t.Cleanup(func() { lineDirsStarted = nil })
@@ -779,12 +779,21 @@ func TestLineDirWritesGivesUp(t *testing.T) {
 		close(release)
 		<-ended
 		lineDirsStarted = func() { panic("planted") }
-		if got := LineDirWrites(cmd, o, r, ws, env, time.Minute); got != nil {
-			t.Errorf("%q: %v found by a reading that panicked", cmd, got)
+		if got := LineDirWrites(cmd, o, r, ws, env, time.Minute); len(got) != 1 || got[0].Reason != ReasonLineFailed {
+			t.Errorf("%q: %v after a panic, want the refusal for one", cmd, got)
 		}
 		first, both := decideLineDirs(t, cmd, "/bin/bash", inst, env, b)
-		if both.Verdict != first.Verdict || both.Rule != first.Rule || both.Reason != first.Reason {
-			t.Errorf("%q: %q (%s) after a panic, want %q (%s)", cmd, both.Verdict, both.Rule, first.Verdict, first.Rule)
+		want := first.Reason
+		if cmd == missed {
+			want = reasonLineFailed
+		}
+		if both.Verdict != VerdictDeny || both.Reason != want {
+			t.Errorf("%q: %q (%s) after a panic, want a refusal (%s)", cmd, both.Verdict, both.Reason, want)
+		}
+	}
+	for _, cmd := range []string{"cp q x/z.txt", "f() { ls; }; f", `f() { cp q /tmp/z.txt; }; f`} {
+		if _, v := decideLineDirs(t, cmd, "/bin/bash", inst, env, b); v.Verdict != VerdictNone {
+			t.Errorf("%q: %q (%s) with nothing to judge, want none", cmd, v.Verdict, v.Reason)
 		}
 	}
 	// Work told to stop judges nothing more.
