@@ -273,9 +273,15 @@ func sessionWorkspaceRoot(verb, flag string, wsSet bool, wsValue string) (string
 		return "", fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return "", enginebase.Refuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace or pass --%s", verb, flag)
+		return "", refuseOutsideWorkspace(verb, flag)
 	}
 	return class.WorkspaceRoot, nil
+}
+
+// refuseOutsideWorkspace refuses a session command run without its --workspace
+// flag, named flag, from a working directory outside any workspace.
+func refuseOutsideWorkspace(verb, flag string) error {
+	return enginebase.Refuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace or pass --%s", verb, flag)
 }
 
 // resolveWorkspaceFlag turns a --workspace value into the canonical root of a

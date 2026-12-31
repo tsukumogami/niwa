@@ -81,8 +81,8 @@ const ReasonPersonTurnRequired = "person-turn-required"
 const ReasonPersonSet = "person-set"
 
 // The reasons the host-wide listings and the folder check give. Retask,
-// resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
-// working directory.
+// resume, stop, cleanup, sessions and dispatch give ReasonNotInWorkspace too,
+// and sessions ReasonMidRefresh, for the working directory.
 const (
 	ReasonGlobalConfigUnreadable = "global-config-unreadable"
 	ReasonGlobalConfigInvalid    = "global-config-invalid"

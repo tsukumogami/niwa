@@ -296,8 +296,8 @@ with, and with no login item the defaults: ~/.claude, ~/.config and
 With none recorded and no login item, a niwa command run with
 CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME or XDG_STATE_HOME set to another folder
 starts no watcher and leaves an older one running. niwa dispatch, niwa resume
-and the niwa observe commands say so each time, any other command once for the
-account.
+and the niwa observe commands say so each time, any other command that checks
+the watcher once for the account.
 Only the commands that settle the folders start or replace one there: niwa
 observe folders set and niwa observe at-login on record that shell's folders
 first, and niwa observe folders clear goes by the defaults.
@@ -467,11 +467,11 @@ func renewWatcher(home string) (string, error) {
 	}
 	installed, v := bareVersion(installedNiwaVersion()), runningWatcherVersion(home, c.PID)
 	if v.Version == "" {
-		return left("its niwa version can't be told; stop it (kill %d) to have the next niwa command start one with these folders", c.PID)
+		return left("its niwa version can't be told; stop it (kill %d) and run niwa observe ensure to start one with these folders", c.PID)
 	}
 	running, released := parseRelease(v.Version)
 	if this, ok := parseRelease(installed); bareVersion(v.Version) != installed && (!released || !ok || !olderRelease(running, this)) {
-		return left("it is niwa %s and this is niwa %s; run this with that niwa, or stop the watcher (kill %d) to have the next niwa command start one", bareVersion(v.Version), installed, c.PID)
+		return left("it is niwa %s and this is niwa %s; run this with that niwa, or stop the watcher (kill %d) and run niwa observe ensure to start one", bareVersion(v.Version), installed, c.PID)
 	}
 	if why := replacementBlock(home, c.PID, v); why != "" {
 		return left("it is niwa %s, %s", bareVersion(v.Version), why)

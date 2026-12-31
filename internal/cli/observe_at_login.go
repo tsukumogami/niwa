@@ -130,10 +130,10 @@ var observeAtLoginCmd = &cobra.Command{
 	Long: `Install, remove and show a login item that starts the session watcher.
 
 Without one, a watcher a restart ended comes back with the next niwa command
-anyone runs. The login item runs niwa observe ensure once at login, so it
-comes back without one. It is off until you turn it on. A host with a
-niwa watch schedule gets its watcher back at the schedule's first pass
-already.
+that checks for it, as most do and niwa sessions doesn't. The login item
+runs niwa observe ensure once at login, so it comes back without one. It is
+off until you turn it on. A host with a niwa watch schedule gets its watcher
+back at the schedule's first pass already.
 
 The login item arms nothing: a watcher it started acts only on a host a
 person armed (niwa observe arm).`,

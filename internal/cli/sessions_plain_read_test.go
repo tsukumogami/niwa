@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -124,6 +126,52 @@ func TestSessionsStartsAndStopsNoWatcherAndChangesNoFile(t *testing.T) {
 			if list.code != 0 || !strings.HasPrefix(list.stderr, host.says) || !slices.Equal(list.watcher, host.does) {
 				t.Errorf("niwa list: exit %d, did %v to the watcher, stderr %q; want exit 0, %v and a line starting %q",
 					list.code, list.watcher, list.stderr, host.does, host.says)
+			}
+		})
+	}
+}
+
+// Asked for one session from a workspace left mid-refresh, niwa sessions says so
+// and leaves it as it is: the configuration isn't put back, no lock is taken
+// and no file changes, at the root, below it and inside an instance.
+func TestSessionsLeavesAWorkspaceLeftMidRefreshAsItIs(t *testing.T) {
+	for name, set := range map[string]func(t *testing.T, root string){
+		"no configuration folder": func(t *testing.T, root string) {
+			configDir := filepath.Join(root, config.ConfigDir)
+			if err := os.Rename(configDir, configDir+config.PrevSuffix); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a configuration folder with a state file only": setConfigAside,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := plainReadHost(t)
+			watchOneSession(t, h)
+			below := filepath.Join(h.root, "notes")
+			instance := filepath.Join(h.root, "inst-mode")
+			if err := os.MkdirAll(below, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(instance, ".niwa", "instance.json"), "{}")
+			set(t, h.root)
+			before := treeWithChangeTimes(t, h.home, h.root)
+			for _, cwd := range []string{h.root, below, instance} {
+				for _, args := range [][]string{
+					{"sessions", modeTestSession, "--json"},
+					{"sessions", modeTestSession, "--last-message", "--json"},
+				} {
+					line := "niwa " + strings.Join(args, " ") + " in " + cwd
+					run := runNiwaCommand(t, h.home, cwd, "", args...)
+					if doc := decodeRefusal(t, []byte(run.stdout)); run.code != 1 || doc.Reason != clidoc.ReasonMidRefresh {
+						t.Errorf("%s: exit %d, reason %q, want 1 and %q\nstderr: %s", line, run.code, doc.Reason, clidoc.ReasonMidRefresh, run.stderr)
+					}
+					if len(run.watcher) != 0 {
+						t.Errorf("%s did %v to the session watcher", line, run.watcher)
+					}
+					if changed := diffSnapshots(before, treeWithChangeTimes(t, h.home, h.root)); len(changed) != 0 {
+						t.Fatalf("%s changes files:\n%s", line, strings.Join(changed, "\n"))
+					}
+				}
 			}
 		})
 	}

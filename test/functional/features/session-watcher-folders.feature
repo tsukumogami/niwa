@@ -1,5 +1,5 @@
 Feature: the session watcher's folders never come from the command that starts it
-  One session watcher serves the account, and any niwa command may start or
+  One session watcher serves the account, and most niwa commands may start or
   replace it. A program that runs niwa with folders of its own and the
   account's HOME leaves the account's watcher as it is, and says once what a
   person would run if those folders are where the account really keeps them.

@@ -188,7 +188,10 @@ with `not-in-workspace`, the word `niwa workspace check` gives for such a
 folder, and the human line says to run the command from within a workspace or
 pass `--workspace`. Finding the workspace from the working directory works
 the way other niwa commands find it, so a workspace left mid-refresh has its
-configuration restored first, with a line on standard error saying so.
+configuration restored first, with a line on standard error saying so. `niwa
+sessions` only looks: it leaves such a workspace as it is and refuses with
+`mid-refresh`. A command that restores it, such as `niwa list` run from the same
+folder, puts the configuration back.
 
 ## Versioning
 
@@ -1272,9 +1275,10 @@ problems always gets the same word:
    read. niwa checks those limits before the syntax, so a file past one can get
    this word without being valid TOML.
 
-The check writes nothing, takes no lock and repairs nothing. It reads the
-configuration and validates it in memory, so it resolves no secret reference
-and makes no network call.
+The check itself writes nothing, takes no lock and repairs nothing. Before it
+runs, niwa checks that the session watcher is up, and may start or replace it.
+It reads the configuration and validates it in memory, so it resolves no secret
+reference and makes no network call.
 
 ### niwa.create.progress/v1
 
@@ -2934,9 +2938,9 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse, or it is past niwa's limits on size and nesting |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
-| `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
+| `mid-refresh` | workspace check, sessions | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path, kept clear | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, sessions, dispatch, workspace retry, instance state-path, kept clear | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check, authority change | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks, or it is past niwa's limits on size and nesting |

@@ -181,7 +181,7 @@ const (
 // watcherUnknownLine is the line for a running watcher whose version
 // couldn't be learned (its program gone, or not a niwa that answers
 // --version).
-const watcherUnknownLine = "niwa: the session watcher's niwa version can't be told (%s) and niwa %s is installed, so it's left running; stop it (kill %d) to have the next niwa command start one from niwa %s"
+const watcherUnknownLine = "niwa: the session watcher's niwa version can't be told (%s) and niwa %s is installed, so it's left running; stop it (kill %d) and run niwa observe ensure to start one from niwa %s"
 
 // replaceOldWatcher replaces the running watcher pid when it is older than
 // this niwa and nothing above forbids it. The outcome's note is the one line

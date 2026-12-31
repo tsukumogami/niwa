@@ -111,7 +111,9 @@ With a target, it shows the facts of that one session instead: the mode niwa
 recorded for it (interactive or auto), who set it and how, its wait (the hold
 niwa wait set records) and the last activity niwa read as a person's. The
 target names a session in the workspace --workspace names, or the working
-directory's, the way niwa stop takes one. Only a session niwa dispatch started
+directory's, the way niwa stop takes one. A workspace left partway through a
+configuration refresh isn't restored: the working directory's is refused with
+mid-refresh. Only a session niwa dispatch started
 or a review niwa watch staged has facts; any other is refused with
 not-dispatched.
 
