@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -46,9 +47,10 @@ func newProtectCmd() *cobra.Command {
 command removes an instance on the list, or the sessions, job entries and
 records that belong to it, whatever flags it's given and whoever runs it.
 
-Three things in it still go: idle build trees, a worktree that niwa worktree
-destroy names or whose agent session has ended, and records of launches that
-never finished, once another session starts there.
+Four things in it still go: idle build trees, a worktree that niwa worktree
+destroy names or whose agent session has ended, records of launches that never
+finished, once another session starts there, and a session that is started in it
+while niwa retask or niwa resume wakes it.
 
 Anyone who can run niwa in the workspace may protect an instance. The entry
 holds who did it, when and why, and niwa list shows it. niwa unprotect takes it
@@ -360,8 +362,9 @@ func unprotectCallerRefusal(name string, place attribution.Attribution) error {
 
 // unprotectEntryRefusal is the refusal for a caller that may not take e off, or
 // nil when it may. dirs are the instances e stands for: taking it off leaves none
-// of them protected by it, so the caller needs the right to each. name is the one
-// that was asked for.
+// of them protected by it, so the caller needs the right to each. The sessions
+// recorded under e's own names count too, since they stay under the earlier name
+// when the folder was renamed. name is the one that was asked for.
 func unprotectEntryRefusal(root, name string, dirs []string, e protect.Entry, place attribution.Attribution) error {
 	switch {
 	case place.IsPerson():
@@ -375,6 +378,17 @@ func unprotectEntryRefusal(root, name string, dirs []string, e protect.Entry, pl
 	if file, why := damagedSessionRecord(root); why != nil {
 		return destroyRefuse(clidoc.ReasonStateUnknown, "cannot unprotect %s: the entry for %s was made by %s, and niwa can't tell whether another session has the instance, since the session record %s can't be read (%v); the session that made the entry can take it off all the same; %s; nothing was unprotected",
 			name, e.Instance, protectedBy(e), file, why, personRuns("unprotect "+name))
+	}
+	for _, own := range []string{e.Instance, e.Name} {
+		dir := filepath.Join(root, own)
+		if own == "" || slices.Contains(dirs, dir) {
+			continue
+		}
+		// A name nothing records asks for no right. One whose records can't be
+		// read is instanceCallerRefusal's to refuse.
+		if sessions, err := destroyInstanceSessions(root, dir); err != nil || len(sessions) > 0 {
+			dirs = append(dirs, dir)
+		}
 	}
 	for _, dir := range dirs {
 		if err := instanceCallerRefusal(verbUnprotect, root, dir, place); err != nil {

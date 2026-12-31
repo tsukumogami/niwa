@@ -127,6 +127,102 @@ func TestReset_RefusesANameThatIsAnotherFolder(t *testing.T) {
 	}
 }
 
+// Something can come to the target while reset removes the instance. By then the
+// old folder is gone, so reset says that, and leaves alone what is there.
+func TestReset_DoesNotBuildOverWhatCameMeanwhile(t *testing.T) {
+	for _, name := range []string{"alpha", "earlier"} {
+		root, inst, _ := resetCheckInstance(t, nil)
+		setStateName(t, inst, name)
+		resetForce = true
+		target := filepath.Join(root, name)
+		resetBetweenDestroyAndCreate = func(string) error {
+			writeTestFile(t, filepath.Join(target, "notes.txt"), "mine\n")
+			return nil
+		}
+		cmd := &cobra.Command{}
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetContext(t.Context())
+		err := runReset(cmd, []string{name})
+		if err == nil {
+			t.Fatalf("%s: reset built over what was there", name)
+		}
+		for _, want := range []string{inst + " was removed", "not made again", target} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the message lacks %q: %v", name, want, err)
+			}
+		}
+		left, err := os.ReadDir(target)
+		if err != nil || len(left) != 1 || left[0].Name() != "notes.txt" {
+			t.Errorf("%s: the folder that was there: %v, %v", name, left, err)
+		}
+	}
+}
+
+// After a rename, the sessions recorded under the instance's earlier name still
+// count: an agent needs the right to those too. A name nothing records asks for
+// nothing.
+func TestUnprotect_CountsTheSessionsUnderTheEntrysOwnNames(t *testing.T) {
+	for _, tc := range []struct {
+		inst    string
+		allowed bool
+	}{{destroySibInst, false}, {destroyOwnInst, true}, {destroyBareInst, true}} {
+		t.Run(tc.inst, func(t *testing.T) {
+			lockTestHome(t)
+			root, _ := destroyCallerFixture(t)
+			createdApart(t, root, destroyOwnInst, destroySibInst, destroyReapInst, destroyBareInst)
+			mustProtect(t, agentPlace(protectMaker), tc.inst)
+			setStateName(t, renameInstance(t, root, tc.inst, "w-renamed"), "w-renamed")
+			if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+				SessionID: "e4e4e4e4-0000-4000-8000-000000000004", InstanceName: "w-renamed", InstancePath: filepath.Join(root, "w-renamed"),
+				Agent: "claude", Ephemeral: true, Origin: workspace.MappingOriginDispatch, DispatchID: destroyOwnDispatch,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := protectAs(t, destroyManagerA, "unprotect", "w-renamed", "--reason", "done")
+			if tc.allowed {
+				if err != nil {
+					t.Errorf("refused: %v, %q", err, out)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("an agent took off the entry of an instance another manager's session has")
+			}
+			if got, _ := refusalReasonAndDetail(err); got != clidoc.ReasonWord(clidoc.ReasonSessionContext) {
+				t.Errorf("reason %q: %v", got, err)
+			}
+			if got := protectedNames(root); len(got) != 1 {
+				t.Errorf("entries = %v", got)
+			}
+		})
+	}
+}
+
+// The list knows an instance by its name also when no folder is there, so the file
+// its session was launched with stays then too.
+func TestRemoveLaunchSettings_AsksTheListWithoutTheFolder(t *testing.T) {
+	f := setupDecide(t)
+	name := filepath.Base(f.inst)
+	mustProtect(t, suitePerson, name)
+	settings := launchSettingsOf(t, f.inst)
+	writeTestFile(t, settings, "{}")
+	if err := os.Rename(f.inst, filepath.Join(t.TempDir(), "elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	removeLaunchSettings(f.inst)
+	if _, err := os.Lstat(settings); err != nil {
+		t.Errorf("while protected: %v", err)
+	}
+	if out, err := protectAs(t, suitePerson, "unprotect", name, "--reason", "done"); err != nil {
+		t.Fatalf("unprotect: %v, %q", err, out)
+	}
+	removeLaunchSettings(f.inst)
+	if _, err := os.Lstat(settings); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("once it's off the list: %v", err)
+	}
+}
+
 // A session record niwa can't read may be another session's claim to the
 // instance. It stops an agent from taking off an entry another session made. The
 // maker and a person take it off all the same.

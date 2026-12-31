@@ -48,6 +48,12 @@ func TestSweepsKeepTheRecordsOfAProtectedInstance(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(workspace.SessionsDir(f.root), heldSession+".json"),
 				[]byte(`{"session_id":"`+heldSession+`","instance_name":"`+filepath.Base(f.instance)+`"}`), 0o644))
 		}, readRunningMode},
+		"running mode, mapping without a session id": {func(t *testing.T, f *heldFixture) {
+			writeOldRunningMode(t, f, long)
+			must(t, os.MkdirAll(workspace.SessionsDir(f.root), 0o755))
+			must(t, os.WriteFile(filepath.Join(workspace.SessionsDir(f.root), heldSession+".json"),
+				[]byte(`{"instance_name":"`+filepath.Base(f.instance)+`","instance_path":"`+f.instance+`"}`), 0o644))
+		}, readRunningMode},
 		"running mode, unreadable mapping of no known session": {func(t *testing.T, f *heldFixture) {
 			writeOldRunningMode(t, f, long)
 			must(t, os.MkdirAll(workspace.SessionsDir(f.root), 0o755))

@@ -2473,10 +2473,11 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) (map
 //
 // When a file was there and its instance still is, a line says that niwa
 // won't start a session in it again: an open and a wake refuse without it.
-// A protected instance keeps its file.
+// A protected instance keeps its file, also when its folder isn't there: the list
+// knows it by its name too.
 func removeLaunchSettings(instancePath string) {
 	root, name := filepath.Dir(instancePath), filepath.Base(instancePath)
-	if _, err := os.Lstat(instancePath); err == nil && workspace.CheckProtected(root, instancePath) != nil {
+	if workspace.CheckProtected(root, instancePath) != nil {
 		return
 	}
 	home, err := reviewHomeDir()

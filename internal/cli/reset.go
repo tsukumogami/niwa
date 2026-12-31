@@ -48,6 +48,20 @@ func resetNameRefusal(dir, name string) error {
 	return fmt.Errorf("cannot reset %s: its state has the name %q, and reset would make the instance again as %s, which is another folder; run niwa apply in %s first, which writes the folder's own name into the state; nothing was reset", dir, name, target, dir)
 }
 
+// resetTargetTaken is resetNameRefusal's last look, once the instance at dir is
+// gone: something can have come to target, where reset makes it again, meanwhile.
+func resetTargetTaken(dir, target string) error {
+	_, err := os.Lstat(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	why := "something is there now"
+	if err != nil {
+		why = fmt.Sprintf("niwa can't tell whether something is there (%v)", err)
+	}
+	return fmt.Errorf("the instance %s was removed, but it was not made again: reset would make it as %s, and %s, which stays as it is; run niwa create for a new instance", dir, target, why)
+}
+
 var resetCmd = &cobra.Command{
 	Use:         "reset [instance]",
 	Annotations: map[string]string{applyPipelineAnnotation: "true"},
@@ -374,6 +388,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// that came back weaker than the workspace asked for would be the more
 	// surprising outcome.
 	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
+	if err := resetTargetTaken(instanceDir, filepath.Join(workspaceRoot, state.InstanceName)); err != nil {
+		return err
+	}
 	instancePath, err := applier.Create(cmd.Context(), cfg, configDir, workspaceRoot, state.InstanceName)
 	if err != nil {
 		return fmt.Errorf("recreating instance: %w", err)

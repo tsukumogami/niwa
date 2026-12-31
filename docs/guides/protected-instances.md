@@ -74,6 +74,11 @@ What follows from the table:
   `unattended_person_commands` lets it run a person's other commands.
 - An entry can match more than one instance, after a folder was copied for
   example. An agent then needs the right to each of them.
+- After a folder was renamed, the sessions recorded under the names in the entry
+  still count for an agent.
+- A person's `unprotect` takes off every entry that matches the instance. When the
+  folder was copied from another instance, that can include the other one's entry.
+  The output names each entry it took off.
 
 The name can also be that of an entry that matches no instance any more. The file
 keeps the newest 100 withdrawals, with who took the entry off, when and why.
@@ -120,9 +125,11 @@ that is gone, it also gives the `niwa unprotect` command that takes the entry of
 
 `niwa reset` makes an instance again under the name in its state. When you renamed
 the folder and another folder has that name now, protected or not, reset refuses
-before it removes anything, and names both.
+before it removes anything, and names both. If something comes to that place while
+reset is removing the instance, reset doesn't build over it. It says that the
+instance was removed but not made again, and what is in the way.
 
-Three things go on as before:
+Five things go on as before:
 
 - **Build trees.** Idle build trees in a protected instance are still trimmed
   (`[session.removal] trim`). The list keeps the instance, not its build output.
@@ -131,6 +138,11 @@ Three things go on as before:
   the worktree. The automatic sweep of old worktrees leaves them alone.
 - **Records of launches that never finished.** Starting a session in an instance
   replaces the records of earlier launches there that never finished.
+- **A session started during a wake.** A session started in an instance while
+  `niwa retask` or `niwa resume` wakes it can be taken back, in a protected instance
+  too.
+- **Holds.** `niwa wait clear` and `niwa hold end` still lift a hold in a protected
+  instance. The list keeps the instance all the same.
 
 A refusal says who protected the instance, when and why, and whom to ask. In
 `--json` output its reason is `protected`; see
