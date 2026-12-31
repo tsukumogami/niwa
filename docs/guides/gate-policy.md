@@ -1765,11 +1765,18 @@ themselves. Both are counted apart from the 300,000 above; the 2 seconds are
 shared with it. A larger folder is refused, and so is one the gate can't
 read. A line whose loops name more than 256 folders for these commands, or
 that names more files than the gate can check in that time, is refused too:
-name fewer in each command. No role lifts any of this. For `git clean`, name the files or folders to remove;
-for `git stash`, use `-u`, or commit. In a function body, or after a call to
-one or a sourced file, the folders looked at are the one the line starts in
-and those its own `cd`s lead to. A folder or path known only at run time (`cd
-"$(mktemp -d)" && git clean -fdx`) isn't looked at.
+name fewer in each command. When the gate fails while it reads which folders
+these commands cover, it refuses the line as not checked in three cases: the
+reading had come to one of these commands or to a loop's limit, the words of
+one of the line's commands show one, or the line names git and `clean` or
+`stash` in a loop, a function or another form that isn't a plain command. git
+counts in upper or lower case, and under another name of the same file, also
+behind a program such as `env`. Run the line again, and split it if it's
+refused again. No role lifts any of this. For `git clean`, name the files or
+folders to remove; for `git stash`, use `-u`, or commit. In a function body, or
+after a call to one or a sourced file, the folders looked at are the one the
+line starts in and those its own `cd`s lead to. A folder or path known only at
+run time (`cd "$(mktemp -d)" && git clean -fdx`) isn't looked at.
 
 A target that starts with an unquoted `~` or `~name` is expanded the way the
 shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
@@ -2199,7 +2206,12 @@ here-document or assignment and no redirect to a file other than `/dev/null`. A
 folder counts here by its name on the line, so `"$D/.niwa/$N"` is refused too,
 and a checkout under `.niwa/worktrees` doesn't count. The reason says to name
 each file in full, or to run the part that touches the folder as a command of
-its own. Every other line keeps the answer it had.
+its own. Every other line keeps the answer it had. When the check itself fails,
+a line that may have a name known only at run time is refused too, wherever it
+writes: one with a variable, a substitution or a pattern, or with a program that
+fills in names, such as `xargs`, unless it's plainly read-only. That says nothing
+about the files themselves, and no role lifts it. Run the line again; if it's
+refused again, split it into several commands.
 
 In a function body, after a call to a function, and after a `cd` to a
 directory known only at run time (`cd "$dir"`), the gate can't tell which
@@ -2245,9 +2257,10 @@ than 256 moves, 64 directories to judge from or 2,048 judgments can have each
 relative write of this kind refused; a full path on it is checked as usual.
 For a line or a pattern past those bounds the reason says there are too many
 directories or entries to check. This second reading has a short time limit;
-when it runs out before every such write is checked, the line is refused. That
-says nothing about the files themselves, and no role lifts it. Run the line
-again; if it's refused again, split it into several commands or write full paths.
+when it runs out, or the gate itself fails, before every such write is checked,
+the line is refused. That says nothing about the files themselves, and no role
+lifts it. Run the line again; if it's refused again, split it into several
+commands or write full paths.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any

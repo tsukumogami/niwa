@@ -43,9 +43,9 @@ var lineDirsStarted, lineDirsFound func()
 //
 // The operations are only ever added to the line's others, so the verdict
 // with them is never less strict than the one without. When the targets aren't
-// all judged within limit, one gate-write stands for them (ReasonLineTime).
-// When they are and only plainAllows isn't done, or panics, what was found
-// stands. When the judging itself panics, nothing is added.
+// all judged within limit, one gate-write stands for them (ReasonLineTime), and
+// one does when judging them panics (ReasonLineFailed). When they are judged
+// and only plainAllows isn't done, or panics, what was found stands.
 func LineDirWrites(text string, opts shellops.Options, res shellops.Result, ws []shellops.WriteTarget, env PathEnv, limit time.Duration) []shellops.Operation {
 	if !slices.ContainsFunc(ws, openTarget) {
 		return nil
@@ -61,7 +61,9 @@ func LineDirWrites(text string, opts shellops.Options, res shellops.Result, ws [
 	go func() {
 		var ops []shellops.Operation
 		defer func() {
-			_ = recover()
+			if recover() != nil && judged.Load() == nil {
+				ops = []shellops.Operation{{Kind: shellops.GateWrite, Reason: ReasonLineFailed}}
+			}
 			done <- ops
 		}()
 		if lineDirsStarted != nil {

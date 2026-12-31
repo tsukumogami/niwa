@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -22,16 +23,16 @@ var unknownNamesStarted func()
 // see what it names.
 //
 // As with LineDirWrites, the operations are only ever added to the line's
-// others. When the work isn't done within limit, panics or gives up, what is
-// added is unreadNames' answer, from the text and res, what ClassifyLine read
-// from text and opts.
+// others. When the work isn't done within limit or gives up, what is added is
+// unreadNames' answer, from the text and res, what ClassifyLine read from text
+// and opts. When it panics, that is failedNames' answer.
 func UnknownNameWrites(text string, opts shellops.Options, res shellops.Result, env PathEnv, limit time.Duration) []shellops.Operation {
 	if limit <= 0 {
 		return unreadNames(text, opts.Cwd, res)
 	}
 	type answer struct {
-		ops  []shellops.Operation
-		read bool
+		ops          []shellops.Operation
+		read, failed bool
 	}
 	done := make(chan answer, 1)
 	var stop atomic.Bool
@@ -40,15 +41,18 @@ func UnknownNameWrites(text string, opts shellops.Options, res shellops.Result, 
 		var a answer
 		defer func() {
 			if recover() != nil {
-				a = answer{}
+				a = answer{failed: true}
 			}
 			done <- a
 		}()
 		if unknownNamesStarted != nil {
 			unknownNamesStarted()
 		}
-		if u := shellops.ClassifyUnknown(text, opts); !gaveUp(u, res) {
-			a = answer{judgeUnknownNames(u, env), true}
+		switch u := shellops.ClassifyUnknown(text, opts); {
+		case shellops.Unread(u) && !shellops.Unread(res):
+			a.failed = true
+		case !gaveUp(u, res):
+			a = answer{ops: judgeUnknownNames(u, env), read: true}
 		}
 	}()
 	timer := time.NewTimer(limit)
@@ -58,10 +62,36 @@ func UnknownNameWrites(text string, opts shellops.Options, res shellops.Result, 
 		if a.read {
 			return a.ops
 		}
+		if a.failed {
+			return failedNames(text, opts.Cwd, res)
+		}
 	case <-timer.C:
 		stop.Store(true) // the work ends at its next step
 	}
 	return unreadNames(text, opts.Cwd, res)
+}
+
+// unknownParts matches what can give a line a part known only at run time: an
+// expansion, a pattern or a brace in a word, or a program that fills in names
+// it reads. The brace that opens a function's body has a space behind it.
+var unknownParts = regexp.MustCompile("(?i)[$`*?\\[]|\\{\\S|,\\S*\\}|xargs|parallel|\\bfd(find)?\\b")
+
+// unquoted takes out of a text what parts a word without being in it: a
+// backslash with the end of its line, quotes and other backslashes.
+var unquoted = strings.NewReplacer("\\\n", "", `"`, "", `'`, "", `\`, "")
+
+// failedNames is UnknownNameWrites' answer when its work panics: that of
+// unreadNames, or else one gate-write for a line that may have a part known
+// only at run time (unknownParts) and isn't plainly read-only. Any other line
+// has no such name to judge.
+func failedNames(text, cwd string, res shellops.Result) []shellops.Operation {
+	if ops := unreadNames(text, cwd, res); len(ops) > 0 {
+		return ops
+	}
+	if !unknownParts.MatchString(unquoted.Replace(text)) || plainRead(text, res) {
+		return nil
+	}
+	return []shellops.Operation{{Kind: shellops.GateWrite, Reason: ReasonLineFailed}}
 }
 
 // gaveUp reports whether u, ClassifyUnknown's reading, stopped at a limit or a
