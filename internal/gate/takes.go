@@ -34,7 +34,9 @@ var maxTakeEntries = 100_000
 // looked at: the gate can't see what it reaches.
 //
 // When reading the commands panics and nothing else is found, one gate-write
-// stands for them (ReasonLineFailed), on a line that may have one (mayHoldTake).
+// stands for them (ReasonLineFailed), where that reading had come to one or to
+// a loop's limit (seen), or the line may have one by its first reading
+// (mayHoldTake).
 func TakeWrites(text string, opts shellops.Options, res shellops.Result, env PathEnv, limit time.Duration) (out []shellops.Operation) {
 	if !mayTake(text, res) {
 		return nil

@@ -46,7 +46,8 @@ const takeInItem = "i"
 // items and a call's words, and nothing else of that reading is returned. over
 // says a limit ended the reading, or that of a loop, on a line with such a
 // command: some may be missing. unread is Unread of the reading: then none is
-// returned, and over says whether the reading came to such a command.
+// returned, and over says that the reading came to such a command, or that a
+// limit ended its reading of a loop, whether or not the line has one.
 func ClassifyTakes(cmd string, opts Options) (takes []Take, over, unread bool) {
 	opts.takes = &takesPass{}
 	res := Classify(cmd, opts)
