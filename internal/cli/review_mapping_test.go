@@ -395,3 +395,23 @@ func TestSessionsList_AReviewWithAWatchMappingListsOnce(t *testing.T) {
 		t.Fatalf("reviews = %d, others = %d; want the review once and nothing else", len(reviews), len(others))
 	}
 }
+
+// The session record of a review whose instance is missing stays while the
+// instance is on the list.
+func TestSyncReviewMappings_KeepsAProtectedOrphan(t *testing.T) {
+	lockTestHome(t)
+	root := t.TempDir()
+	const orphan = "6f6f6f6f-1111-4222-8333-444444444444"
+	gone := filepath.Join(root, "test-ws+watch-gone-0a1b2c3d")
+	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{SessionID: orphan, InstancePath: gone, Origin: workspace.MappingOriginWatch}); err != nil {
+		t.Fatal(err)
+	}
+	jobsDir := scratchJobsDir(t)
+	makeSessionsDir(t, jobsDir)
+	putOnList(t, root, gone)
+	var out bytes.Buffer
+	syncReviewMappings(&out, root, jobsDir)
+	if _, err := workspace.ReadSessionMapping(root, orphan); err != nil || !strings.Contains(out.String(), protectReasonText) {
+		t.Errorf("the record: %v\n%s", err, &out)
+	}
+}

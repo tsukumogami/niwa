@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/provision"
@@ -233,54 +234,74 @@ func (s *documentSource) recordLive(handle string) bool {
 // removed with its instance, and the entry goes back to pending; no record
 // at all sends it back to pending.
 func (s *documentSource) settleLaunching() error {
-	changed := false
+	keys := s.state.LaunchingDocuments()
 	var gate *removalpass.RemovalGate
-	for _, key := range s.state.LaunchingDocuments() {
-		e := s.state.Documents[key]
-		changed = true
-		rec, err := watch.LoadStagedRecord(s.root, e.Handle)
-		if err != nil {
-			e.State = watch.DocPending
-			continue
+	for _, key := range keys {
+		if err := s.settleEntry(s.state.Documents[key], &gate); err != nil {
+			return err
 		}
-		if rec.Launched || removalpass.InstanceHasLiveJob(s.jobsDir, rec.InstancePath) {
-			if !rec.Launched {
-				rec.Launched = true
-				if err := saveStagedRecordFunc(s.root, rec); err != nil {
-					return err
-				}
-			}
-			e.State = watch.DocStaged
-			continue
-		}
-		// The instance is one an earlier pass made and no session started in,
-		// so its removal is niwa's own judgment: it goes through the same
-		// gated discard a dead staged review does. When the instance stays,
-		// whether the workspace's pre-removal command refused, the removal
-		// rule kept it or its destroy failed, the record stays and so does
-		// the entry, and the next pass asks again.
-		if gate == nil {
-			gate = removalpass.NewRemovalGate(s.root, removeStepWatchDiscard, s.out)
-		}
-		discardStagedRecord(s.out, s.root, e.Handle, rec, "its staging was cut short before the session launched", gate)
-		if _, err := watch.LoadStagedRecord(s.root, e.Handle); err == nil {
-			continue
-		}
-		// No session ever ran in the store, so it goes with the record. Only
-		// the store niwa would name for this handle is removed, never a path
-		// the record merely claims.
-		if rec.KotoRoot != "" {
-			if home, err := os.UserHomeDir(); err == nil {
-				if store, err := watch.NewKotoStore(home, s.root, watch.DeveloperKotoHome(os.Getenv, home), e.Handle); err == nil && store.Dir() == rec.KotoRoot {
-					_ = store.Remove()
-				}
-			}
-		}
-		e.State = watch.DocPending
 	}
-	if changed {
+	if len(keys) > 0 {
 		return watch.SaveDocState(s.root, s.state)
 	}
+	return nil
+}
+
+// settleEntry is settleLaunching for one entry. It holds the instance's lock
+// from before the look for a session until the record, the instance and the
+// store are gone, so what it saw can't change under it. A lock it can't get
+// leaves the entry launching, as a protected instance does.
+func (s *documentSource) settleEntry(e *watch.DocEntry, gate **removalpass.RemovalGate) error {
+	rec, err := watch.LoadStagedRecord(s.root, e.Handle)
+	if err != nil {
+		e.State = watch.DocPending
+		return nil
+	}
+	if rec.InstancePath != "" {
+		release, err := instancelock.Take(rec.InstancePath, "watch")
+		if err != nil {
+			reportStays(s.out, rec.InstancePath, removalpass.FailedWhy(instancelock.Reason(err)))
+			return nil
+		}
+		defer release()
+	}
+	if rec.Launched || removalpass.InstanceHasLiveJob(s.jobsDir, rec.InstancePath) {
+		if !rec.Launched {
+			rec.Launched = true
+			if err := saveStagedRecordFunc(s.root, rec); err != nil {
+				return err
+			}
+		}
+		e.State = watch.DocStaged
+		return nil
+	}
+	if rec.InstancePath != "" && protectedStays(s.out, s.root, rec.InstancePath) {
+		return nil
+	}
+	// The instance is one an earlier pass made and no session started in,
+	// so its removal is niwa's own judgment: it goes through the same
+	// gated discard a dead staged review does. When the instance stays,
+	// whether the workspace's pre-removal command refused, the removal
+	// rule kept it or its destroy failed, the record stays and so does
+	// the entry, and the next pass asks again.
+	if *gate == nil {
+		*gate = removalpass.NewRemovalGate(s.root, removeStepWatchDiscard, s.out)
+	}
+	discardStagedRecord(s.out, s.root, e.Handle, rec, "its staging was cut short before the session launched", *gate)
+	if _, err := watch.LoadStagedRecord(s.root, e.Handle); err == nil {
+		return nil
+	}
+	// No session ever ran in the store, so it goes with the record. Only
+	// the store niwa would name for this handle is removed, never a path
+	// the record merely claims.
+	if rec.KotoRoot != "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			if store, err := watch.NewKotoStore(home, s.root, watch.DeveloperKotoHome(os.Getenv, home), e.Handle); err == nil && store.Dir() == rec.KotoRoot {
+				_ = store.Remove()
+			}
+		}
+	}
+	e.State = watch.DocPending
 	return nil
 }
 
@@ -387,6 +408,34 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	defer func() {
 		if success {
 			return
+		}
+		if instancePath != "" {
+			release, stays := lockForUndo(stderr, s.root, instancePath, "watch")
+			defer release()
+			if stays {
+				// The record, the instance and the store stay together, and the
+				// entry stays launching, so the next pass settles them
+				// (settleLaunching). Without a record there's nothing to settle:
+				// the entry is left observed, as for an instance the rule keeps.
+				withdrawKeptReviewTrust(instancePath)
+				then := "its record and its store stay too, and the next pass looks again"
+				if !recordSaved {
+					entry.State = watch.DocObserved
+					entry.Commit, entry.Handle = "", ""
+					then = "the document won't be staged again until it is accepted again"
+					// Nothing would find the store again, and no session used it.
+					if storeCreated {
+						_ = store.Remove()
+					}
+				}
+				if err := watch.SaveDocState(s.root, s.state); err != nil {
+					fmt.Fprintf(stderr, "niwa watch: warning: couldn't record what became of the failed stage of %s:%s: %v\n",
+						p.entry.Repo, p.entry.Path, err)
+				}
+				fmt.Fprintf(stderr, "niwa watch: kept the failed stage's instance %s for %s:%s; %s\n",
+					filepath.Base(instancePath), p.entry.Repo, p.entry.Path, then)
+				return
+			}
 		}
 		// Nothing launched: drop the record and the koto store, and remove
 		// the instance unless the removal rule keeps it. A removed instance

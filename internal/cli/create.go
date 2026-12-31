@@ -90,13 +90,25 @@ Instance naming:
 // numbered-scan branch (customName == "") never uses sep and always joins with
 // "-".
 func computeInstanceName(configName, customName, sep, workspaceRoot string) (string, error) {
+	// A protected entry can stand for an instance whose folder was renamed. A new
+	// instance under the entry's name would be taken for the protected one, and
+	// making it clears what niwa still keeps under that name.
+	list := workspace.ReadProtected(workspaceRoot)
+	if list.Err != nil {
+		return "", fmt.Errorf("niwa can't read the list of protected instances at %s, so it can't tell which names are on it: %w. "+
+			"No instance is made until that file can be read. %s", list.Path, list.Err, list.Repair())
+	}
 	if customName != "" {
-		return configName + sep + customName, nil
+		name := configName + sep + customName
+		if _, err := os.Stat(filepath.Join(workspaceRoot, name)); os.IsNotExist(err) && list.Names(name) {
+			return "", fmt.Errorf("the name %s is on the workspace's list of protected instances (niwa list --protected), so no new instance gets it; choose another name", name)
+		}
+		return name, nil
 	}
 
 	// First instance: use the config name directly.
 	firstDir := filepath.Join(workspaceRoot, configName)
-	if _, err := os.Stat(firstDir); os.IsNotExist(err) {
+	if _, err := os.Stat(firstDir); os.IsNotExist(err) && !list.Names(configName) {
 		return configName, nil
 	}
 
@@ -107,6 +119,9 @@ func computeInstanceName(configName, customName, sep, workspaceRoot string) (str
 		candidate := fmt.Sprintf("%s-%d", configName, n)
 		candidateDir := filepath.Join(workspaceRoot, candidate)
 		if _, err := os.Stat(candidateDir); os.IsNotExist(err) {
+			if list.Names(candidate) {
+				continue
+			}
 			return candidate, nil
 		}
 		if _, err := workspace.LoadState(candidateDir); err != nil {

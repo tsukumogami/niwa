@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/protect"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -23,14 +24,18 @@ import (
 func init() {
 	rootCmd.AddCommand(listCmd)
 	listCmd.Flags().BoolVar(&listJSON, "json", false,
-		"emit a JSON array of {name, path, ephemeral, accepts_session_messages[, keep_alive][, session_name][, authority][, unit][, state]} records, one per instance")
+		"emit a JSON array of {name, path, ephemeral, accepts_session_messages, protected[, keep_alive][, session_name][, authority][, unit][, state]} records, one per instance")
 	listCmd.Flags().BoolVar(&listKept, "kept", false,
 		"list the workspace's kept set: every entry by instance, moved time and due state, with each file's path and size")
+	listCmd.Flags().BoolVar(&listProtected, "protected", false,
+		"list the workspace's protected instances: every entry, who made it, when and why, and the instance it matches")
+	listCmd.MarkFlagsMutuallyExclusive("kept", "protected")
 }
 
 var (
-	listJSON bool
-	listKept bool
+	listJSON      bool
+	listKept      bool
+	listProtected bool
 )
 
 // The markers the human output appends to an instance's name. Keep-alive
@@ -39,6 +44,7 @@ var (
 const (
 	keepAliveMarker              = " (keep-alive)"
 	acceptsSessionMessagesMarker = " (accepts session messages)"
+	protectedMarker              = " (protected)"
 )
 
 // The labels the human output ends an instance's name with when its create
@@ -68,7 +74,7 @@ steps back into that session, so the handle survives the terminal that
 printed it.
 
 With --json, emits a JSON array of {name, path, ephemeral,
-accepts_session_messages} records, where ephemeral marks instances backed by
+accepts_session_messages, protected} records, where ephemeral marks instances backed by
 an ephemeral session mapping.
 
 accepts_session_messages is on every record. It is true when niwa launched
@@ -77,6 +83,20 @@ without an approval prompt, and false otherwise. It is reported whether or
 not that session is still running, for as long as the instance exists;
 turning the machine setting off later does not change it. A true record
 shows an "(accepts session messages)" marker in the human output.
+
+protected is on every record too. It is true when the instance is on the
+workspace's list of protected instances (niwa protect), false when it isn't,
+and null when niwa can't tell: the list can't be read, one from before the
+workspace's folder was moved is waiting to be taken over, or the instance's own
+state can't be read while an entry matches no instance. null isn't "no": niwa
+removes nothing it can't tell about. A true record shows a "(protected)" marker
+and a "  protected by: ..." line in the human output, which also says whether
+the workspace has a list, whether it's empty, and which entries match no
+instance.
+
+With --protected, lists every entry of that list with who made it, when and
+why, and the instance it matches. With --protected --json, emits one
+niwa.protected/v1 document.
 
 An instance whose session was dispatched with keep-alive armed and is still
 live additionally carries keep_alive:true (and a "(keep-alive)" marker in
@@ -143,6 +163,10 @@ func runList(cmd *cobra.Command, args []string) error {
 		return runListKept(cmd.OutOrStdout(), class.WorkspaceRoot, listJSON, time.Now())
 	}
 
+	if listProtected {
+		return runListProtected(cmd.OutOrStdout(), class.WorkspaceRoot, listJSON)
+	}
+
 	records, err := workspace.EnumerateInstanceRecords(class.WorkspaceRoot)
 	if err != nil {
 		return fmt.Errorf("enumerating instances: %w", err)
@@ -150,6 +174,12 @@ func runList(cmd *cobra.Command, args []string) error {
 	now := time.Now()
 	resume := annotateFromSessionMappings(records, class.WorkspaceRoot, defaultJobsDir(), now)
 	markBeingMade(records)
+	protected := readProtectView(class.WorkspaceRoot)
+	protectedEntries, protectedUnsure := map[string]*protect.Entry{}, map[string]string{}
+	for i := range records {
+		p := records[i].Path
+		records[i].Protected, protectedEntries[p], protectedUnsure[p] = protected.protected(p)
+	}
 	// The unit records the removal pass leaves, each matched against the
 	// instance's ledger on the machine, so a record niwa didn't write is
 	// never read as a state.
@@ -176,6 +206,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	if len(records) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No instances found.")
+		protected.footer(cmd.OutOrStdout())
 		keptListFooter(cmd.OutOrStdout(), class.WorkspaceRoot, now)
 		return nil
 	}
@@ -187,8 +218,18 @@ func runList(cmd *cobra.Command, args []string) error {
 		if r.AcceptsSessionMessages {
 			line += acceptsSessionMessagesMarker
 		}
+		entry := protectedEntries[r.Path]
+		if entry != nil {
+			line += protectedMarker
+		}
 		line += listStateLabel(r.State)
 		fmt.Fprintln(cmd.OutOrStdout(), line)
+		if entry != nil {
+			fmt.Fprintf(cmd.OutOrStdout(), "  protected by: %s\n", protectedBy(*entry))
+		}
+		if why := protectedUnsure[r.Path]; why != "" {
+			fmt.Fprintf(cmd.OutOrStdout(), "  protected: niwa can't tell, so it keeps the instance: %s\n", why)
+		}
 		// What the last removal pass found, from the unit record it left.
 		for _, l := range unitStateLines(removal.ReadUnit(ledger, r.Path), now) {
 			fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", l)
@@ -213,6 +254,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(cmd.OutOrStdout(), "  resume: %s\n", cmdline)
 		}
 	}
+	protected.footer(cmd.OutOrStdout())
 	keptListFooter(cmd.OutOrStdout(), class.WorkspaceRoot, now)
 	return nil
 }

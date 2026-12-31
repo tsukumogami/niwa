@@ -869,6 +869,11 @@ type InstanceRecord struct {
 	// from the session mappings. It has no omitempty, so every record carries
 	// the key and a consumer never has to treat a missing key as false.
 	AcceptsSessionMessages bool `json:"accepts_session_messages"`
+	// Protected says whether the workspace's list of protected instances keeps
+	// this one. It's nil, null in the JSON, when niwa can't tell, which isn't
+	// "no": niwa removes nothing it can't tell about. The list command fills it
+	// in, and every record carries the key.
+	Protected *bool `json:"protected"`
 	// DispatchID and ParentSessionID are the dispatch identity and the caller
 	// session id recorded on the newest session mapping for the instance.
 	// EnumerateInstanceRecords leaves them empty; the list command fills them

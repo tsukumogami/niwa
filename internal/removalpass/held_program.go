@@ -421,7 +421,7 @@ func sweepHolders(root string, w io.Writer, now time.Time) {
 			removal.ScrubEvidence(err.Error(), 400))
 	}
 	for _, h := range holders {
-		if keepsInstance(h, now) || !instanceGone(root, h) {
+		if keepsInstance(h, now) || !instanceGone(root, h) || ProtectedWhy(root, h.Instance).Reason != "" {
 			continue
 		}
 		if err := sweepHolder(root, h, now); err != nil {
@@ -441,7 +441,8 @@ func sweepHolder(root string, h launchreg.HolderRecord, now time.Time) error {
 	}
 	defer release()
 	again, err := launchreg.ReadHolder(root, h.SessionID)
-	if err != nil || again.Instance != h.Instance || keepsInstance(again, now) || !instanceGone(root, again) {
+	if err != nil || again.Instance != h.Instance || keepsInstance(again, now) || !instanceGone(root, again) ||
+		ProtectedWhy(root, again.Instance).Reason != "" {
 		return nil
 	}
 	mappings, damaged, err := workspace.ReadSessionStore(root)

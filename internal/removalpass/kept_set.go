@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/admission"
@@ -15,11 +16,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/protect"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // WorkspaceKeptSet is the kept set of the workspace at root, with the size
-// limit cfg sets (the default when cfg is nil).
+// limit cfg sets (the default when cfg is nil). It keeps the files of an instance
+// on the workspace's list of protected ones.
 func WorkspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder string) removal.KeptSet {
 	var rc config.SessionRemovalConfig
 	if cfg != nil {
@@ -32,6 +36,16 @@ func WorkspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder 
 		MaxBytes: rc.KeptSetMaxBytes(),
 		Holder:   holder,
 		LogPath:  hostdir.KeptFilesLogPath(home, workspaceRoot),
+		Keeps: func(instance string, created time.Time) error {
+			list := workspace.ReadProtected(workspaceRoot)
+			// A later instance may have the name of one that is gone.
+			list.Entries = slices.DeleteFunc(list.Entries, func(e protect.Entry) bool {
+				return !created.IsZero() && !e.Created.IsZero() && !e.Created.Equal(created)
+			})
+			return list.Check(
+				protect.Facts{Folder: instance, Name: instance, Created: created, Readable: true},
+				func() ([]protect.Facts, error) { return workspace.AllProtectFacts(workspaceRoot) })
+		},
 	}
 }
 

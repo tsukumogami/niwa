@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -31,6 +32,35 @@ var resetForce bool
 // resetPlace places the caller of niwa reset against the workspace at root.
 // A variable so a test can place its caller.
 var resetPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
+// resetNameRefusal refuses to reset the instance at dir while name, the one in its
+// state, is that of another folder: reset makes the instance again under that name,
+// and would build over what is there. The two differ after dir was renamed.
+func resetNameRefusal(dir, name string) error {
+	target := filepath.Join(filepath.Dir(dir), name)
+	there, err := os.Lstat(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if own, ownErr := os.Lstat(dir); err == nil && ownErr == nil && os.SameFile(own, there) {
+		return nil
+	}
+	return fmt.Errorf("cannot reset %s: its state has the name %q, and reset would make the instance again as %s, which is another folder; run niwa apply in %s first, which writes the folder's own name into the state; nothing was reset", dir, name, target, dir)
+}
+
+// resetTargetTaken is resetNameRefusal's last look, once the instance at dir is
+// gone: something can have come to target, where reset makes it again, meanwhile.
+func resetTargetTaken(dir, target string) error {
+	_, err := os.Lstat(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	why := "something is there now"
+	if err != nil {
+		why = fmt.Sprintf("niwa can't tell whether something is there (%v)", err)
+	}
+	return fmt.Errorf("the instance %s was removed, but it was not made again: reset would make it as %s, and %s, which stays as it is; run niwa create for a new instance", dir, target, why)
+}
 
 var resetCmd = &cobra.Command{
 	Use:         "reset [instance]",
@@ -149,6 +179,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 		return provision.BusyError(instanceDir, lockErr)
 	}
 	defer releaseInstance()
+	if err := protectRefusal(workspaceRoot, instanceDir, "nothing was reset"); err != nil {
+		return err
+	}
 	if err := refuseProgramHold(workspaceRoot, instanceDir, "nothing was reset"); err != nil {
 		return err
 	}
@@ -186,6 +219,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 	state, err := workspace.LoadState(instanceDir)
 	if err != nil {
 		return fmt.Errorf("loading instance state: %w", err)
+	}
+	if err := resetNameRefusal(instanceDir, state.InstanceName); err != nil {
+		return err
 	}
 
 	// Check that the config comes from a remote source (cloned config repo).
@@ -262,6 +298,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 		if why := removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir); why != "" {
 			return removalpass.WithAnswer(forcedResetRefused(errors.New(why)), clidoc.AnswerCouldNotCheck)
 		}
+	}
+	// The folder may have come since the first look.
+	if err := resetNameRefusal(instanceDir, state.InstanceName); err != nil {
+		return err
 	}
 	// A mount in the instance stops both, and before the rest: --force doesn't
 	// waive it, so its refusal must not name --force as the way out.
@@ -348,6 +388,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// that came back weaker than the workspace asked for would be the more
 	// surprising outcome.
 	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
+	if err := resetTargetTaken(instanceDir, filepath.Join(workspaceRoot, state.InstanceName)); err != nil {
+		return err
+	}
 	instancePath, err := applier.Create(cmd.Context(), cfg, configDir, workspaceRoot, state.InstanceName)
 	if err != nil {
 		return fmt.Errorf("recreating instance: %w", err)

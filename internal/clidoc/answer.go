@@ -74,6 +74,7 @@ var reasonAnswers = []ReasonAnswer{
 	{ReasonRemovalRecordUnwritten, AnswerCouldNotCheck},
 	{"state-unknown", AnswerByCaller},
 	{ReasonHeldByProgram, AnswerByCaller},
+	{ReasonProtected, AnswerByCaller},
 	{"removal-gate", AnswerByCaller},
 }
 

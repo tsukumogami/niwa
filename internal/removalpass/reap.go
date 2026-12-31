@@ -526,6 +526,15 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			removal.ScrubEvidence(name, 80), KeptWord(clidoc.AnswerHeld))
 		return nil
 	}
+	// A protected instance's record stays, even with no directory there now: it
+	// may be on a disk that isn't mounted.
+	if m.InstancePath != "" {
+		if why := ProtectedWhy(workspaceRoot, m.InstancePath); why.Reason != "" {
+			fmt.Fprintf(out, "niwa: kept the session record of %s: %s: %s\n",
+				removal.ScrubEvidence(filepath.Base(m.InstancePath), 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, GateReasonMax))
+			return nil
+		}
+	}
 	// The instance is gone, or on a disk that isn't there now. A program that
 	// still holds the session, or has it open, needs its record.
 	why := storedMappingHold(workspaceRoot, jobsDir, m, open)

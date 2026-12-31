@@ -120,6 +120,9 @@ func (f createFolder) discard(err error) error {
 		return err
 	}
 	if f.owned {
+		if kept := CheckNewProtected(filepath.Dir(f.path), f.path); kept != nil {
+			return &LeftoverError{What: "folder", Path: f.path, Err: err, Kept: kept.Error()}
+		}
 		_ = os.RemoveAll(f.path)
 		return err
 	}
@@ -285,16 +288,23 @@ func recordFailedCreate(instanceRoot string, unsaved *InstanceState) {
 }
 
 // TakeBackInstance removes an instance nobody was given, and its hook-niwa link
-// when linked, after err. keep, when set, is asked first, and what it says keeps
-// both: a later pass judges the folder. The link goes even when the folder
-// couldn't be removed, and a folder that's gone already is no failure. The
-// returned error is err, or err with what stayed. The caller holds the
-// instance's lock.
+// when linked, after err. A protected instance stays with its link, and nothing
+// is asked about it. keep, when set, is asked next, and what it says keeps both:
+// a later pass judges the folder. The link goes even when the folder couldn't be
+// removed, and a folder that's gone already is no failure. The returned error is
+// err, or err with what stayed. The caller holds the instance's lock.
 func TakeBackInstance(workspaceRoot, instanceRoot string, linked bool, keep func(instanceRoot string) string, remove func() error, err error) error {
 	if _, statErr := os.Lstat(instanceRoot); !errors.Is(statErr, fs.ErrNotExist) {
+		if kept := CheckProtected(workspaceRoot, instanceRoot); kept != nil {
+			return InstanceStayed(workspaceRoot, instanceRoot, LeftoverError{Kept: kept.Error()}, err)
+		}
 		if keep != nil {
 			if kept := keep(instanceRoot); kept != "" {
 				return InstanceStayed(workspaceRoot, instanceRoot, LeftoverError{Kept: kept}, err)
+			}
+			// keep takes time, so the list is read again.
+			if kept := CheckProtected(workspaceRoot, instanceRoot); kept != nil {
+				return InstanceStayed(workspaceRoot, instanceRoot, LeftoverError{Kept: kept.Error()}, err)
 			}
 		}
 		if removeErr := remove(); removeErr != nil {

@@ -78,6 +78,7 @@ var otherFiles = []string{
 	"plugin.json",
 	"pr.json",
 	"prepared.json",
+	"protected.json",
 	"remote-settings.json",
 	"sdkman-init.sh",
 	"session-message-acceptance.md",

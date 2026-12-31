@@ -1452,6 +1452,9 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		defer release()
 	}
 	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
+	if !live && keptByList(out, root, h, rec) {
+		return
+	}
 	if keptByProgram(out, root, h, rec, jobsDir, live) {
 		noteHeldHead(ctx, out, root, h, rec, client, requested, jobsDir)
 		return
@@ -1584,6 +1587,9 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		defer release()
 	}
 	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
+	if (!live || rec.Decided != nil) && keptByList(out, root, h, rec) {
+		return
+	}
 	// A decided session's job can still be listed after its worker was stopped,
 	// and what follows removes, so a process that has it open counts there too.
 	if keptByProgram(out, root, h, rec, jobsDir, live && rec.Decided == nil) {
@@ -2178,7 +2184,8 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// recorded for it and nothing backs it off.
 	//
 	// Once the launch worked, the session's settings file stays while the
-	// instance does: the session may be running.
+	// instance does: the session may be running. It stays too with a protected
+	// instance, and with one whose lock the undo couldn't get.
 	success, launched := false, false
 	defer func() {
 		if success {
@@ -2189,13 +2196,15 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		isRefused := errors.As(retErr, &refused)
 		var setup *launchSetupFailedError
 		isSetup := errors.As(retErr, &setup)
-		if !launched {
+		release, stays := lockForUndo(stderr, root, instancePath, "watch")
+		defer release()
+		if !launched && !stays {
 			defer removeLaunchSettings(instancePath)
 		}
 		// Not JustCreated: a session store that can't be read still keeps it.
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}
 		reviewFiles := errors.Is(retErr, removal.ErrReviewFiles)
-		if !keptByRule(stderr, root, u) {
+		if !stays && !keptByRule(stderr, root, u) {
 			_ = destroyInstanceFunc(instancePath)
 			if !reviewFiles {
 				return
@@ -2464,8 +2473,13 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) (map
 //
 // When a file was there and its instance still is, a line says that niwa
 // won't start a session in it again: an open and a wake refuse without it.
+// A protected instance keeps its file, also when its folder isn't there: the list
+// knows it by its name too.
 func removeLaunchSettings(instancePath string) {
 	root, name := filepath.Dir(instancePath), filepath.Base(instancePath)
+	if workspace.CheckProtected(root, instancePath) != nil {
+		return
+	}
 	home, err := reviewHomeDir()
 	had := false
 	if err == nil {

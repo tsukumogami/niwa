@@ -297,6 +297,9 @@ type Unit struct {
 	// itself. Only the hold check decides from it. A unit with no mapped
 	// session has none.
 	Sessions []SessionFacts
+	// Kept, when set, keeps the unit whatever the checks find: the caller knows
+	// that it stays, and asks only for the build trees the trim may take.
+	Kept *Check
 	// Marked says the unit is up for removal on a valid mark rather than on
 	// a deleted session. A marked unit needs its launch record.
 	Marked bool
@@ -499,6 +502,9 @@ type checkFunc func(ctx context.Context, u Unit, p Policy, s *evalState) []Check
 // build tree that isn't idle is listed in TrimKept with why.
 func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	v, p := runChecks(ctx, u, p, nil, nil)
+	if u.Kept != nil {
+		v.Checks = append([]Check{*u.Kept}, v.Checks...)
+	}
 	if len(v.Checks) == 0 {
 		v.Kind = Reap
 	}

@@ -280,7 +280,8 @@ marked unverified.
 | `niwa.worktree.destroy/v1` | `niwa worktree destroy --json`, destroying one worktree |
 | `niwa.authority.change/v1` | `niwa authority change --json` |
 | `niwa.kept.clear/v1` | `niwa kept clear --json` |
-| `niwa.refusal/v1` | Every command above but `niwa gate record`, `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
+| `niwa.protected/v1` | `niwa list --protected --json` |
+| `niwa.refusal/v1` | Every command above but `niwa gate record`, `niwa list --protected`, `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
 
@@ -2268,7 +2269,7 @@ carries its notice.
 |---|---|
 | `schema` | `niwa.kept.clear/v1` |
 | `removed` | Each part removed, in the order removed: `entry` (`<instance>/<entry>`), `part` (`files` or `discarded`), `due`, `first_shown_due` (left out when no pass had shown it due) and `bytes`. Never `null` |
-| `held` | Each part that was to go and stayed because one of its files is missing, isn't a regular file of yours with one link, or doesn't have the SHA-256 its `entry.json` records, as `<instance>/<entry>/<part>: <what was found>`. Never `null` |
+| `held` | Each part that was to go and stayed because its instance is on the workspace's [list of protected instances](protected-instances.md), or because one of its files is missing, isn't a regular file of yours with one link, or doesn't have the SHA-256 its `entry.json` records, as `<instance>/<entry>/<part>: <what was found>`. Never `null` |
 | `unknown` | Each named entry that was gone by the time the clear took the kept set's lock. Never `null` |
 | `problems` | Each entry whose `entry.json` couldn't be read (nothing in it is removed), or that couldn't be removed or recorded in the removal log. Never `null` |
 
@@ -2284,6 +2285,20 @@ person: an agent session is refused (`session-context`), a caller niwa can't
 place (`caller-unplaced`), no terminal (`no-terminal`) and a code that doesn't
 match (`not-confirmed`). A lock another command holds past the wait is
 `concurrency`. None of these refusals removes anything.
+
+### niwa.protected/v1
+
+The workspace's list of protected instances, the ones no niwa command removes
+(see [protected-instances.md](protected-instances.md)).
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.protected/v1` |
+| `file` | The list's path, whether or not the file is there |
+| `state` | `none` (there is no list), `empty`, `readable`, `unreadable` or `moved` (a list from before the workspace's folder was moved names instances here and hasn't been taken over). In the last two niwa removes nothing in the workspace |
+| `detail` | Human text: why niwa can't tell which instances are protected. Left out when it can |
+| `older_files` | The path of each list `moved` is about. Never `null` |
+| `entries` | Each entry, in the order made: `entry` (the instance's name when it was protected), `instance` (the folder of the instance it matches now, `null` when it matches none), `reason`, `at` (RFC 3339) and `attribution`, who made it (see [Attribution](#attribution)). Never `null`; empty when the list can't be read, which doesn't mean that nothing is protected |
 
 ### niwa.refusal/v1
 
@@ -2880,7 +2895,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `hooks-missing` | retask, resume | The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; `detail` names the directory, what is missing and what installs it |
 | `dir-not-trusted` | retask, resume | The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; `detail` names the directory and what gets it trusted |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
-| `state-unknown` | retask, resume, stop, cleanup, retire, mode set, wait clear, destroy | niwa can't tell what state the session is in. retask also refuses with this word, before it wakes a session that reads busy or failed with no process listed, when it finds a running process of the session or can't tell whether there is one; the error says which. For cleanup and retire, this includes an instance that a damaged session record names or may name. It's also given for an instance whose launch record names a session that Claude Code still lists and that has no session record. The wake pass also refuses a session with this word, and stops nothing, while its state file is damaged or from a newer niwa; the line it prints then names the file, and the session watcher guide says what repairs it |
+| `state-unknown` | retask, resume, stop, cleanup, retire, mode set, wait clear, destroy, unprotect | niwa can't tell what state the session is in. retask also refuses with this word, before it wakes a session that reads busy or failed with no process listed, when it finds a running process of the session or can't tell whether there is one; the error says which. For cleanup and retire, this includes an instance that a damaged session record names or may name. It's also given for an instance whose launch record names a session that Claude Code still lists and that has no session record. For unprotect, it's given to an agent's session that didn't make the entry, while a session mapping or lineage entry of the workspace can't be read; the detail names the file. The wake pass also refuses a session with this word, and stops nothing, while its state file is damaged or from a newer niwa; the line it prints then names the file, and the session watcher guide says what repairs it |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`; retask leaves it alone until the hold is lifted |
 | `hold-unreadable` | retask | The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken |
 | `busy` | retask, watch decide | For retask, the worker is in the middle of a turn, or its job state reads that way while Claude Code shows no running process for it. In the second case waiting doesn't help and there is no turn to interrupt; the error names what wakes it. For watch decide, another niwa command holds the workspace's watch lock: nothing was recorded, so try again once it finishes |
@@ -2910,6 +2925,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-shared` | cleanup, retire | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `held-by-program` | retask, resume, stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
+| `protected` | cleanup, retire, destroy, reset | The workspace's list of protected instances names the instance, or niwa can't tell whether it does: the list can't be read, an older one that seems to be this workspace's hasn't been taken over, or the instance's own state can't be read while an entry matches no instance. Nothing is asked or removed. No flag waives it, for a person either. |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `session-unrecorded` | cleanup | The workspace sets `confirm_session` and koto has no record of the session on this computer. A person at a terminal removes it anyway with `niwa cleanup --confirm <target>` |
@@ -3030,6 +3046,7 @@ A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1]
 | `removal-record-unwritten` | `could-not-check` |
 | `state-unknown` | `held` or `could-not-check` |
 | `held-by-program` | `held` or `could-not-check` |
+| `protected` | `held` or `could-not-check` |
 | `removal-gate` | `held` or `could-not-check` |
 
 ## Row states

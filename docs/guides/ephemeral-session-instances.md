@@ -1784,6 +1784,10 @@ file the way a pass does, so a part that doesn't check stays and is named,
 and an entry whose `entry.json` can't be read stays. Each removal goes into
 the removal log with `by` set to `clear`.
 
+The files of a [protected instance](protected-instances.md) stay, whatever their
+due dates and whoever clears them. An instance that is still there has files in
+the kept set when its removal failed after they were moved.
+
 Removing a named entry before its due date deletes files ahead of the date
 the keep record asked for, or before the restore window of the discarded
 files ends, so it is a person's decision. niwa shows what would go, each part

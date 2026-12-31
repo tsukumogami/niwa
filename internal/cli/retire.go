@@ -401,6 +401,9 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instancelock.Reason(err))
 	}
 	defer release()
+	if err := protectWorkerRefusal(verbRetire, target, root, c.InstancePath, "; no mark was written"); err != nil {
+		return retireResult{}, err
+	}
 	// Before the checks below: they and the removal take the instance's state file
 	// as read, so a damaged one is named here, with the way on, and not by
 	// whichever of them trips over it.

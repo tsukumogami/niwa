@@ -380,6 +380,11 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	}
 	defer unlock()
 
+	// The workspace's list of protected instances comes before everything, and
+	// --force doesn't reach it.
+	if err := protectRefusal(workspaceRoot, instanceDir, destroyUndone); err != nil {
+		return err
+	}
 	// A hold comes before everything that removes something, and --force
 	// doesn't reach it.
 	if err := refuseProgramHold(workspaceRoot, instanceDir, destroyUndone); err != nil {
@@ -790,6 +795,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy again once it is done")
 	}
+	if err := protectWorkspaceRefusal(workspaceRoot); err != nil {
+		return err
+	}
 	if err := refuseWorkspaceHold(workspaceRoot); err != nil {
 		return err
 	}
@@ -972,6 +980,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 				filepath.Base(inst), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 		}
 		releases = append(releases, release)
+	}
+	if err := protectWorkspaceRefusal(workspaceRoot); err != nil {
+		return err
 	}
 
 	// Before the scan and any prompt: the workspace goes whole or not at all,
@@ -1238,6 +1249,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	judgment.checkWorktrees(ctx)
+	// Read again before the first removal: the prompt may have been open for
+	// long, and a directory niwa doesn't list was under no lock until late.
+	if err := protectWorkspaceRefusal(workspaceRoot); err != nil {
+		return err
+	}
 	if !destroyKeepSession {
 		damaged = readDamagedRecords(workspaceRoot)
 	}

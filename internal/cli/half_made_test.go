@@ -66,6 +66,31 @@ func TestReclaimIfDeadClaim_KilledMarkerWrite(t *testing.T) {
 	}
 }
 
+// A dead claim whose name is on the workspace's list of protected instances
+// stays, and so does one whose lock another command holds.
+func TestReclaimIfDeadClaim_Protected(t *testing.T) {
+	shortLockWait(t, 50*time.Millisecond)
+	root := t.TempDir()
+	dir := writeDeadClaimDir(t, root, "protected", []string{})
+	putOnList(t, root, dir)
+	busy := writeDeadClaimDir(t, root, "busy", []string{})
+	release, err := instancelock.Take(busy, "another command")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, d := range []string{dir, busy} {
+		if reclaimIfDeadClaim(d) || pathGone(d) {
+			t.Errorf("%s was reclaimed", filepath.Base(d))
+		}
+	}
+	// An entry that matches no instance can't mean a create that never finished.
+	putOnList(t, root, filepath.Join(root, "missing"))
+	if other := writeDeadClaimDir(t, root, "other", []string{}); !reclaimIfDeadClaim(other) || !pathGone(other) {
+		t.Error("an entry without an instance kept another dead claim")
+	}
+}
+
 // A live claimer's directory is not reclaimed even with a temp file in .niwa/.
 func TestReclaimIfDeadClaim_LiveClaimerWithTemp(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

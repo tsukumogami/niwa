@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/pluginstore"
+	"github.com/tsukumogami/niwa/internal/protect"
 )
 
 // DestroyWorkspaceOpts configures the workspace-wipe operation.
@@ -100,7 +101,7 @@ func UnlistedInstance(workspaceRoot string, listed []string) (string, error) {
 //
 // Something mounted anywhere under the root, a separate disk included, refuses
 // all of it before anything goes. It is looked for again before each instance
-// and before the root.
+// and before the root. So is a protected instance (CheckWorkspaceProtected).
 //
 // Sequence:
 //  1. Take opts.Instances, refusing if any other instance is on disk, or
@@ -133,6 +134,9 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		return fmt.Errorf("workspace root: %w", err)
 	}
 	if err := refuseMounted(abs); err != nil {
+		return err
+	}
+	if err := CheckWorkspaceProtected(abs); err != nil {
 		return err
 	}
 	// The store's key comes from the root's canonical path, which can't be
@@ -193,6 +197,9 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		if err := refuseMounted(instanceDir); err != nil {
 			return err
 		}
+		if err := CheckProtected(abs, instanceDir); err != nil {
+			return err
+		}
 
 		// Prune the records this instance owns and withdraw its recorded
 		// Claude trust grant before removing it, so both match against a
@@ -234,6 +241,9 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 	if err := refuseMounted(abs); err != nil {
 		return err
 	}
+	if err := CheckWorkspaceProtected(abs); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(abs); err != nil {
 		return fmt.Errorf("removing workspace root: %w", err)
 	}
@@ -258,6 +268,10 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		// lived under the root, which are gone with it.
 		if err := os.RemoveAll(filepath.Join(keyDir, hostdir.OnReapFailuresDirName)); err != nil {
 			return fmt.Errorf("removing the held on-reap failure counts: %w", err)
+		}
+		// So does the list of protected instances, which had no entry left.
+		if err := protect.RemoveFile(opts.Home, filepath.Base(keyDir)); err != nil {
+			return fmt.Errorf("removing the list of protected instances: %w", err)
 		}
 		// The mirrors go before the plugin store, whose removal ends by
 		// removing the key directory when it's empty: the kept instances

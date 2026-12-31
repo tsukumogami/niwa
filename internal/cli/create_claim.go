@@ -144,7 +144,7 @@ func reclaimIfDeadClaim(dir string) bool {
 	if release != nil {
 		defer release()
 	}
-	if !isDeadClaim(dir) {
+	if !isDeadClaim(dir) || workspace.CheckNewProtected(filepath.Dir(dir), dir) != nil {
 		return false
 	}
 	if err := os.Remove(filepath.Join(dir, workspace.InstanceClaimMarker)); err != nil {

@@ -857,10 +857,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// dispatch sets success before capture, so its entry is never removed
 	// here; a change that moves that line must keep this true.
 	//
-	// Before anything is removed the rollback asks the removal rule about the
-	// instance. The dispatch failed, so no session of its own is live there,
-	// and the rule is told so; its process listing still keeps an instance a
-	// live process works in. A keeping verdict leaves the instance, its
+	// Before anything is removed the rollback takes the instance's lock, reads
+	// the list of protected instances and asks the removal rule about the
+	// instance. A lock it can't get keeps the instance as a protected one is
+	// kept. The dispatch failed, so no session of its own is live there, and
+	// the rule is told so; its process listing still keeps an instance a live
+	// process works in. A keeping verdict leaves the instance, its
 	// lineage entry and the authority copy all in place and prints the first
 	// keeping check with the path it names. This dispatch made the instance,
 	// so a damaged session store alone doesn't keep it. Only a destroy that
@@ -873,7 +875,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		if success {
 			return
 		}
-		if keptByRule(cmd.ErrOrStderr(), workspaceRoot, rollbackUnit{
+		release, stays := lockForUndo(cmd.ErrOrStderr(), workspaceRoot, instancePath, "dispatch")
+		defer release()
+		if stays || keptByRule(cmd.ErrOrStderr(), workspaceRoot, rollbackUnit{
 			Name:         res.Name,
 			InstancePath: instancePath,
 			Liveness:     removal.LivenessGone,

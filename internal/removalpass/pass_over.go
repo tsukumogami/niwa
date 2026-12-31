@@ -214,6 +214,11 @@ func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
 		rec.Skipped = why.Reason
 		return rec
 	}
+	// Nobody is asked whether the work of a protected instance is over.
+	if why := ProtectedWhy(a.Root, u.InstancePath); why.Reason != "" {
+		rec.Skipped = why.Reason
+		return rec
+	}
 
 	// A session active after the mark voids it: the activity the sessions'
 	// facts record where there is one, and the job state and transcript

@@ -271,7 +271,7 @@ var factReaderUses = map[string]string{
 	"removalpass/pass_act.go:rereadFacts:removalpass.UnitSessionFactsFunc":           "the reap pass reads the facts again before it removes",
 	"removalpass/pass_act.go:reread:removalpass.UnitSessionFactsFunc":                "a reap on a mark reads the mark again, voided by session activity",
 	"removalpass/pass_over.go:askStoppedUnit:removalpass.UnitSessionFactsFunc":       "the over question's mark is voided by session activity",
-	"removalpass/pass_trim.go:trimStoppedUnit:removalpass.UnitSessionFactsFunc":      "the trim judges a stopped unit with its sessions' facts",
+	"removalpass/pass_trim.go:trimKeptUnit:removalpass.UnitSessionFactsFunc":         "the trim judges a unit that stays with its sessions' facts",
 	"reap.go:reapWorkspace:runPass":                                                  "the reap pass",
 	"reap.go:reapWorkspacePass:runPass":                                              "the reap pass",
 	"reap.go:reapWorkspaceResolved:reapWorkspacePass":                                "the reap pass",

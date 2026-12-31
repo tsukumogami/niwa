@@ -212,23 +212,28 @@ func (a *PassActor) trimStoppedUnit(u stoppedUnit) int {
 	if l != removal.LivenessStopped {
 		return 0
 	}
-	sessions, read := UnitSessionFactsFunc(a.Ctx, a.Root, u.InstancePath, a.JobsDir, a.Now, a.Out)
-	if !read {
-		return 0
-	}
-	unit := removal.Unit{
+	return a.trimKeptUnit(removal.Unit{
 		Name:           u.Name,
 		InstancePath:   u.InstancePath,
 		Liveness:       l,
 		LivenessReason: reason,
 		SessionID:      u.SessionID,
-		Sessions:       sessions,
+	})
+}
+
+// trimKeptUnit judges a unit that stays whatever the rule finds, whose lock the
+// caller holds and whose liveness it read, and trims what the verdict names.
+func (a *PassActor) trimKeptUnit(unit removal.Unit) int {
+	sessions, read := UnitSessionFactsFunc(a.Ctx, a.Root, unit.InstancePath, a.JobsDir, a.Now, a.Out)
+	if !read {
+		return 0
 	}
-	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.JobsDir, u.SessionID)
-	unit.LaunchRecord, _ = unitLaunchRecord(a.Root, u.InstancePath)
-	v := EvaluateFunc(a.Ctx, unit, a.unitPolicy(u.InstancePath))
+	unit.Sessions = sessions
+	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.JobsDir, unit.SessionID)
+	unit.LaunchRecord, _ = unitLaunchRecord(a.Root, unit.InstancePath)
+	v := EvaluateFunc(a.Ctx, unit, a.unitPolicy(unit.InstancePath))
 	if a.Ctx.Err() != nil {
 		return 0
 	}
-	return a.trimUnit(u.Name, u.InstancePath, v)
+	return a.trimUnit(unit.Name, unit.InstancePath, v)
 }

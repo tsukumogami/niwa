@@ -151,6 +151,8 @@ func listLines(out string) (names, resumes []string) {
 		case line == "":
 		case strings.HasPrefix(line, "kept set: "):
 			// The kept-set line every human listing ends with.
+		case strings.HasPrefix(line, "protected instances: "):
+			// The line on the list of protected instances comes before it.
 		case strings.HasPrefix(line, "  resume: "):
 			resumes = append(resumes, line)
 		default:

@@ -58,7 +58,7 @@ var holdAskers = map[string]holdAsker{
 	"watch.go:pruneStagedRecord":     {asks: []holdAsk{{"watch.go:pruneStagedRecord", "keptByProgram", 1}}},
 	"watch.go:pruneStagedDocument":   {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}}},
 	"watch_open.go:openStagedReview": {asks: []holdAsk{{"watch_open.go:openStagedReview", "stagedOpenHold", 1}}},
-	"watch_documents.go:settleLaunching": {asks: []holdAsk{{"watch.go:discardStagedRecord", "keptByProgram", 1}},
+	"watch_documents.go:settleEntry": {asks: []holdAsk{{"watch.go:discardStagedRecord", "keptByProgram", 1}},
 		why: "it takes back a document whose staging was cut short before its session started, and discardStagedRecord asks for it"},
 	"watch.go:endStagedDocument": {asks: []holdAsk{
 		{"watch.go:pruneStagedDocument", "keptByProgram", 1},

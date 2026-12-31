@@ -448,6 +448,9 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		}
 		return out
 	}
+	if why := ProtectedWhy(a.Root, t.InstancePath); why.Reason != "" {
+		return a.keepProtected(t, out, why)
+	}
 	var unrecorded KeepWhy
 	if !a.verdictOnly {
 		// Under the lock and before any judgment: an earlier removal's
@@ -1529,6 +1532,12 @@ func finishLeftover(out io.Writer, workspaceRoot, jobsDir, dir string, now time.
 		k := KeptUnit{Name: name, Reason: reason, Class: clidoc.AnswerCouldNotCheck}
 		res.Kept = append(res.Kept, k)
 		ReportReapKept(out, k)
+	}
+	if why := ProtectedWhy(workspaceRoot, dir); why.Reason != "" {
+		k := KeptUnit{Name: name, Reason: why.Reason, Class: why.Answer}
+		res.Kept = append(res.Kept, k)
+		ReportReapKept(out, k)
+		return
 	}
 	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
 	// Asked last before the removal, and before a refusal is printed. A
