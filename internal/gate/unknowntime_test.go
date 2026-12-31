@@ -3,18 +3,20 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// withoutNames makes UnknownNameWrites give up on every line until the test
-// ends.
+// withoutNames makes UnknownNameWrites give up on every line, with no panic,
+// until the test ends.
 func withoutNames(t *testing.T) {
 	t.Helper()
-	unknownNamesStarted = func() { panic("test") }
+	unknownNamesStarted = runtime.Goexit
 	t.Cleanup(func() { unknownNamesStarted = nil })
 }
 
@@ -99,6 +101,75 @@ func TestNamesUnreadElsewhere(t *testing.T) {
 	unknownNameCases(t, env, at, false, `cp x $N`, `make test`, `for n in $(ls d); do rm -f "src/$n"; done`)
 	unknownNameCases(t, env, rules, false, `cp x $N`)
 	unknownNameCases(t, env, filepath.Join(env.Instance, ".niwa"), false, `cat "$N"`)
+}
+
+// When the reading panics, at its start or part way, a line that may have a
+// name known only at run time is refused, wherever it writes, and any other
+// passes. A line that names a protected folder keeps its own refusal.
+func TestNamesFailed(t *testing.T) {
+	env, _ := protectFixture(t)
+	env.Cwd = env.Instance
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	t.Cleanup(func() { unknownNamesStarted = nil })
+	for _, shell := range sedWriteShells {
+		o := Floor().ShellopsOptions()
+		o.Cwd, o.Shell, o.Home, o.HomeOf = env.Instance, shell, env.Home, LookupHome
+		for _, tc := range []struct{ line, reason string }{
+			{`cp x out/$N`, reasonLineFailed},
+			{`cp x $N`, reasonLineFailed},
+			{`a=.ni b=wa; cp x "$a$b/$N"`, reasonLineFailed},
+			{`cd "$D" && cp x "$N"`, reasonLineFailed},
+			{"cp x out/`date`", reasonLineFailed},
+			{`for n in *.md; do rm -f out/$n; done`, reasonLineFailed},
+			{`echo a | xargs rm -f`, reasonLineFailed},
+			{`echo a | x"ar"gs rm -f`, reasonLineFailed},
+			{`ls d | parallel rm -f`, reasonLineFailed},
+			{`fd . d -x rm -f`, reasonLineFailed},
+			{`find d -name x -exec rm -f {} +`, reasonLineFailed},
+			{"echo a | xar\\\ngs rm -f", reasonLineFailed},
+			{"ls d | paral\\\nlel rm -f", reasonLineFailed},
+			{"f\\\nd . d -x rm -f", reasonLineFailed},
+			{`eval "x((" ; cp x out/$N`, reasonLineFailed},
+			{`cp x .niwa/$N`, reasonNamesUnread},
+			{`cp x out/a`, ""},
+			{`rm -rf build && make test`, ""},
+			{`f() { cp x out/a; }; f`, ""},
+			{`for d in a b; do make -C out; done`, ""},
+			{"echo a | c\\\nat", ""},
+			{"make te\\\nst", ""},
+			{`eval "x((" ; cp x out/a`, ""},
+			{`cat out/$N`, ""},
+			{`ls *.md | head -5`, ""},
+		} {
+			for _, at := range []string{"start", "part way"} {
+				line, opts := tc.line, o
+				unknownNamesStarted = func() { panic("planted") }
+				if at == "part way" {
+					unknownNamesStarted = nil
+					line += `; ls ~planted`
+					opts.HomeOf = func(string) (string, bool) { panic("planted") }
+				}
+				res := ClassifyLine(line, o)
+				ops := UnknownNameWrites(line, opts, res, env, time.Minute)
+				if tc.reason == "" {
+					if len(ops) != 0 {
+						t.Errorf("%s, %s: %q: %v, want none", shell, at, line, ops)
+					}
+					continue
+				}
+				v := Decide(Input{Operations: ops, Commands: res.Commands, Instance: env.Instance, Text: line}, Floor(), binder(b), "default")
+				if len(ops) != 1 || v.Verdict != VerdictDeny || v.Reason != tc.reason {
+					t.Errorf("%s, %s: %q: %v, %s (%s), want a deny (%s)", shell, at, line, ops, v.Verdict, v.Reason, tc.reason)
+				}
+			}
+		}
+		// A text inside the line that doesn't parse is no panic.
+		unknownNamesStarted = nil
+		const inner = `eval "x((" ; cp x out/$N`
+		if ops := UnknownNameWrites(inner, o, ClassifyLine(inner, o), env, time.Minute); len(ops) != 0 {
+			t.Errorf("%s: %q: %v, want none", shell, inner, ops)
+		}
+	}
 }
 
 // It holds however the reading fails to answer: no time left at the start,

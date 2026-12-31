@@ -47,9 +47,9 @@ func TestGitTakes(t *testing.T) {
 		{`f() { git clean -fdx "$1"; }; f a`, "a in /w"},
 	} {
 		opts := Options{Cwd: "/w", Home: "/h", HomeOf: func(string) (string, bool) { return "", false }}
-		takes, over := ClassifyTakes(tc.cmd, opts)
-		if over {
-			t.Errorf("%s: over a limit", tc.cmd)
+		takes, over, unread := ClassifyTakes(tc.cmd, opts)
+		if over || unread {
+			t.Errorf("%s: over a limit %v, unread %v", tc.cmd, over, unread)
 		}
 		var got []string
 		for _, w := range takes {
@@ -98,8 +98,73 @@ func TestGitTakesOver(t *testing.T) {
 		{"rm -r $d/x", false},
 		{"rm -r $d/x; git clean -fdx", false},
 	} {
-		if _, over := ClassifyTakes("for d in"+dirs.String()+"; do "+tc.body+"; done", Options{Cwd: "/w"}); over != tc.want {
+		if _, over, _ := ClassifyTakes("for d in"+dirs.String()+"; do "+tc.body+"; done", Options{Cwd: "/w"}); over != tc.want {
 			t.Errorf("%s: over %v, want %v", tc.body, over, tc.want)
+		}
+	}
+}
+
+// A reading that panics says so, before or after the command, and whether it
+// came to one. So does one of a text that doesn't parse, which comes to none.
+// One with such a text inside doesn't.
+func TestClassifyTakesUnread(t *testing.T) {
+	for _, tc := range []struct {
+		cmd        string
+		want, over bool
+	}{
+		{"git clean -fdx; ls ~a", true, true},
+		{"GIT clean -fdx; ls ~a", true, true},
+		{"other clean -fdx; ls ~a", true, true},
+		{"git clean -fd; ls ~a", true, false},
+		{"tool clean -fdx; ls ~a", true, true},
+		{"make clean -x; ls ~a", true, false},
+		{"ls ~a; git clean -fdx", true, false},
+		{"git clean -fdx; ((", true, false},
+		{"git clean -fdx; eval 'x (('", false, true},
+		{"bash -c 'x (('", false, false},
+		{"git clean -fdx", false, false},
+	} {
+		opts := Options{Cwd: "/w", Home: "/h", HomeOf: func(string) (string, bool) { panic("planted") }, Identify: otherGit}
+		takes, over, unread := ClassifyTakes(tc.cmd, opts)
+		if unread != tc.want || over != tc.over || unread && len(takes) != 0 {
+			t.Errorf("%s: takes %v, over %v, unread %v, want over %v, unread %v", tc.cmd, takes, over, unread, tc.over, tc.want)
+		}
+	}
+}
+
+// otherGit is an Options.Identify for which other is git, and tool and make
+// share its file.
+func otherGit(word string) (string, bool) {
+	if word == "other" || word == "tool" || word == "make" {
+		return "git", word != "other"
+	}
+	return "", false
+}
+
+// A command's words are enough to tell one that may take ignored files along,
+// whatever name git has in them.
+func TestMayTakeIgnored(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"git clean -fdx":            true,
+		"/usr/bin/GIT clean -X -f":  true,
+		"git -C d stash push --all": true,
+		"env -i other clean -xdf":   true,
+		"other stash -a":            true,
+		"GIT clean -fd":             false,
+		"git stash -u":              false,
+		"other status -x":           false,
+		"tool clean -x":             true,
+		"tool clean -f":             false,
+		"make clean -x":             false,
+		"clean -x":                  false,
+	} {
+		if got := MayTakeIgnored(strings.Fields(cmd), Options{Identify: otherGit}); got != want {
+			t.Errorf("%s: %v, want %v", cmd, got, want)
+		}
+	}
+	for _, opts := range []Options{{}, {Identify: otherGit, ReadOnly: []string{"Other"}}, {Identify: otherGit, Scripts: []string{"other"}}} {
+		if MayTakeIgnored([]string{"other", "clean", "-x"}, opts) {
+			t.Errorf("other is git with ReadOnly %v and Scripts %v", opts.ReadOnly, opts.Scripts)
 		}
 	}
 }

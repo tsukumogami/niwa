@@ -796,6 +796,12 @@ func TestLineDirWritesGivesUp(t *testing.T) {
 			t.Errorf("%q: %q (%s) with nothing to judge, want none", cmd, v.Verdict, v.Reason)
 		}
 	}
+	// With no panic, a harmless write in an unknown folder is judged and passes.
+	judged := 0
+	lineDirsStarted = func() { judged++ }
+	if _, v := decideLineDirs(t, `f() { cp q z.txt; }; f`, "/bin/bash", inst, env, b); v.Verdict != VerdictNone || judged != 1 {
+		t.Errorf("a harmless write: %q (%s), judged %d times, want none and once", v.Verdict, v.Reason, judged)
+	}
 	// Work told to stop judges nothing more.
 	lineDirsStarted = nil
 	r, ws := read(missed)

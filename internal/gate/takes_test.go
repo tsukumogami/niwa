@@ -47,6 +47,127 @@ func takesFixture(t *testing.T) (PathEnv, string) {
 	return env, inst
 }
 
+// When reading the commands panics, before or after it comes to one, a line
+// that may have one is refused and any other passes. A refusal found in
+// another reading of the line stands.
+func TestTakesFailed(t *testing.T) {
+	env, inst := takesFixture(t)
+	env.Cwd = filepath.Join(inst, "held")
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	reason := func(line string, res shellops.Result, ops []shellops.Operation) string {
+		return Decide(Input{Operations: ops, Commands: res.Commands, Instance: inst, Text: line}, Floor(), binder(b), "default").Reason
+	}
+	// other and tool are git under two more names, and mk is another program.
+	bin := t.TempDir()
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\n")
+	writeFile(t, filepath.Join(bin, "mk"), "#!/bin/sh\n")
+	for _, p := range []string{"git", "mk"} {
+		if err := os.Chmod(filepath.Join(bin, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("git", filepath.Join(bin, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(bin, "git"), filepath.Join(bin, "tool")); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range sedWriteShells {
+		o := Floor().ShellopsOptions()
+		o.Cwd, o.Shell, o.Home, o.HomeOf = env.Cwd, shell, env.Home, LookupHome
+		o.Identify = shellops.NewFileIdentify(bin, env.Cwd)
+		planted := o
+		planted.HomeOf = func(string) (string, bool) { panic("planted") }
+		for _, tc := range []struct {
+			cmd    string
+			refuse bool
+		}{
+			{`git clean -fdx`, true},
+			{`git clean -fdx build`, true},
+			{`git stash --all`, true},
+			{`g"it" cl"ean" -fdx`, true},
+			{`f() { git clean -fdx; }; f`, true},
+			{`for o in -fdx; do git clean $o; done`, true},
+			{`sh -c 'git stash -a'`, true},
+			{`GIT clean -fdx`, true},
+			{`Git stash --all`, true},
+			{`/usr/bin/GIT clean -fdx`, true},
+			{`for o in -fdx; do GIT clean $o; done`, true},
+			{"for o in -fdx; do gi\\\nt clean $o; done", true},
+			{`other clean -fdx`, true},
+			{`tool stash -a`, true},
+			{bin + `/tool clean -fdx`, true},
+			{`env other clean -fdx`, true},
+			{`f() { other clean -fdx; }; f`, true},
+			{`for o in -fdx; do tool clean $o; done`, true},
+			{`GIT status`, false},
+			{`GIT clean -fd`, false},
+			{`other clean -fd`, false},
+			{`tool status; make clean`, false},
+			{`make clean -x`, false},
+			{`mk clean -fdx`, false},
+			{`for o in -fdx; do mk clean $o; done`, false},
+			{`git clean -fd`, false},
+			{`git stash -u && git stash pop`, false},
+			{`make clean`, false},
+			{`f() { make clean; }; f`, false},
+			{`for d in a b; do make -C $d clean; done`, false},
+			{`git status`, false},
+		} {
+			for _, line := range []string{`ls ~planted; ` + tc.cmd, tc.cmd + `; ls ~planted`} {
+				res := ClassifyLine(line, o)
+				ops := TakeWrites(line, planted, res, env, time.Minute)
+				switch {
+				case !tc.refuse && len(ops) != 0:
+					t.Errorf("%s: %q: %v, want none", shell, line, ops)
+				case tc.refuse && (len(ops) != 1 || reason(line, res, ops) != reasonLineFailed):
+					t.Errorf("%s: %q: %v (%s), want one refusal (%s)", shell, line, ops, reason(line, res, ops), reasonLineFailed)
+				}
+			}
+		}
+	}
+
+	// The line's first reading panics too: only a command come to before that
+	// adds a refusal.
+	for line, want := range map[string]int{
+		`git clean -fdx; ls ~planted`: 1,
+		`git clean -fd; ls ~planted`:  0,
+		`ls ~planted; git clean -fdx`: 0,
+	} {
+		o := Floor().ShellopsOptions()
+		o.Cwd, o.Shell, o.Home = env.Cwd, "/bin/zsh", env.Home
+		o.HomeOf = func(string) (string, bool) { panic("planted") }
+		res := ClassifyLine(line, o)
+		if ops := TakeWrites(line, o, res, env, time.Minute); !shellops.Unread(res) || len(ops) != want {
+			t.Errorf("%q, read by none: %v, want %d refusals", line, ops, want)
+		}
+	}
+
+	// The second of two readings panics.
+	const line = `git clean -fdx; ls main^x ~planted`
+	o := Floor().ShellopsOptions()
+	calls := 0
+	o.Cwd, o.Shell, o.Home = env.Cwd, "/bin/zsh", env.Home
+	o.HomeOf = func(string) (string, bool) { calls++; return "", false }
+	res := ClassifyLine(line, o)
+	if matches, _ := ResolvePatternWords(res.PatternWords); len(matches) == 0 {
+		t.Fatalf("%q isn't read twice", line)
+	}
+	calls = 0
+	shellops.ClassifyTakes(line, o)
+	left := calls
+	o.HomeOf = func(string) (string, bool) {
+		if left--; left < 0 {
+			panic("planted")
+		}
+		return "", false
+	}
+	ops := TakeWrites(line, o, res, env, time.Minute)
+	if left >= 0 || len(ops) != 1 || ops[0].Reason != ReasonTakes {
+		t.Errorf("%q: %v with %d calls left, want the first reading's refusal", line, ops, left)
+	}
+}
+
 // Taking ignored files along is judged by what the folder holds.
 func TestTakesIgnoredFiles(t *testing.T) {
 	env, inst := takesFixture(t)

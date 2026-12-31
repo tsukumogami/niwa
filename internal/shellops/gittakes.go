@@ -45,10 +45,14 @@ const takeInItem = "i"
 // go through the reading as write targets, which fills them in for a loop's
 // items and a call's words, and nothing else of that reading is returned. over
 // says a limit ended the reading, or that of a loop, on a line with such a
-// command: some may be missing.
-func ClassifyTakes(cmd string, opts Options) (takes []Take, over bool) {
+// command: some may be missing. unread is Unread of the reading: then none is
+// returned, and over says whether the reading came to such a command.
+func ClassifyTakes(cmd string, opts Options) (takes []Take, over, unread bool) {
 	opts.takes = &takesPass{}
 	res := Classify(cmd, opts)
+	if Unread(res) {
+		return nil, opts.takes.seen || opts.takes.over, true
+	}
 	had := map[Take]bool{}
 	for _, w := range res.Writes {
 		if t, ok := unpackTake(w); ok && !had[t] {
@@ -59,14 +63,26 @@ func ClassifyTakes(cmd string, opts Options) (takes []Take, over bool) {
 	stopped := slices.ContainsFunc(res.Operations, func(o Operation) bool {
 		return o.Kind == Unresolved && (o.Reason == ReasonLimit || o.Reason == ReasonUnparseable)
 	})
-	return takes, opts.takes.seen && (opts.takes.over || stopped)
+	return takes, opts.takes.seen && (opts.takes.over || stopped), false
+}
+
+// Unread reports whether res is all Classify returns when its reading panics,
+// or for a text that doesn't parse. Only the second is the same in every
+// reading of the text. A text inside the line that doesn't parse isn't one: the
+// command that runs it is in res.
+func Unread(res Result) bool {
+	return len(res.Commands) == 0 && len(res.Operations) == 1 &&
+		res.Operations[0].Kind == Unresolved && res.Operations[0].Reason == ReasonUnparseable
 }
 
 // MayTakeIgnored reports whether argv may run a git clean or git stash that
 // takes ignored files along, by its words alone. It is for a line whose
 // ClassifyTakes reading ended before it came to the command.
-func MayTakeIgnored(argv []string) bool {
-	git := slices.IndexFunc(argv, func(w string) bool { return path.Base(w) == "git" })
+func MayTakeIgnored(argv []string, opts Options) bool {
+	if !slices.Contains(argv, "clean") && !slices.Contains(argv, "stash") {
+		return false
+	}
+	git := slices.IndexFunc(argv, func(w string) bool { return IsGit(w, opts) })
 	if git < 0 {
 		return false
 	}
@@ -82,6 +98,23 @@ func MayTakeIgnored(argv []string) bool {
 		}
 	}
 	return false
+}
+
+// IsGit reports whether ClassifyTakes' reading looks at what a command that
+// starts with word takes away: word names git in any case, or is another name
+// of the same file (Options.Identify), a shared one included, that the reading
+// doesn't know as a program of its own.
+func IsGit(word string, opts Options) bool {
+	base := foldName(path.Base(word))
+	if base == "git" {
+		return true
+	}
+	listed := func(name string) bool { return foldName(name) == base }
+	if opts.Identify == nil || (&classifier{}).known(base) || slices.ContainsFunc(opts.ReadOnly, listed) || slices.ContainsFunc(opts.Scripts, listed) {
+		return false
+	}
+	tool, _ := opts.Identify(word)
+	return tool == "git"
 }
 
 // packTake returns t as a write target: the reading fills in and carries on a

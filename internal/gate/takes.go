@@ -32,7 +32,10 @@ var maxTakeEntries = 100_000
 // line's own moves lead to, the one it starts in included (lineDirs). Where
 // the line moves to a directory known only at run time, the command isn't
 // looked at: the gate can't see what it reaches.
-func TakeWrites(text string, opts shellops.Options, res shellops.Result, env PathEnv, limit time.Duration) []shellops.Operation {
+//
+// When reading the commands panics and nothing else is found, one gate-write
+// stands for them (ReasonLineFailed), on a line that may have one (mayHoldTake).
+func TakeWrites(text string, opts shellops.Options, res shellops.Result, env PathEnv, limit time.Duration) (out []shellops.Operation) {
 	if !mayTake(text, res) {
 		return nil
 	}
@@ -40,20 +43,32 @@ func TakeWrites(text string, opts shellops.Options, res shellops.Result, env Pat
 	var stop atomic.Bool
 	defer time.AfterFunc(limit, func() { stop.Store(true) }).Stop()
 	opts.Stop = &stop
-	takes, over := shellops.ClassifyTakes(text, opts)
+	var takes []shellops.Take
+	var over, failed, seen bool
+	read := func() {
+		found, more, unread := shellops.ClassifyTakes(text, opts)
+		takes, over = append(takes, found...), over || more && !unread
+		failed, seen = failed || unread, seen || more && unread
+	}
+	read()
 	if len(res.PatternWords) > 0 {
 		// As in ClassifyLine, whose reading refuses a line past the bounds.
 		if matches, _ := ResolvePatternWords(res.PatternWords); len(matches) > 0 {
 			opts.Matches = matches
-			again, more := shellops.ClassifyTakes(text, opts)
-			takes, over = append(takes, again...), over || more
+			read()
 		}
 	}
+	defer func() {
+		// Where res is unread too, the line is unresolved as it is, and only a
+		// command the reading came to adds to that.
+		if failed && len(out) == 0 && (seen || !shellops.Unread(res) && mayHoldTake(text, opts, res)) {
+			out = []shellops.Operation{{Kind: shellops.GateWrite, Reason: ReasonLineFailed}}
+		}
+	}()
 	if stop.Load() && !over {
 		// The reading may have ended before it came to the command.
-		over = slices.ContainsFunc(res.Commands, func(c shellops.Command) bool { return shellops.MayTakeIgnored(c.Argv) })
+		over = slices.ContainsFunc(res.Commands, func(c shellops.Command) bool { return shellops.MayTakeIgnored(c.Argv, opts) })
 	}
-	var out []shellops.Operation
 	if over {
 		out = append(out, shellops.Operation{Kind: shellops.GateWrite, Reason: ReasonTakesMany})
 	}
@@ -127,6 +142,23 @@ func fromCwd(p, cwd string) string {
 func mayTake(text string, res shellops.Result) bool {
 	names := func(s string) bool { return strings.Contains(s, "clean") || strings.Contains(s, "stash") }
 	return names(text) || slices.ContainsFunc(res.Commands, func(c shellops.Command) bool { return slices.ContainsFunc(c.Argv, names) })
+}
+
+// mayHoldTake reports whether a line mayTake names may run a command TakeWrites
+// looks at, by the first reading. It is one of its commands, or the line names
+// git and isn't plain (shellops.PlainCalls), so a loop, a function or a variable
+// may give a command words that reading doesn't have. git counts in any case,
+// and under another name where a command starts with it (shellops.IsGit).
+func mayHoldTake(text string, opts shellops.Options, res shellops.Result) bool {
+	git := func(w string) bool { return strings.Contains(strings.ToLower(w), "git") }
+	named := git(unquoted.Replace(text))
+	for _, c := range res.Commands {
+		if shellops.MayTakeIgnored(c.Argv, opts) {
+			return true
+		}
+		named = named || slices.ContainsFunc(c.Argv, git) || len(c.Argv) > 0 && shellops.IsGit(c.Argv[0], opts)
+	}
+	return named && !shellops.PlainCalls(text)
 }
 
 // takeLook looks through the folders one line's git commands remove files
