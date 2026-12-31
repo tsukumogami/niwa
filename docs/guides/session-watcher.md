@@ -30,19 +30,19 @@ Decision 2 holds the evidence for each class.
 
 A dispatch of a Claude session writes the session's marker to
 `~/.niwa/observer/watched/` and starts the watcher if none is running. So does
-a `niwa resume` of one [recorded gone](#when-a-sessions-id-changes). Every
-other niwa command makes the same check before it does its own work: when a
+a `niwa resume` of one [recorded gone](#when-a-sessions-id-changes). Most
+other niwa commands make the same check before their own work: when a
 marker is there and no watcher holds the lifetime lock
-(`~/.niwa/locks/o-observer.lock`), it starts one and prints one line on
+(`~/.niwa/locks/o-observer.lock`), the command starts one and prints one line on
 standard error, `niwa: started the session watcher again`. A watcher that was
-killed comes back with the next niwa command anyone runs. After killing one
+killed comes back with the next of those commands anyone runs. After killing one
 with SIGKILL, run `niwa observe ensure`: while a session is watched, it starts a
 watcher if none is running, and exits 1 if it can't. If it exits 0 and prints
 nothing, run it again a few seconds later. A killed process can hold the lock a
 moment longer, and a command that looks in that moment takes the watcher for
 running and starts none. `niwa observe run`,
-the watcher itself, never makes the check, and neither do `niwa gate` and the
-guards a review or document session runs on its tool calls. On a host with no marker the check
+the watcher itself, never makes the check, and neither do `niwa sessions` in any
+form, `niwa gate` and the guards a review or document session runs on its tool calls. On a host with no marker the check
 is one directory read; it opens no lock, and the command prints nothing about
 the watcher. Neither does a command that finds a watcher holding the lock,
 unless that watcher is from an older niwa or can't read the session listing
@@ -50,6 +50,17 @@ unless that watcher is from an older niwa or can't read the session listing
 isn't running and couldn't be restarted:` and the reason, and goes on with
 its own work. The start of a watcher for the session `niwa dispatch` or
 `niwa resume` just launched prints nothing.
+
+`niwa sessions` is a plain read, so it leaves the watcher as it finds it: a
+missing one stays missing, and one from an older niwa keeps running. An older
+niwa makes the check there too. A program that polls `niwa sessions` and wants
+the watcher kept up runs `niwa observe ensure` as well. Where such a
+program is all that runs niwa, a watcher that died otherwise stays down until
+someone runs another niwa command, a scheduled `niwa watch` pass runs or the
+[login item](#starting-at-login) does. With an [alert
+route](#alerting-a-person) set, a watcher that is down sends no alerts, armed or
+not, so where nothing but `niwa sessions` runs regularly, turn on the login item
+or run `niwa observe ensure` regularly.
 
 When the observer starts, once it holds the lock and before its first pass,
 it fills in the sessions dispatched before it was running. It reads the
@@ -73,7 +84,7 @@ fills in: the check other commands make reads the watched directory alone.
 A command that starts a watcher writes the time to `~/.niwa/observer/spawned`.
 For 60 seconds after that, no other command starts one while the lock is
 free, so a watcher that dies before it takes the lock isn't started again by
-every command in the meantime. After 60 seconds the file is ignored, and the
+each command that looks in the meantime. After 60 seconds the file is ignored, and the
 next command that finds a marker and a free lock starts a watcher and writes
 the time again. Nothing waits on the file or removes it except a watcher
 that has taken the lock.
@@ -124,8 +135,9 @@ upgrade replaced or removed the file. On macOS it is the path the process
 started from, so a watcher whose old version's directory is gone can't
 answer.
 
-A watcher whose version can't be learned that way is left running, and every
-command prints one line saying so, with the reason and the pid to stop.
+A watcher whose version can't be learned that way is left running, and each
+command that makes the check prints one line saying so, with the reason and the
+pid to stop.
 
 A watcher older than the installed niwa is stopped with SIGTERM and a new
 one started from the installed binary, which waits for the lock the old one
@@ -175,9 +187,9 @@ a different binary reads its version again, and says so once on its log;
 A pass that finds none records the pass as unreadable with no binary named.
 
 When the session listing has failed three passes in a row, the watcher
-writes `~/.niwa/observer/listing-unreadable`, and every niwa command prints
-one line while it is there: `niwa: the session watcher hasn't been able to
-read the session listing since <time> (<n> passes):` and the last error. The
+writes `~/.niwa/observer/listing-unreadable`, and each niwa command that makes
+the check prints one line while it is there: `niwa: the session watcher hasn't
+been able to read the session listing since <time> (<n> passes):` and the last error. The
 first pass that reads a listing removes it, and so does the watcher when it
 starts or ends. The log names each kind of listing failure only once, so this
 line is where a long run of failed passes shows.
@@ -191,7 +203,7 @@ units with it running as without it.
 
 ### Which folders it works in
 
-The watcher serves your whole account and any niwa command may start it, so it
+The watcher serves your whole account and most niwa commands may start it, so it
 never takes `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `TMPDIR`
 from the command that does. A program that runs niwa under temporary folders
 with your own `HOME` can't leave your watcher working in them. The exception is
@@ -234,7 +246,8 @@ from cron for example, still starts or replaces the watcher, on the defaults.
 `niwa dispatch`, `niwa resume` and the `niwa observe` commands say each time
 that a watcher wasn't started or replaced. A dispatch or a resume of another
 agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
-other command says so once for the account, and once that a new watcher is on
+other command that makes the check says so once for the account, and once that a
+new watcher is on
 the defaults; the marks that it did are the
 `~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
 can be the one that says it, and then you won't see it: `niwa observe folders`
@@ -262,9 +275,9 @@ running, and `niwa observe at-login on` over a record it can't read.
 ### Starting at login
 
 A restart of the host ends the watcher, and it comes back with the next niwa
-command anyone runs. On a host with a `niwa watch schedule` that is the first
-scheduled pass after the restart, so such a host already gets its watcher
-back. On any other host, `niwa observe at-login on` installs a login item
+command that makes the check, which `niwa sessions` doesn't. On a host with a
+`niwa watch schedule` that is the first scheduled pass after the restart, so
+such a host already gets its watcher back. On any other host, `niwa observe at-login on` installs a login item
 that does it. It is off until a person turns it on.
 
 ```
@@ -273,8 +286,8 @@ niwa observe at-login status  # what is installed, and where its output goes
 niwa observe at-login off     # remove it
 ```
 
-The item runs `niwa observe ensure`, which is the check every other niwa
-command makes and nothing else: with no marker, or with a current watcher
+The item runs `niwa observe ensure`, which is the check most other niwa
+commands make and nothing else: with no marker, or with a current watcher
 running, it does nothing. It exits 1 when the watcher couldn't be checked or
 started, when it stopped an older watcher and couldn't start the new one, and
 when none is running and it starts none on account of the folders ([Which
@@ -1927,8 +1940,8 @@ session mapping then.
   doesn't replace the running watcher while the file is there. The refusal names
   the file. Look at the session it is named after first: whether niwa cut it
   off is what the file would have said. Once that session's work is safe, delete
-  the file, and the next niwa command can replace the watcher. If an act's
-  outcome was still waiting, the next pass writes a new file from it.
+  the file and run `niwa observe ensure`, which can then replace the watcher. If
+  an act's outcome was still waiting, the next pass writes a new file from it.
 
 ### The same prompt, and no other
 

@@ -116,11 +116,11 @@ auto session standing on a dialog with nobody there moving again through
 niwa retask's stop and wake, with a fixed message, and records what came
 of it. Everywhere else the record says what it would have done.
 
-Any niwa command that finds a watched session and no watcher starts one and
-says so in one line, so a watcher that was killed comes back with the next
-command. The watcher
-stops by itself once every session it watched is finished or gone, and
-writes a final pass line before it goes.
+Most niwa commands that find a watched session and no watcher start one and
+say so in one line, so a watcher that was killed comes back with the next of
+them. niwa sessions starts none, and niwa observe ensure makes this check and
+does nothing else. The watcher stops by itself once every session it watched
+is finished or gone, and writes a final pass line before it goes.
 
 Each session line carries one of these classes, the state it lines up
 with, and the action acting work would have taken (WOULD):
@@ -414,13 +414,13 @@ since turning acting off only holds sessions where they are.`,
 	},
 }
 
-// observeRunCmd is the watcher process dispatch starts, and any other command
-// restarts when it finds a watched session with no watcher. It is hidden
+// observeRunCmd is the watcher process dispatch starts, and most other commands
+// restart when they find a watched session with no watcher. It is hidden
 // because no one runs it by hand: it is started detached, and a second one
 // exits once its wait for the host's lock runs out.
 var observeRunCmd = &cobra.Command{
 	Use:    "run",
-	Short:  "Run the session watcher (started by niwa dispatch and restarted by any niwa command)",
+	Short:  "Run the session watcher (started by niwa dispatch and restarted by most niwa commands)",
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	// No hook of its own: rootPersistentPreRun runs for it and returns right

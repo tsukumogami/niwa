@@ -219,14 +219,22 @@ func handToObserver(home string, write func(watchedDir string) error) (watcherOu
 	return ensureWatcher(home)
 }
 
-// observerRestartedLine is the one line any other command prints when it
-// found a watched session and no watcher, and started one.
+// observerRestartedLine is the one line a command that makes restartWatcher's
+// check prints when it found a watched session and no watcher, and started
+// one.
 const observerRestartedLine = "niwa: started the session watcher again"
 
-// observerRestartFailedLine is the one line any other command prints when it
+// observerRestartFailedLine is the one line such a command prints when it
 // found a watched session and no watcher, and couldn't start one. The command
 // goes on: the watcher is never a reason for a command to fail.
 const observerRestartFailedLine = "niwa: the session watcher isn't running and couldn't be restarted: "
+
+// watcherCheckHelp is in the help of a command that only reads or changes
+// nothing itself, but that niwa makes the watcher check before. Programs and
+// people take "changes nothing" for the whole run, so the help says what the run
+// may do.
+const watcherCheckHelp = `Before it runs, niwa checks that the session watcher is up, and may start or
+replace it.`
 
 // restartWatcher is the check niwa's commands run from the root's hook, all
 // but the few rootPersistentPreRun leaves out: a watched session with no watcher gets one, and a
@@ -286,7 +294,7 @@ type watcherOutcome struct {
 // watcher is running, it replaces it if it is from an older niwa, unless a
 // start in the last observe.SpawnedFresh may already be replacing it. It does
 // neither while the account's folders can't be told (foldersForStart).
-// Dispatch, resume and every other command go through this same check. Two commands
+// Dispatch, resume and restartWatcher go through this same check. Two commands
 // checking at once may both start one; the watchers' own exclusive lock keeps
 // one of them and the other exits.
 func ensureWatcher(home string) (watcherOutcome, error) {

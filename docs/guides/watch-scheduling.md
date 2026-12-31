@@ -95,10 +95,12 @@ agent's first pass starts.
 
 `--dry-run` prints every file install would write, with its content and
 mode, the crontab block it would add, and every command it would run, in
-order. It changes nothing, and it doesn't ask `gh` for the token, so a
-missing token shows only at the real install. It still runs the scheduler
-probe and the other checks above. The gate lets a plain `--dry-run` of it
-run without asking (see the help forms in the gate policy guide):
+order. The dry run itself changes nothing, though before it runs niwa checks
+that the session watcher is up, and may start or replace it. It doesn't ask
+`gh` for the token, so a missing token shows only at the real install. It
+still runs the scheduler probe and the other checks above. The gate lets a
+plain `--dry-run` of it run without asking (see the help forms in the gate
+policy guide):
 
 ```
 niwa watch schedule install --dry-run

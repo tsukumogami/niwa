@@ -200,11 +200,13 @@ staged document session takes its workflow plugin from it (see "The launch
 carries the workflow plugin" in `watch-reviews.md`). Dispatch never targets
 such an instance.
 
-Dispatch decides from the config whether to read the list, not from whether
-the file is there. The one exception is an instance state file dispatch
-can't read: the recorded setting is then unknown, so a list that is there
-counts as the setting being on. For a Claude Code worker it adds a `--plugin-dir` pair for
-each listed plugin after the caller's `plugin_dirs`. When the caller's
+Dispatch decides whether to read the list from the setting the instance's
+state records, the one the instance was made with, not from whether the file
+is there. The one exception is an instance state file dispatch can't read: the
+recorded setting is then unknown, so the setting counts as on when
+`workspace.toml` had it on as the dispatch started, or when the list is there.
+For a Claude Code worker it adds a `--plugin-dir` pair for each listed plugin
+after the caller's `plugin_dirs`. When the caller's
 `plugin_dirs` already hold a plugin with the same name, niwa's own included,
 the caller's copy wins and the listed one is left out. Each listed copy gets
 the checks a caller's plugin directory gets: a directory that isn't writable

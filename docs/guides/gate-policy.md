@@ -1122,7 +1122,7 @@ knows which flags take a value and which subcommands exist:
     show-environment`. On macOS it runs nothing to pick launchd.
   - It reads the global config, the workspace and the environment it
     would capture, and looks `niwa` and `gh` up on `PATH`.
-  - Like every niwa command but the gate, it passes through niwa's start-up
+  - Like most niwa commands, it passes through niwa's start-up
     check. That check starts the session watcher (`niwa observe run`,
     detached) when a dispatched session's marker has no watcher running, and
     may print the watch failure notice. A help form doesn't, since `--help`

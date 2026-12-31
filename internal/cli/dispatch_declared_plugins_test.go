@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -421,6 +422,102 @@ func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestDispatch_PluginListFollowsTheInstancesSetting checks a dispatch takes
+// [claude] leave_user_config from the new instance's state, whatever the
+// workspace configuration it read at the start says. With a state it can't
+// read, the setting counts as on when that configuration has it on or the list
+// is there. A list that is missing with the setting on refuses the launch.
+func TestDispatch_PluginListFollowsTheInstancesSetting(t *testing.T) {
+	const on, off, unreadable, missing = "on", "off", "unreadable", "missing"
+	for _, tc := range []struct {
+		name   string
+		state  string
+		config bool
+		list   bool
+		// refused: the launch is refused for the missing list. plugins: the
+		// worker is given niwa's own plugin from the list.
+		refused, plugins bool
+	}{
+		{name: "on, and the configuration agrees", state: on, config: true, list: true, plugins: true},
+		{name: "on, the configuration read before had it off", state: on, list: true, plugins: true},
+		{name: "on, the list missing", state: on, config: true, refused: true},
+		{name: "on, the configuration read before had it off, the list missing", state: on, refused: true},
+		{name: "off, and the configuration agrees", state: off},
+		{name: "off, the configuration read before had it on", state: off, config: true},
+		{name: "off, a list there", state: off, config: true, list: true},
+		{name: "unreadable state, the configuration on", state: unreadable, config: true, list: true, plugins: true},
+		{name: "unreadable state, the configuration on, the list missing", state: unreadable, config: true, refused: true},
+		{name: "unreadable state, the configuration off, a list there", state: unreadable, list: true, plugins: true},
+		{name: "unreadable state, the configuration off, no list", state: unreadable},
+		{name: "no state file, the configuration on", state: missing, config: true, list: true, plugins: true},
+		{name: "no state file, the configuration on, the list missing", state: missing, config: true, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, f := newDispatchGoldenFixture(t, false)
+			if tc.config {
+				writeClaudeTable(t, root, "leave_user_config = true")
+			}
+			var niwa string
+			provisionFake := provisionInstanceFunc
+			provisionInstanceFunc = func(ctx context.Context, root, config, prefix, sep string, n int) (provisionResult, error) {
+				res, err := provisionFake(ctx, root, config, prefix, sep, n)
+				if err != nil {
+					return res, err
+				}
+				if tc.list {
+					niwa = niwaOwnTestTree(t, res.Path)
+					writeDeclaredTestList(t, res.Path, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, nil)
+				}
+				switch tc.state {
+				case on:
+					setLeaveUserConfig(t, res.Path)
+				case unreadable:
+					if err := os.WriteFile(filepath.Join(res.Path, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				case missing:
+					if err := os.Remove(filepath.Join(res.Path, workspace.StateDir, workspace.StateFile)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return res, nil
+			}
+			var argv []string
+			launchFake := dispatchLaunch
+			dispatchLaunch = func(ctx context.Context, req launchRequest) error {
+				argv = req.Passthrough
+				return launchFake(ctx, req)
+			}
+
+			_, stderr, _, err := runDispatchCommandLine(t, []string{"--detach", "do a thing"})
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), "the launch plugin list is missing") {
+					t.Fatalf("err = %v, want the missing-list refusal; stderr:\n%s", err, stderr)
+				}
+				if f.launchCalled != 0 || f.destroyCalled != 1 {
+					t.Errorf("launched %d times and removed %d instances, want 0 and 1", f.launchCalled, f.destroyCalled)
+				}
+				return
+			}
+			if err != nil || f.launchCalled != 1 {
+				t.Fatalf("err %v, launched %d times; want the dispatch to go on; stderr:\n%s", err, f.launchCalled, stderr)
+			}
+			var got, want []string
+			for i, el := range argv {
+				if el == "--plugin-dir" && i+1 < len(argv) {
+					got = append(got, argv[i+1])
+				}
+			}
+			if tc.plugins {
+				want = []string{niwa}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("plugin dirs = %q, want %q", got, want)
 			}
 		})
 	}

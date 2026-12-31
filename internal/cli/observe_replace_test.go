@@ -226,7 +226,7 @@ func TestAWatcherOfUnknownVersionIsLeftWithOneLine(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		out := runRootHook(t, observeLogCmd)
-		want := "niwa: the session watcher's niwa version can't be told (fork/exec /opt/niwa-0.59.1/niwa: no such file or directory) and niwa 0.66.0 is installed, so it's left running; stop it (kill 4242) to have the next niwa command start one from niwa 0.66.0\n"
+		want := "niwa: the session watcher's niwa version can't be told (fork/exec /opt/niwa-0.59.1/niwa: no such file or directory) and niwa 0.66.0 is installed, so it's left running; stop it (kill 4242) and, once it has ended, run niwa observe ensure to start one from niwa 0.66.0\n"
 		if out != want {
 			t.Fatalf("stderr = %q, want %q", out, want)
 		}

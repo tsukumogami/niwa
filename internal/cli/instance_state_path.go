@@ -51,8 +51,9 @@ otherwise the variable is ignored and the caller's own file is the answer, as
 it is for a session that carries no caller key. A missing own file means the
 session runs in the mode it was dispatched with and has an empty ledger.
 
-The command only reads. No niwa command that writes session state finds its
-target through NIWA_RESUMED_FROM or this command.
+The command itself only reads. No niwa command that writes session state finds
+its target through NIWA_RESUMED_FROM or this command.
+` + watcherCheckHelp + `
 
 --json prints one niwa.instance.statepath/v1 document, or a niwa.refusal/v1 document
 on a refusal.`,

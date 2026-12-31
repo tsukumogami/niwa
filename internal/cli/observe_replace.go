@@ -23,7 +23,7 @@ import (
 //
 // A watcher keeps running the niwa binary that started it until it has
 // nothing left to watch, which on a host that keeps dispatching can be days.
-// When the check every command makes finds a watcher running, it also asks
+// When the check most commands make finds a watcher running, it also asks
 // which niwa that watcher is. A watcher older than the installed niwa is
 // stopped and a new one started from the installed binary, with one line
 // saying so, unless:
@@ -181,7 +181,7 @@ const (
 // watcherUnknownLine is the line for a running watcher whose version
 // couldn't be learned (its program gone, or not a niwa that answers
 // --version).
-const watcherUnknownLine = "niwa: the session watcher's niwa version can't be told (%s) and niwa %s is installed, so it's left running; stop it (kill %d) to have the next niwa command start one from niwa %s"
+const watcherUnknownLine = "niwa: the session watcher's niwa version can't be told (%s) and niwa %s is installed, so it's left running; stop it (kill %d) and, once it has ended, run niwa observe ensure to start one from niwa %s"
 
 // replaceOldWatcher replaces the running watcher pid when it is older than
 // this niwa and nothing above forbids it. The outcome's note is the one line

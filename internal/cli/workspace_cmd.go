@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/testfault"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -27,6 +28,12 @@ const (
 	// refusals.
 	verbWorkspaceList  = "workspace list"
 	verbWorkspaceCheck = "workspace check"
+
+	// enclosingPrevCheckMark is the testfault label checked after
+	// enclosingWorkspaceRoot finds no configuration in a directory and before
+	// it looks for .niwa.prev there, so a test can finish a refresh between
+	// the two looks.
+	enclosingPrevCheckMark = "enclosing-prev-check"
 
 	workspaceJSONFlag = "json"
 )
@@ -45,8 +52,9 @@ func newWorkspaceCmd() *cobra.Command {
 
 niwa workspace list prints every workspace in the registry with what its root
 holds. niwa workspace check <folder> says whether a folder is a workspace root
-with a configuration niwa can use. Neither writes, takes a lock or repairs
-anything, and neither makes a network call.
+with a configuration niwa can use. Neither command itself writes, takes a lock
+or repairs anything, and neither makes a network call.
+` + watcherCheckHelp + `
 
 niwa workspace make makes a workspace in a folder from a list of
 repositories, registers it and creates its first instance. niwa workspace
@@ -65,8 +73,11 @@ its root. A stale entry, whose root is gone or no longer holds a workspace, is
 listed with that state. For a root that holds a workspace the row also counts
 its instances and the distinct repositories their last apply recorded.
 
-The listing reads the registry and the disk only. A root registered under two
-names, or reached through a symlink, is read once and listed under each name.
+The listing itself reads the registry and the disk only. A root registered
+under two names, or reached through a symlink, is read once and listed under
+each name.
+
+` + watcherCheckHelp + `
 
 --json prints one niwa.workspace.list/v1 document, or a niwa.refusal/v1
 document on a refusal.`,
@@ -91,8 +102,11 @@ when there is one); its configuration can't be read; the configuration isn't
 valid TOML; or it fails niwa's checks.
 
 The configuration is validated in memory. Secret references aren't resolved,
-so the check runs no provider and makes no network call. Nothing is written,
-no lock is taken and an interrupted refresh is reported, not repaired.
+so the check runs no provider and makes no network call. The command itself
+writes nothing and takes no lock, and an interrupted refresh is reported, not
+repaired.
+
+` + watcherCheckHelp + `
 
 --json prints one niwa.workspace.check/v1 document, or a niwa.refusal/v1
 document on a refusal.`,
@@ -335,8 +349,9 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	switch sessionlist.ProbeWorkspaceRoot(abs) {
 	case clidoc.RowOK:
 	case clidoc.RowMidRefresh:
-		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh,
-			"%s was left partway through a configuration refresh: it holds %s%s but no %s/%s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir, config.ConfigFile)
+		if left := leftMidRefresh(abs); left != "" {
+			return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh, "%s %s", folder, left)
+		}
 	case clidoc.RowRootUnreadable:
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
 	default:
@@ -430,7 +445,9 @@ func refuseNotARoot(folder, abs string) error {
 // and returns "" when there is none. It only stats. Where Discover would
 // restore a configuration an interrupted refresh left in .niwa.prev, under the
 // snapshot lock, this refuses mid-refresh instead, so nothing is renamed or
-// locked. workspace.ClassifyCwd isn't used because it calls config.Discover.
+// locked, and names what to run. A refresh still running can give that refusal
+// too, for the moment between its two renames.
+// workspace.ClassifyCwd isn't used because it calls config.Discover.
 //
 // A stat that fails counts as nothing there, as it does in Discover. Inside
 // an instance it passes over every directory within it, as Discover does, so
@@ -448,9 +465,21 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 		if present, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
 			return dir, nil
 		}
+		if err := testfault.Maybe(enclosingPrevCheckMark); err != nil {
+			return "", err
+		}
 		if prev, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile)); prev {
+			left := leftMidRefresh(dir)
+			if left == "" {
+				return dir, nil
+			}
 			return "", enginebase.Refuse(clidoc.ReasonMidRefresh,
-				"the workspace at %s, which holds this folder, was left partway through a configuration refresh", dir)
+				"the workspace at %s, which holds this folder, %s", dir, left)
+		}
+		// A refresh may have finished between the two looks, so .niwa is
+		// looked for again.
+		if present, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
+			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -458,6 +487,26 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 		}
 		dir = parent
 	}
+}
+
+// leftMidRefresh says how a refresh left the workspace at root, whose
+// configuration was found in .niwa.prev and not in .niwa, and what to run:
+// niwa list puts a missing .niwa back, and names the two folders for a person
+// to settle when .niwa is there without its workspace.toml. It is "" when .niwa
+// has its workspace.toml by now, since a refresh finished meanwhile. root is an
+// absolute path, for a reader who may be anywhere.
+func leftMidRefresh(root string) string {
+	const was = "was left partway through a configuration refresh: "
+	configDir := filepath.Join(root, config.ConfigDir)
+	if _, err := os.Lstat(configDir); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf(was+"%[1]s is missing and %[1]s%[2]s holds the configuration. If a second try says the same, run niwa list at %[3]s, which puts it back",
+			config.ConfigDir, config.PrevSuffix, root)
+	}
+	if present, _ := sessionlist.ProbeConfigFile(filepath.Join(configDir, config.ConfigFile)); present {
+		return ""
+	}
+	return fmt.Sprintf(was+"%[1]s has no %[2]s, and %[1]s%[3]s is beside it. Run niwa list at %[4]s, which names both folders for a person to compare; niwa moves neither",
+		config.ConfigDir, config.ConfigFile, config.PrevSuffix, root)
 }
 
 // printWorkspaceCheck prints a successful check for a person.

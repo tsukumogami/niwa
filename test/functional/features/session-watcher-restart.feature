@@ -1,9 +1,10 @@
-Feature: any niwa command restarts a killed session watcher, and the watcher ends once nothing is left to watch
-  Dispatch starts the session watcher, and every other niwa command checks
+Feature: niwa commands restart a killed session watcher, niwa sessions leaves it alone, and the watcher ends once nothing is left to watch
+  Dispatch starts the session watcher, and most other niwa commands check
   for it too: a watched session with no watcher holding the lifetime lock gets
   a new watcher, started the way dispatch starts one, in the observer
   directory, and the command says so in one line on standard error. A command
-  that finds a watcher holding the lock says nothing about it. A watcher
+  that finds a watcher holding the lock says nothing about it. niwa sessions
+  is a plain read and doesn't check. A watcher
   whose pass leaves no watched session records a final
   pass line and exits, and with no marker left no command starts another.
 
@@ -41,6 +42,24 @@ Feature: any niwa command restarts a killed session watcher, and the watcher end
     When I run "niwa list" from the workspace root
     Then the exit code is 0
     And the error output does not contain "session watcher"
+    And exactly 1 session watcher is running
+
+  @critical
+  Scenario: listing the sessions starts no watcher, and the next niwa list does
+    Given a fake claude for dispatch with session "f3f3f3f3-0000-4000-8000-000000000007"
+    When I run "niwa dispatch only-listed --detach" from the workspace root
+    Then the exit code is 0
+    And exactly 1 session watcher is running
+    When the session watcher is killed
+    Then exactly 0 session watchers are running
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the output contains "f3f3f3f3-0000-4000-8000-000000000007"
+    And the error output does not contain "session watcher"
+    And exactly 0 session watchers are running
+    When I run "niwa list" from the workspace root
+    Then the exit code is 0
+    And the error output has exactly 1 line containing "niwa: started the session watcher again"
     And exactly 1 session watcher is running
 
   @critical

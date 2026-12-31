@@ -188,7 +188,19 @@ with `not-in-workspace`, the word `niwa workspace check` gives for such a
 folder, and the human line says to run the command from within a workspace or
 pass `--workspace`. Finding the workspace from the working directory works
 the way other niwa commands find it, so a workspace left mid-refresh has its
-configuration restored first, with a line on standard error saying so.
+configuration restored first, with a line on standard error saying so. `niwa
+sessions` only looks: it leaves such a workspace as it is and refuses with
+`mid-refresh`, because which session is meant, the staged reviews and the
+workspace's mode command are read from the folder a refresh replaces.
+
+A refresh that is still running can give `mid-refresh` for a moment, so a
+program can try once more. After an interrupted one, trying again doesn't help:
+the refusal lasts until another command, such as `niwa list`, or a person ends
+it. Its `detail` gives the workspace root's path and says which of two cases it
+is. With `.niwa` missing, `niwa list` run at the workspace root puts the
+configuration back. With a `.niwa` that has no `workspace.toml` beside
+`.niwa.prev`, niwa moves neither: `niwa list` run there names the two folders,
+and a person has to compare them and settle which one to keep.
 
 ## Versioning
 
@@ -1113,6 +1125,19 @@ text listing and `--json` give the same rows. When no review was ever staged in
 any workspace registered on the host, `--session-role pr-reviewer` lists no row
 and exits 0.
 
+`niwa sessions` is a plain read in every form: the listing, one session's facts
+and `--last-message`, with `--json` or without. It writes no file, starts no
+session watcher and stops none. Before most other commands, those that only
+report included, niwa checks that the
+[session watcher](session-watcher.md#when-the-watcher-runs) is up, and may start
+or replace it.
+
+To tell whether the installed niwa has this, look for the words `It starts no
+session watcher` in the output of `niwa sessions --help`, where they stand on one
+line. Asking for the help starts nothing on any version. An older niwa doesn't
+have the words, and makes the check before `niwa sessions` too. A program that
+polls `niwa sessions` and wants the watcher kept up runs `niwa observe ensure`.
+
 Each `workspaces` entry:
 
 | Field | Value |
@@ -1259,9 +1284,10 @@ problems always gets the same word:
    read. niwa checks those limits before the syntax, so a file past one can get
    this word without being valid TOML.
 
-The check writes nothing, takes no lock and repairs nothing. It reads the
-configuration and validates it in memory, so it resolves no secret reference
-and makes no network call.
+The check itself writes nothing, takes no lock and repairs nothing. It reads the
+configuration and validates it in memory, so it resolves no secret reference and
+makes no network call. Before it runs, niwa checks that the session watcher is
+up, and may start or replace it.
 
 ### niwa.create.progress/v1
 
@@ -2936,9 +2962,9 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse, or it is past niwa's limits on size and nesting |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
-| `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
+| `mid-refresh` | workspace check, sessions | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path, kept clear | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, sessions, dispatch, workspace retry, instance state-path, kept clear | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check, authority change | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks, or it is past niwa's limits on size and nesting |

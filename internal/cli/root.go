@@ -99,7 +99,13 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	// first, the check would start the watcher, or fail and hold off the next
 	// one, and the item's run would pass having done nothing. observe folders
 	// set and clear change what a start goes by and then make it themselves.
-	if cmd != observeAtLoginOnCmd && cmd != observeFoldersSetCmd && cmd != observeFoldersClearCmd {
+	//
+	// niwa sessions leaves the check out because it is a plain read: people and
+	// programs list sessions with it, and its help promises that it starts no
+	// watcher. The command itself is compared, not its name, so another command
+	// called sessions still makes the check. The notice below stays: it only
+	// reads.
+	if cmd != observeAtLoginOnCmd && cmd != observeFoldersSetCmd && cmd != observeFoldersClearCmd && cmd != sessionsCmd {
 		restartWatcher(cmd.ErrOrStderr(), home, foldersVoiceOf(cmd))
 	}
 	// After the observe run return, like the restart check: the watcher must

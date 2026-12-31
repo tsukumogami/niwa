@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestEnclosingWorkspaceRoot_CheckoutInsideInstance pins that a repository
@@ -59,5 +60,62 @@ func TestEnclosingWorkspaceRoot_CheckoutInsideInstance(t *testing.T) {
 		if got, err := enclosingWorkspaceRoot(dir); err == nil || !strings.Contains(err.Error(), "through a link") {
 			t.Errorf("enclosingWorkspaceRoot(%s) = %q, %v; want a refusal naming the link", dir, got, err)
 		}
+	}
+}
+
+// A refresh can put the new .niwa in place and remove .niwa.prev between the
+// lookup's two looks, so neither is found. The workspace is still there: the
+// answer is its root, not none and not the root of a workspace around it.
+func TestEnclosingWorkspaceRoot_RefreshFinishedBetweenLooks(t *testing.T) {
+	for name, outer := range map[string]bool{"no workspace around it": false, "inside another workspace": true} {
+		t.Run(name, func(t *testing.T) {
+			around := t.TempDir()
+			if outer {
+				writeTestFile(t, filepath.Join(around, ".niwa", "workspace.toml"), "\n")
+			}
+			root := filepath.Join(around, "inner")
+			configDir := filepath.Join(root, ".niwa")
+			prevDir := filepath.Join(root, ".niwa.prev")
+			writeTestFile(t, filepath.Join(prevDir, "workspace.toml"), "\n")
+
+			release := filepath.Join(t.TempDir(), "release")
+			t.Setenv("NIWA_TEST_FAULT", "hold:"+release+"@"+enclosingPrevCheckMark)
+			t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+			type answer struct {
+				root string
+				err  error
+			}
+			got := make(chan answer, 1)
+			go func() {
+				// From the root itself, so the first look held is at the
+				// directory being refreshed.
+				r, err := enclosingWorkspaceRoot(root)
+				got <- answer{r, err}
+			}()
+			// The lookup has missed .niwa and not yet looked for .niwa.prev.
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				if _, err := os.Stat(release + ".held"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the lookup never reached its second look")
+				}
+			}
+			writeTestFile(t, filepath.Join(configDir, "workspace.toml"), "\n")
+			if err := os.RemoveAll(prevDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case a := <-got:
+				if a.err != nil || a.root != root {
+					t.Errorf("enclosingWorkspaceRoot(%s) = %q, %v; want %q", root, a.root, a.err, root)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the lookup didn't return after the release")
+			}
+		})
 	}
 }

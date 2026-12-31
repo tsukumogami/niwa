@@ -688,7 +688,7 @@ through a symbolic link into an instance.
 | `inside-agent-session` | Run your program outside an agent's session |
 | `folder-missing` | Correct `WorkspaceRoot`: nothing is there |
 | `not-workspace-root` | Name the folder that holds `.niwa/workspace.toml` |
-| `mid-refresh` | Run a niwa command in the workspace, which puts its configuration back, and call again |
+| `mid-refresh` | Run `niwa list` at the workspace root. It puts the configuration back, or names the two folders a person has to compare and settle first. Then call again |
 | `config-unreadable` | Make the workspace's `.niwa/workspace.toml` readable |
 | `config-syntax` | Correct the TOML at the place the message names |
 | `config-invalid` | Correct the setting the message names |

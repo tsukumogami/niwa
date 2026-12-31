@@ -25,7 +25,7 @@ import (
 
 // Which folders the session watcher works in.
 //
-// The watcher serves the whole account and any niwa command may start it, so
+// The watcher serves the whole account and most niwa commands may start it, so
 // it never gets CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, XDG_STATE_HOME or TMPDIR
 // from the command that does. The three folders come from what a person
 // chose, the record niwa observe folders set and niwa observe at-login
@@ -286,7 +286,7 @@ var observeFoldersCmd = &cobra.Command{
 	Short: "Show which folders the session watcher works in",
 	Long: `Show which folders the session watcher works in.
 
-One session watcher serves your whole account, and any niwa command may start
+One session watcher serves your whole account, and most niwa commands may start
 it, so it never takes its folders from that command. A watcher that starts
 gets the folders recorded with niwa observe folders set or niwa observe
 at-login on. With none recorded it gets the ones a login item was installed
@@ -296,8 +296,8 @@ with, and with no login item the defaults: ~/.claude, ~/.config and
 With none recorded and no login item, a niwa command run with
 CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME or XDG_STATE_HOME set to another folder
 starts no watcher and leaves an older one running. niwa dispatch, niwa resume
-and the niwa observe commands say so each time, any other command once for the
-account.
+and the niwa observe commands say so each time, and any other command that
+checks for the watcher says so once for the account.
 Only the commands that settle the folders start or replace one there: niwa
 observe folders set and niwa observe at-login on record that shell's folders
 first, and niwa observe folders clear goes by the defaults.
@@ -305,7 +305,8 @@ If you keep your folders elsewhere, run niwa observe folders set once.
 
 This prints the folders the next watcher gets. It exits 1 when they can't be
 read or one of them can't be used; no watcher starts until that is put right.
-It changes nothing.`,
+The command itself changes nothing.
+` + watcherCheckHelp,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -466,11 +467,11 @@ func renewWatcher(home string) (string, error) {
 	}
 	installed, v := bareVersion(installedNiwaVersion()), runningWatcherVersion(home, c.PID)
 	if v.Version == "" {
-		return left("its niwa version can't be told; stop it (kill %d) to have the next niwa command start one with these folders", c.PID)
+		return left("its niwa version can't be told; stop it (kill %d) and, once it has ended, run niwa observe ensure to start one with these folders", c.PID)
 	}
 	running, released := parseRelease(v.Version)
 	if this, ok := parseRelease(installed); bareVersion(v.Version) != installed && (!released || !ok || !olderRelease(running, this)) {
-		return left("it is niwa %s and this is niwa %s; run this with that niwa, or stop the watcher (kill %d) to have the next niwa command start one", bareVersion(v.Version), installed, c.PID)
+		return left("it is niwa %s and this is niwa %s; run this with that niwa, or stop the watcher (kill %d) and, once it has ended, run niwa observe ensure to start one", bareVersion(v.Version), installed, c.PID)
 	}
 	if why := replacementBlock(home, c.PID, v); why != "" {
 		return left("it is niwa %s, %s", bareVersion(v.Version), why)
