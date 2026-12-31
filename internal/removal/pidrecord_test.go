@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 )
 
 // pidStart is the start time the pid record tests give their records.
@@ -373,6 +375,7 @@ func TestReadProcessMatchesTheListing(t *testing.T) {
 		t.Skip("no sleep: ", err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	ownargs.Wait(t, cmd)
 	env := NewProcessEnv(os.Getenv("PATH"), t.TempDir())
 	info, err := env.ReadProcess(context.Background(), cmd.Process.Pid)
 	if err != nil {

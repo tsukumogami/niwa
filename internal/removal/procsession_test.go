@@ -37,7 +37,8 @@ func init() {
 // and returns once the child is running its own code. os/exec's Start returns
 // when the child's close-on-exec descriptors close, and on Linux the kernel
 // closes them part way through exec, before it records where the new
-// program's arguments are: /proc/<pid>/cmdline read in that window is empty.
+// program's arguments are: /proc/<pid>/cmdline read in that window is empty, or
+// still this program's.
 // The byte the sleeper writes once it runs closes the window.
 func startSleeper(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()

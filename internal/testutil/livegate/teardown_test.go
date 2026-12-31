@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 )
 
 // fakeTB stands in for the testing.TB a gate body gets, so a body can fail
@@ -300,7 +302,8 @@ func TestDeadlineCutsOffStalledProbe(t *testing.T) {
 }
 
 // startSleeper starts the test binary as a sleeping process whose command
-// line names root, and reaps it when it exits.
+// line names root, returns once it shows that command line, and reaps it when it
+// exits.
 func startSleeper(t *testing.T, root, mode string, extraEnv ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
@@ -319,6 +322,7 @@ func startSleeper(t *testing.T, root, mode string, extraEnv ...string) *exec.Cmd
 		_ = cmd.Process.Kill()
 		<-done
 	})
+	ownargs.Wait(t, cmd)
 	return cmd
 }
 
