@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -113,6 +114,10 @@ type Check struct {
 	// leaves them empty.
 	Items    []CheckItem
 	Sessions []string
+	// Reason is a fixed word for why the check keeps, one of
+	// clidoc.VerdictCheckReasons, for a caller that has to tell this cause
+	// from the check's others. Empty for every cause that has no word.
+	Reason   string
 	Evidence string
 	// What is Evidence without the names in it, set by a keep whose evidence
 	// may name only the first few. All of them are then in Listed, when that
@@ -607,14 +612,16 @@ const EvidenceStoppedUnmarked = "its session is stopped and it carries no retire
 // checkLiveness keeps a unit whose session isn't proven gone, and one with a
 // live process whose working directory is inside the instance. A stopped
 // session passes only for a unit that carries a valid retire mark (Marked);
-// a stopped unit with no mark keeps. A process listing that is missing or
-// failed keeps every unit it would have cleared.
+// a stopped unit with no mark keeps, and what the look at the processes finds
+// comes after that keep as checks of their own. A process listing that is
+// missing or failed keeps every unit it would have cleared.
 func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
+	var keeps []Check
 	switch u.Liveness {
 	case LivenessGone:
 	case LivenessStopped:
 		if !u.Marked {
-			return []Check{{Class: KeepHeld, Evidence: EvidenceStoppedUnmarked}}
+			keeps = append(keeps, Check{Class: KeepHeld, Reason: clidoc.CheckReasonStoppedUnmarked, Evidence: EvidenceStoppedUnmarked})
 		}
 	case LivenessLive:
 		// A unit read live for a reason other than its own session -- a
@@ -635,8 +642,8 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 	// can't word a live process differently. The session is gone or stopped
 	// here, so the unit's registered helpers are left out of the listing:
 	// each matched by pid and start time, so a reused pid still keeps.
-	_, keeps := readTree(p.Processes.WithoutHelpers(u.Helpers), u.InstancePath)
-	return keeps
+	_, inside := readTree(p.Processes.WithoutHelpers(u.Helpers), u.InstancePath)
+	return append(keeps, inside...)
 }
 
 // relOrSelf is p relative to base, or p itself when it isn't under base.
