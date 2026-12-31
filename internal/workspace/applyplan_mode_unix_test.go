@@ -19,9 +19,9 @@ import (
 // mode — without racing those parallel tests.
 
 func TestApplyPlanWriteFileHonorsModeUnderUmask077(t *testing.T) {
-	if os.Getenv("NIWA_APPLYPLAN_UMASK_HELPER") == "1" {
+	if os.Getenv("NIWA_TEST_APPLYPLAN_UMASK_HELPER") == "1" {
 		syscall.Umask(0o077)
-		dir := os.Getenv("NIWA_APPLYPLAN_UMASK_DIR")
+		dir := os.Getenv("NIWA_TEST_APPLYPLAN_UMASK_DIR")
 		nested := filepath.Join(dir, "a", "b", "settings.json")
 		secret := filepath.Join(dir, "env.local")
 		script := filepath.Join(dir, "hook.sh")
@@ -35,17 +35,16 @@ func TestApplyPlanWriteFileHonorsModeUnderUmask077(t *testing.T) {
 			scriptEntry,
 		}})
 		if err != nil {
-			os.Stderr.WriteString(err.Error())
-			os.Exit(1)
+			t.Fatal(err)
 		}
-		os.Exit(0)
+		return
 	}
 
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestApplyPlanWriteFileHonorsModeUnderUmask077$")
 	cmd.Env = append(os.Environ(),
-		"NIWA_APPLYPLAN_UMASK_HELPER=1",
-		"NIWA_APPLYPLAN_UMASK_DIR="+dir,
+		"NIWA_TEST_APPLYPLAN_UMASK_HELPER=1",
+		"NIWA_TEST_APPLYPLAN_UMASK_DIR="+dir,
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

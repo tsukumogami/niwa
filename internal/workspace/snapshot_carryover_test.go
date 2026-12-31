@@ -28,6 +28,10 @@ func writeLocal(t *testing.T, configDir, rel, content string, mode os.FileMode) 
 	if err := os.WriteFile(p, []byte(content), mode); err != nil {
 		t.Fatal(err)
 	}
+	// The umask narrows WriteFile's mode.
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func readLocal(t *testing.T, configDir, rel string) string {
