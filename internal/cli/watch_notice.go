@@ -27,7 +27,7 @@ const watchFailureThreshold = 3
 //
 // The workspace is found with enclosingWorkspaceRoot, which only stats, rather
 // than config.Discover, which can rename an interrupted refresh's .niwa.prev
-// back under the snapshot lock: a check every command runs must not change
+// back under the snapshot lock: a check most commands run must not change
 // the workspace it is looking at.
 func printWatchFailureNotice(w io.Writer, home, cwd string) {
 	if home == "" || cwd == "" {

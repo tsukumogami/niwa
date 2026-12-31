@@ -23,7 +23,7 @@ import (
 //
 // A watcher keeps running the niwa binary that started it until it has
 // nothing left to watch, which on a host that keeps dispatching can be days.
-// When the check every command makes finds a watcher running, it also asks
+// When the check most commands make finds a watcher running, it also asks
 // which niwa that watcher is. A watcher older than the installed niwa is
 // stopped and a new one started from the installed binary, with one line
 // saying so, unless:

@@ -52,11 +52,13 @@ var observeEnsureCmd = &cobra.Command{
 	Short: "Start the session watcher if a session is watched and it isn't running",
 	Long: `Start the session watcher if a session is watched and it isn't running.
 
-This is the check every other niwa command makes before its own work, and
-nothing else. With nothing to watch, or with a watcher running, it does
-nothing and exits 0. A start in the last minute is left to come up. A running
-watcher from an older niwa is replaced. It exits 1 when the watcher couldn't
-be checked or started.
+This is the check most other niwa commands make before their own work, and
+nothing else. niwa sessions doesn't make it, so where only a program that
+polls niwa sessions runs niwa, this is the command that keeps the watcher up.
+
+With nothing to watch, or with a watcher running, it does nothing and exits 0.
+A start in the last minute is left to come up. A running watcher from an older
+niwa is replaced. It exits 1 when the watcher couldn't be checked or started.
 
 It also exits 1 when it starts none because the folders the watcher should
 work in can't be told (niwa observe folders).
@@ -199,7 +201,8 @@ the niwa it runs, when it was installed and where its output goes. A record
 with no item behind it, an item with no record and a record that can't be read
 are each said, with the command that puts it right.
 
-It changes nothing, and every caller can run it.`,
+The command itself changes nothing, and every caller can run it.
+` + watcherCheckHelp,
 	Args: cobra.NoArgs,
 	RunE: runObserveAtLoginStatus,
 }

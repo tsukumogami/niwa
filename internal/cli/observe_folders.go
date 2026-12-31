@@ -25,7 +25,7 @@ import (
 
 // Which folders the session watcher works in.
 //
-// The watcher serves the whole account and any niwa command may start it, so
+// The watcher serves the whole account and most niwa commands may start it, so
 // it never gets CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, XDG_STATE_HOME or TMPDIR
 // from the command that does. The three folders come from what a person
 // chose, the record niwa observe folders set and niwa observe at-login
@@ -286,7 +286,7 @@ var observeFoldersCmd = &cobra.Command{
 	Short: "Show which folders the session watcher works in",
 	Long: `Show which folders the session watcher works in.
 
-One session watcher serves your whole account, and any niwa command may start
+One session watcher serves your whole account, and most niwa commands may start
 it, so it never takes its folders from that command. A watcher that starts
 gets the folders recorded with niwa observe folders set or niwa observe
 at-login on. With none recorded it gets the ones a login item was installed
@@ -305,7 +305,8 @@ If you keep your folders elsewhere, run niwa observe folders set once.
 
 This prints the folders the next watcher gets. It exits 1 when they can't be
 read or one of them can't be used; no watcher starts until that is put right.
-It changes nothing.`,
+The command itself changes nothing.
+` + watcherCheckHelp,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()

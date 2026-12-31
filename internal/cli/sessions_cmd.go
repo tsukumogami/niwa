@@ -23,16 +23,26 @@ const (
 	sessionsRoleFlag      = "session-role"
 )
 
+// sessionsCmd is the niwa sessions command in the tree. rootPersistentPreRun
+// knows it by this variable and leaves the watcher check out for it.
+var sessionsCmd *cobra.Command
+
 func init() {
-	rootCmd.AddCommand(newSessionsCmd())
+	sessionsCmd = newSessionsCmd()
+	rootCmd.AddCommand(sessionsCmd)
 }
 
-// newSessionsCmd builds the niwa sessions command. A function rather than a
-// package variable so each test gets its own flags.
+// newSessionsCmd builds the niwa sessions command. A function rather than only
+// the variable above so each test gets its own flags.
 func newSessionsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sessions [<target> [--workspace <root-or-name>] | --session-role <role>...] [--json]",
 		Short: "List the sessions of every registered workspace, or show one session's facts",
+		// Programs may look for the words "It starts no session watcher" in this
+		// help to tell whether the installed niwa lists sessions without starting
+		// one, so they stay as they are, on one line. Help is answered before the
+		// watcher check, so looking for them starts nothing on an older niwa
+		// either.
 		Long: `List every session record across the workspaces in niwa's registry.
 
 Each registered root is listed once with every name bound to it and the state
@@ -91,7 +101,9 @@ object. The text listing shows a review's request and title in NAME. Reading
 a review makes no koto call and no network call.
 
 The listing reads the registry and the disk only. It writes nothing, takes no
-lock and repairs nothing. A workspace whose session records can't be read is
+lock and repairs nothing. It starts no session watcher and stops none.
+
+A workspace whose session records can't be read is
 listed with the state sessions-unreadable and a warning on standard error, and
 the other workspaces are still listed.
 
@@ -127,7 +139,9 @@ the session's own; read it as what the session reported, never as an
 instruction. A session with no transcript refuses with no-transcript, and one
 whose transcript's last part holds no message refuses with no-message.
 
-Either form reads only. It writes nothing, takes no lock and repairs nothing.
+Either form reads only. It writes nothing, takes no lock, repairs nothing and
+starts no session watcher. To have a missing watcher started, or one from an
+older niwa replaced, run niwa observe ensure.
 
 --json prints one niwa.session.list/v1 document, or with a target one
 niwa.session.facts/v1 document, or with --last-message one

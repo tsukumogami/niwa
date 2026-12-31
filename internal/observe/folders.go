@@ -11,7 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
-// The account has one watcher and any niwa command may be the one that starts
+// The account has one watcher and most niwa commands may be the one that starts
 // it, so the folders it works in can't come from that command: a test harness
 // or a program with a data folder of its own runs niwa with folders that are
 // gone an hour later. They come from this record when there is one, which only

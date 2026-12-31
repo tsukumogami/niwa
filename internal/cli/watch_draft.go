@@ -56,7 +56,8 @@ text; with no draft it prints the same fields with empty text and exits 1.
 A draft that can't be read prints a niwa.refusal/v1 document with reason
 draft-unreadable instead, and exits 8.
 
-It makes no network call and no koto call, and changes nothing.`,
+The command itself makes no network call and no koto call, and changes nothing.
+` + watcherCheckHelp,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
 			jsonOut, _ := cmd.Flags().GetBool("json")

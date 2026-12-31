@@ -1112,6 +1112,20 @@ text listing and `--json` give the same rows. When no review was ever staged in
 any workspace registered on the host, `--session-role pr-reviewer` lists no row
 and exits 0.
 
+`niwa sessions` is a plain read in every form: the listing, one session's facts
+and `--last-message`, with `--json` or without. It writes no file, starts no
+session watcher and stops none. Before most other commands, those that only
+report included, niwa checks that the
+[session watcher](session-watcher.md#when-the-watcher-runs) is up, and may start
+or replace it.
+
+To tell whether the installed niwa has this, look for the words `It starts no
+session watcher` in the output of `niwa sessions --help`, where they stand on one
+line. Asking for the help starts nothing on any version. niwa 0.76.1 and earlier
+don't have the words, and make the check before `niwa sessions` too. A program
+that polls `niwa sessions` and wants the watcher kept up runs `niwa observe
+ensure`.
+
 Each `workspaces` entry:
 
 | Field | Value |

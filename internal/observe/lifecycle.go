@@ -17,10 +17,10 @@ import (
 
 // The watcher's lifetime: who starts it, and when it ends.
 //
-// Dispatch starts a watcher, and so does every other niwa command that finds
-// one missing: WatcherNeeded is the check, and StartWatcher what a command
-// does when the check says so. A watcher ends by itself once no marker is
-// left (Run). Three files carry the handshake between the two sides:
+// Dispatch starts a watcher, and so do most other niwa commands that find
+// one missing (niwa sessions doesn't look): WatcherNeeded is the check, and
+// StartWatcher what a command does when the check says so. A watcher ends by
+// itself once no marker is left (Run). Three files carry the handshake between the two sides:
 //
 //   - the lifetime lock, held by the running watcher for as long as it lives;
 //   - exiting, which a watcher with nothing left to watch writes just before
