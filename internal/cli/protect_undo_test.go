@@ -3,13 +3,18 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -120,6 +125,55 @@ func TestProtect_TheUndoOfAFailedCommand(t *testing.T) {
 	}
 }
 
+// The workspace's before_remove command runs while the removal holds the
+// instance's lock, however long it takes. Another niwa command on that instance
+// doesn't act in the meantime: protect waits a while and destroy doesn't, and
+// each then says who has the instance.
+func TestProtect_WhileARemovalAsksTheWorkspacesCommand(t *testing.T) {
+	shortLockWait(t, 50*time.Millisecond)
+	root, _ := destroyScanInstance(t, nil)
+	inst := filepath.Join(root, "alpha")
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}})
+	marks := t.TempDir()
+	started, goOn := filepath.Join(marks, "started"), filepath.Join(marks, "go-on")
+	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"60s\"",
+		fmt.Sprintf(": > '%s'; while [ ! -e '%s' ]; do sleep 0.02; done; echo 'kept by test'; exit 1", started, goOn)))
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	done := make(chan error, 1)
+	go func() { done <- runDestroy(destroyCmd, []string{"alpha"}) }()
+	release := sync.OnceFunc(func() {
+		if err := os.WriteFile(goOn, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	defer release()
+	for deadline := time.Now().Add(30 * time.Second); pathGone(started); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the workspace's command never ran")
+		}
+	}
+
+	holder := instancelock.Holder("destroy")
+	_, err := protectAs(t, suitePerson, "protect", "alpha", "--reason", protectReasonText)
+	if err == nil || !strings.Contains(err.Error(), "is NOT protected") || !strings.Contains(err.Error(), holder) {
+		t.Errorf("protect: %v; want it to say that nothing is protected and name %q", err, holder)
+	}
+	err = runDestroyInstance(&cobra.Command{}, inst, root, "", true)
+	if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") || !strings.Contains(err.Error(), holder) {
+		t.Errorf("destroy --force: %v; want it to say that nothing was destroyed and name %q", err, holder)
+	}
+	if pathGone(inst) || len(protectedNames(root)) != 0 {
+		t.Errorf("instance gone %v, list %v", pathGone(inst), protectedNames(root))
+	}
+
+	release()
+	if err := <-done; pathGone(inst) || err == nil || !strings.Contains(stderr.String(), "kept by test") {
+		t.Errorf("instance gone %v after the command kept it: %v\n%s", pathGone(inst), err, stderr)
+	}
+	mustProtect(t, suitePerson, "alpha")
+}
+
 func undoCases() map[string]func(*testing.T) undoCase {
 	failLaunch := func(c *undoCase, instance func() string) {
 		c.atLaunch = func(do func(string)) {
@@ -137,6 +191,30 @@ func undoCases() map[string]func(*testing.T) undoCase {
 			claudeListingOnPath(t)
 			c := undoCase{root: root, watched: []string{root}, run: func() string { return said(runDispatchCmd(t, "do a thing")) }}
 			failLaunch(&c, func() string { return f.instancePath })
+			return c
+		},
+		// The last failure that undoes a dispatch: the lineage entry names the
+		// session by then. The session mapping and the launch record are only
+		// written after it, so no undo of a dispatch finds either.
+		"dispatch, at its session mapping": func(t *testing.T) undoCase {
+			shortLockWait(t, 50*time.Millisecond)
+			root, f := authorityWorkspace(t, "", "")
+			destroyInstanceFunc = realDestroyInstance // installDispatchFakes restores the original
+			claudeListingOnPath(t)
+			c := undoCase{root: root, watched: []string{root}, run: func() string { return said(runDispatchCmd(t, "do a thing")) }}
+			c.atLaunch = func(do func(string)) {
+				complete := completeLineageEntryFunc
+				t.Cleanup(func() { completeLineageEntryFunc = complete })
+				completeLineageEntryFunc = func(root, dispatchID, sessionID string) error {
+					err := complete(root, dispatchID, sessionID)
+					// A folder where the mapping's file would go fails its write.
+					if err := os.MkdirAll(filepath.Join(workspace.SessionsDir(root), sessionID+".json"), 0o755); err != nil {
+						t.Error(err)
+					}
+					do(f.instancePath)
+					return err
+				}
+			}
 			return c
 		},
 		"watch, a review": func(t *testing.T) undoCase {

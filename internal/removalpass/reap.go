@@ -531,7 +531,7 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 	if m.InstancePath != "" {
 		if why := ProtectedWhy(workspaceRoot, m.InstancePath); why.Reason != "" {
 			fmt.Fprintf(out, "niwa: kept the session record of %s: %s: %s\n",
-				removal.ScrubEvidence(filepath.Base(m.InstancePath), 80), KeptWord(why.Answer), why.Reason)
+				removal.ScrubEvidence(filepath.Base(m.InstancePath), 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, GateReasonMax))
 			return nil
 		}
 	}

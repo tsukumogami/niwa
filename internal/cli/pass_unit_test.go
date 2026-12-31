@@ -191,7 +191,7 @@ func TestPassUnit_ListLeavesOutAnInstanceWithNoRecord(t *testing.T) {
 	if _, ok := f.listedUnit(t); ok {
 		t.Error("an instance no pass reached carries a unit object")
 	}
-	if text := f.listOutput(t, false); text != "test-ws-over\nkept set: 0 entries, 0 due (niwa list --kept)\n" {
+	if text := f.listOutput(t, false); text != "test-ws-over\nprotected instances: no list (niwa protect starts one)\nkept set: 0 entries, 0 due (niwa list --kept)\n" {
 		t.Errorf("list = %q", text)
 	}
 }

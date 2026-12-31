@@ -106,15 +106,17 @@ type Older struct {
 }
 
 // applies reports whether o may be the list of the workspace that holds
-// instances. A creation time in common shows it. For an instance whose state
-// can't be read the folder's name is enough.
+// instances. A creation time in common shows it. Where one side has none, for an
+// instance whose state can't be read or an entry made while it couldn't be, a
+// name in common is enough.
 func (o Older) applies(instances []Facts) bool {
 	if o.Err != nil {
 		return true
 	}
 	for _, e := range o.Entries {
 		for _, f := range instances {
-			if !f.Created.IsZero() && e.Created.Equal(f.Created) || !f.Readable && e.Instance == f.Folder {
+			if !f.Created.IsZero() && e.Created.Equal(f.Created) ||
+				(e.Created.IsZero() || !f.Readable) && e.Matches(f) {
 				return true
 			}
 		}

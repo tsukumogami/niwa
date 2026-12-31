@@ -369,6 +369,53 @@ func TestProtect_TakeOverAfterAMove(t *testing.T) {
 	}
 }
 
+// A take-over copies a person's entry as theirs, whoever runs it, so an agent
+// can't make it its own that way and then take it off.
+func TestProtect_TakeOverByAnAgentKeepsAPersonsEntry(t *testing.T) {
+	_, root := protectFixture(t)
+	mustProtect(t, suitePerson, "ws+a")
+	old := workspace.ReadProtected(root).Path
+	moved := filepath.Join(canonicalTempDir(t), "moved")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	chdirTo(t, moved)
+	agent := agentPlace(protectMaker)
+	if out, err := protectAs(t, agent, "protect", "--take-over", old); err != nil {
+		t.Fatalf("%v, %q", err, out)
+	}
+	// Protecting it again doesn't make the entry the agent's either.
+	mustProtect(t, agent, "ws+a")
+	_, err := protectAs(t, agent, "unprotect", "ws+a", "--reason", "done")
+	if got, _ := refusalReasonAndDetail(err); err == nil || got != clidoc.ReasonWord(clidoc.ReasonProtected) {
+		t.Errorf("unprotect by the agent: reason %q, %v", got, err)
+	}
+	entries := workspace.ReadProtected(moved).Entries
+	if len(entries) != 1 || !entries[0].PersonOnly() {
+		t.Errorf("entries = %+v", entries)
+	}
+}
+
+// With a list niwa can't read, any name could be on it, so no instance is made,
+// under a name of the caller's or a numbered one.
+func TestCreate_RefusesWithAnUnreadableList(t *testing.T) {
+	_, root := protectFixture(t)
+	mustProtect(t, suitePerson, "ws+a")
+	path := workspace.ReadProtected(root).Path
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, custom := range []string{"c", ""} {
+		name, claimed, err := claimInstanceName("ws", custom, "+", root)
+		if err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("custom name %q: got %q, claimed %v, %v", custom, name, claimed, err)
+		}
+	}
+	if !pathGone(filepath.Join(root, "ws")) {
+		t.Error("a folder was claimed all the same")
+	}
+}
+
 func TestCreate_DoesNotTakeAProtectedName(t *testing.T) {
 	_, root := protectFixture(t)
 	mustProtect(t, suitePerson, "ws+a")

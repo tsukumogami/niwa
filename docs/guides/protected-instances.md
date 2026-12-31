@@ -67,6 +67,22 @@ The workspace's own commands, such as `[session.over]` and
 An undo that can't get the instance's lock leaves everything in place, says so
 with the instance's name, and a later pass looks again.
 
+niwa holds the instance's lock while it runs the workspace's
+`[session.before_remove]` command, for as long as that command takes. That has
+two effects:
+
+- **Other commands on the instance.** `niwa protect`, `niwa apply`,
+  `niwa create` and `niwa reset` wait up to 20 seconds for the lock and then
+  stop. Others, such as `niwa destroy`, `niwa retire` and `niwa cleanup`, don't
+  wait. Each one says which command has the instance, and changes nothing in it.
+- **A niwa command inside `before_remove`.** One that needs the same instance's
+  lock, such as `niwa protect`, is refused. If the `before_remove` command fails
+  because of that, or runs into its timeout while it waits, the instance stays,
+  a half-made one too.
+
+The undo of a failed `niwa dispatch` doesn't ask `before_remove`, so that command
+can't keep the instance there.
+
 `niwa destroy --workspace` is refused while the workspace has a protected
 instance. It names each one and touches nothing.
 
@@ -95,13 +111,19 @@ can't tell about. `niwa list --protected --json` prints a
 [`niwa.protected/v1`](program-results.md#niwaprotectedv1) document.
 
 An entry whose instance is gone stays until someone takes it off. `niwa create`
-doesn't give a new instance a name that's on the list.
+doesn't give a new instance a name that's on the list. While niwa can't read the
+list, any name could be on it, so `niwa create`, `niwa dispatch` and
+`niwa watch` make no new instance and name the file to repair.
 
 ## Where the list is, and when it can't be read
 
 The list is `~/.niwa/w-<key>/protected.json`, one file for each workspace on each
 machine, outside every instance. An agent whose sandbox denies writes to
 `~/.niwa/` can't change it. Change it with the commands, not by hand.
+
+The list belongs to the home folder niwa runs with. A niwa that runs with another
+`HOME` doesn't find it, and neither does one whose list was deleted. Such a niwa
+protects nothing and can't tell that anything is missing.
 
 - **No list** changes nothing. niwa behaves as it did without one.
 - **A list niwa can't read** keeps every instance in the workspace, since any of

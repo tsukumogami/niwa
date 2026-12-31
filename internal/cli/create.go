@@ -94,6 +94,10 @@ func computeInstanceName(configName, customName, sep, workspaceRoot string) (str
 	// instance under the entry's name would be taken for the protected one, and
 	// making it clears what niwa still keeps under that name.
 	list := workspace.ReadProtected(workspaceRoot)
+	if list.Err != nil {
+		return "", fmt.Errorf("niwa can't read the list of protected instances at %s, so it can't tell which names are on it: %w. "+
+			"No instance is made until that file can be read; a person can repair it", list.Path, list.Err)
+	}
 	if customName != "" {
 		name := configName + sep + customName
 		if _, err := os.Stat(filepath.Join(workspaceRoot, name)); os.IsNotExist(err) && list.Names(name) {

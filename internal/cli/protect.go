@@ -42,9 +42,11 @@ func newProtectCmd() *cobra.Command {
 		Use:   "protect <instance> --reason <text>",
 		Short: "Put an instance on the list of the ones niwa never removes",
 		Long: `Put an instance on the workspace's list of protected instances. No niwa
-command removes an instance on the list, or the sessions, job entries,
-worktrees and records that belong to it, whatever flags it's given and whoever
-runs it. Its idle build trees are still trimmed.
+command removes an instance on the list, or the sessions, job entries and
+records that belong to it, whatever flags it's given and whoever runs it.
+
+Two things in it still go: idle build trees, and a worktree that niwa worktree
+destroy names or whose agent session has ended.
 
 Anyone who can run niwa in the workspace may protect an instance. The entry
 holds who did it, when and why, and niwa list shows it. niwa unprotect takes it

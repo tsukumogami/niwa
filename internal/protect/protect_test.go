@@ -309,6 +309,24 @@ func TestTakeOverRefusals(t *testing.T) {
 	}
 }
 
+// An entry made while the instance's state couldn't be read has no creation time.
+// A list of only such entries still counts as this workspace's after a move.
+func TestMovedWorkspaceWithoutCreationTimes(t *testing.T) {
+	home, old := madeWorkspace(t)
+	unread := Facts{Folder: inst(1).Folder}
+	add(t, home, old, unread, person)
+	oldPath := path(home, hostdir.WorkspaceKey(old))
+	root := filepath.Join(home, "new place")
+	if err := os.Rename(old, root); err != nil {
+		t.Fatal(err)
+	}
+	l := read(home, root)
+	wantKept(t, l.Check(inst(2), these(inst(1), inst(2))), oldPath, "--take-over")
+	if err := l.Check(inst(2), these(inst(2))); err != nil {
+		t.Errorf("a workspace the list names nothing in: %v", err)
+	}
+}
+
 // Another workspace's list that can't be read stops removals only while niwa
 // can't tell that it's another's.
 func TestAnotherWorkspacesDamagedList(t *testing.T) {

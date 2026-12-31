@@ -186,7 +186,7 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				letGo, locked = release, true
 				if why := removalpass.ProtectedWhy(workspaceRoot, instance); why.Reason != "" {
 					fmt.Fprintf(stderr, "niwa: kept the worktrees of %s: %s: %s\n",
-						removal.ScrubEvidence(filepath.Base(instance), 80), removalpass.KeptWord(why.Answer), why.Reason)
+						removal.ScrubEvidence(filepath.Base(instance), 80), removalpass.KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, removalpass.GateReasonMax))
 					break
 				}
 				if why := programHoldFunc(workspaceRoot, instance, ""); why.Reason != "" {
