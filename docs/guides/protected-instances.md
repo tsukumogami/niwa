@@ -11,9 +11,11 @@ niwa unprotect tsuku+review --reason "the notes are merged"
 ```
 
 While an instance is on the list, no niwa command removes it, and none removes
-its sessions, job entries or records either. That's true for a person as much as
-for an agent, and no flag changes it: `--force` and `--discard-unpushed` don't
-get past the list. To remove the instance, someone takes it off the list first.
+its sessions, job entries or records either, apart from
+[what goes on as before](#what-stays-and-what-doesnt). That's true for a person
+as much as for an agent, and no flag changes it: `--force` and
+`--discard-unpushed` don't get past the list. To remove the instance, someone
+takes it off the list first.
 
 ## Protecting an instance
 
@@ -40,7 +42,9 @@ locks it adds no entry.
 
 The entry holds the folder's name, the instance's name and creation time, who
 made the entry, when and why. Any one of the three marks is enough to match, so
-an instance whose folder you rename stays protected.
+an instance whose folder you rename stays protected. An entry made while niwa
+couldn't read the instance's state has only the folder's name. Once the state can
+be read again, run `niwa protect` once more: it adds the full entry.
 
 ## Taking an instance off the list
 
@@ -74,8 +78,8 @@ What follows from the table:
   `unattended_person_commands` lets it run a person's other commands.
 - An entry can match more than one instance, after a folder was copied for
   example. An agent then needs the right to each of them.
-- After a folder was renamed, the sessions recorded under the names in the entry
-  still count for an agent.
+- After a folder was renamed, the sessions recorded under the names in the entry,
+  and under the name in the instance's state, still count for an agent.
 - A person's `unprotect` takes off every entry that matches the instance. When the
   folder was copied from another instance, that can include the other one's entry.
   The output names each entry it took off.
@@ -127,7 +131,7 @@ that is gone, it also gives the `niwa unprotect` command that takes the entry of
 the folder and another folder has that name now, protected or not, reset refuses
 before it removes anything, and names both. If something comes to that place while
 reset is removing the instance, reset doesn't build over it. It says that the
-instance was removed but not made again, and what is in the way.
+instance was removed but not made again, and names the place.
 
 Five things go on as before:
 
@@ -198,8 +202,9 @@ you rely on it.
 
 ## Repairing the list
 
-A list niwa can't read stops every removal in the workspace, and every new
-instance, until a person has repaired it. What to do depends on what the message
+A list niwa can't read stops every removal in the workspace until a person has
+repaired it. Until then `niwa create`, `niwa dispatch`, `niwa watch` and the
+session hook make no new instance either. What to do depends on what the message
 says is wrong:
 
 - **Its access rights.** Run the `chmod 600 <file>` the message gives. Nobody but

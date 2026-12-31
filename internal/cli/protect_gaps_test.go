@@ -199,6 +199,51 @@ func TestUnprotect_CountsTheSessionsUnderTheEntrysOwnNames(t *testing.T) {
 	}
 }
 
+// A folder renamed twice, with an apply in between, leaves a name that only its
+// state has. A session recorded under that one counts as well.
+func TestUnprotect_CountsTheSessionsUnderTheStatesName(t *testing.T) {
+	for _, tc := range []struct {
+		dispatch string
+		allowed  bool
+	}{{destroySibDispatch, false}, {destroyOwnDispatch, true}} {
+		t.Run(tc.dispatch, func(t *testing.T) {
+			lockTestHome(t)
+			root, _ := destroyCallerFixture(t)
+			createdApart(t, root, destroyOwnInst, destroySibInst, destroyReapInst, destroyBareInst)
+			mustProtect(t, agentPlace(protectMaker), destroyBareInst)
+			record := func(session, name, dispatch string) {
+				if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+					SessionID: session, InstanceName: name, InstancePath: filepath.Join(root, name),
+					Agent: "claude", Ephemeral: true, Origin: workspace.MappingOriginDispatch, DispatchID: dispatch,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setStateName(t, renameInstance(t, root, destroyBareInst, "w-b"), "w-b")
+			record("e5e5e5e5-0000-4000-8000-000000000005", "w-b", tc.dispatch)
+			renameInstance(t, root, "w-b", "w-c")
+			record("e6e6e6e6-0000-4000-8000-000000000006", "w-c", destroyOwnDispatch)
+
+			_, err := protectAs(t, destroyManagerA, "unprotect", "w-c", "--reason", "done")
+			if tc.allowed {
+				if err != nil {
+					t.Errorf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("an agent took off the entry of an instance another manager's session has")
+			}
+			if got, _ := refusalReasonAndDetail(err); got != clidoc.ReasonWord(clidoc.ReasonSessionContext) {
+				t.Errorf("reason %q: %v", got, err)
+			}
+			if got := protectedNames(root); len(got) != 1 {
+				t.Errorf("entries = %v", got)
+			}
+		})
+	}
+}
+
 // The list knows an instance by its name also when no folder is there, so the file
 // its session was launched with stays then too.
 func TestRemoveLaunchSettings_AsksTheListWithoutTheFolder(t *testing.T) {
