@@ -1589,16 +1589,17 @@ var retaskPlace = retaskSender
 // without a terminal is the person. The record differs in two ways: a caller
 // niwa couldn't read completely is unknown, never a person, and an agent
 // session with no caller key is named by its Claude Code session record.
+//
+// One look at the processes above the caller decides the kind. A second look
+// only names an agent session, and never makes an agent anything else.
 func retaskSender(root string) attribution.Attribution {
-	placed := callerplace.PlaceWithSessionRecord(root)
-	if placed.Identified() {
-		return placed
-	}
 	caller := findCaller(root)
 	act := callerplace.WhoseAct(caller)
 	switch {
-	case act.Kind == attribution.Agent && placed.Kind == attribution.Agent:
-		return placed // its evidence can say why the session isn't named
+	case act.Kind == attribution.Agent && !act.Identified():
+		if placed := callerplace.PlaceWithSessionRecord(root); placed.Kind == attribution.Agent {
+			return placed // it names the session, or its evidence can say why not
+		}
 	case act.Kind == attribution.Person && caller.Unread != "":
 		act.Kind = attribution.Unknown
 	}

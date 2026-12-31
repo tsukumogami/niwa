@@ -90,6 +90,31 @@ func TestRetaskSender_SessionRecord(t *testing.T) {
 	wantSender(t, sender(t, root), attribution.Agent, callerSessionID)
 }
 
+// The first look at the processes above the caller decides the kind, whatever a
+// later one finds.
+func TestRetaskSender_TheFirstLookDecides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		first callerplace.AncestryVerdict
+		want  attribution.Kind
+	}{
+		"an agent":               {agentAbove, attribution.Agent},
+		"one niwa couldn't read": {unreadAbove, attribution.Unknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := authorityRoot(t)
+			callerRow{terminal: true}.become(t)
+			looks := 0
+			t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+				if looks++; looks == 1 {
+					return tc.first
+				}
+				return noAgentAbove
+			}))
+			wantSender(t, realRetaskPlace(root), tc.want, "")
+		})
+	}
+}
+
 // The small program that calls niwa with no terminal (caller_program_test.go)
 // sends a message as the person, both while its starter waits for it and once
 // its starter has ended. A job an agent session detached is such a caller when

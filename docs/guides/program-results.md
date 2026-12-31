@@ -2926,11 +2926,11 @@ Like the ledger entry, a turn is written before the message goes out, so it
 doesn't show that the message arrived.
 
 **Versions.** Ignore a member you don't know. When a member is added, or the
-meaning of one changes, the file gets a new version. A file an older niwa wrote has no `schema`
-member and reads as version 1. In such a file, `unknown` can also be a person's
-program with no terminal. An older niwa ignores the `schema` member, and leaves
-it out when it next writes the file. niwa doesn't read a file that states a
-version it doesn't know, and the next retask replaces it.
+meaning of one changes, the file gets a new version. A file an older niwa wrote
+has no `schema` member and reads as version 1. In such a file, `unknown` can
+also be a person's program with no terminal. An older niwa ignores the `schema`
+member, and leaves it out when it next writes the file. niwa doesn't read a file
+that states a version it doesn't know, and the next retask replaces it.
 
 **Writing.** Only niwa writes the file, by temp file and rename, so a reader
 takes no lock and never sees part of it. It is removed with the session-state
