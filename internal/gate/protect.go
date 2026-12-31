@@ -2240,18 +2240,26 @@ var fileOwner = func(info os.FileInfo) (uint64, bool) {
 	return statNumber(info, "Uid")
 }
 
-// othersReadOnly reports whether the file at p, which info describes, belongs
-// to another user than the gate's and the gate's user may not write to it: a
-// program in /usr/bin, say. An owner or an access that can't be read is no,
-// and so is every file when the gate runs as root.
+// writeAccess returns the system's answer to whether the gate's user may write
+// to the file p leads to, every link followed, and nil for yes. A variable,
+// since a test doesn't make a read-only volume.
+var writeAccess = func(p string) error {
+	return unix.Faccessat(unix.AT_FDCWD, p, unix.W_OK, unix.AT_EACCESS)
+}
+
+// othersReadOnly reports whether the file p leads to, which info describes,
+// belongs to another user than the gate's and the gate's user can't write to
+// it: its mode or the system forbids that, as for a program in /usr/bin, or
+// its volume is read-only. An owner that can't be read or any other error from
+// writeAccess is no, and so is every file when the gate runs as root.
 func othersReadOnly(p string, info os.FileInfo) bool {
 	uid := os.Geteuid()
 	owner, ok := fileOwner(info)
 	if uid <= 0 || !ok || owner == uint64(uid) {
 		return false
 	}
-	err := unix.Faccessat(unix.AT_FDCWD, p, unix.W_OK, unix.AT_EACCESS)
-	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM)
+	err := writeAccess(p)
+	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EROFS)
 }
 
 // statNumber returns the named number of a file's platform stat record.

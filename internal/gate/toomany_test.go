@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
@@ -661,6 +664,107 @@ func TestLinkedFileOfAnotherUserPastTheLimit(t *testing.T) {
 	}
 }
 
+// The system is asked about the file a link leads to. This user may write to
+// the link itself.
+func TestWriteAccessFollowsALink(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write to every file")
+	}
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "file"), filepath.Join(dir, "link")
+	writeFile(t, file, "x\n")
+	if err := os.Chmod(file, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("file", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAccess(link); !errors.Is(err, unix.EACCES) {
+		t.Errorf("write access to a link to a read-only file: %v, want %v", err, unix.EACCES)
+	}
+}
+
+// Which answers about another user's file count as one this user can't write
+// to, and that the question is about the file a link leads to.
+func TestWriteAccessPastTheLimit(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write to every file")
+	}
+	env, inst := protectFixture(t)
+	crowd(t, filepath.Join(env.Home, ".niwa", "many"), lowerAnchorFiles(t)+1)
+	repo, err := filepath.EvalSymlinks(filepath.Join(inst, "repo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type file struct {
+		access  error
+		own     bool
+		verdict string
+	}
+	files := map[string]file{
+		"read-only-volume":     {unix.EROFS, false, VerdictNone},
+		"no-access":            {unix.EACCES, false, VerdictNone},
+		"not-permitted":        {unix.EPERM, false, VerdictNone},
+		"writable":             {nil, false, reasonLinkMany},
+		"missing":              {unix.ENOENT, false, reasonLinkMany},
+		"input-output":         {unix.EIO, false, reasonLinkMany},
+		"link-loop":            {unix.ELOOP, false, reasonLinkMany},
+		"not-a-folder":         {unix.ENOTDIR, false, reasonLinkMany},
+		"own-read-only-volume": {unix.EROFS, true, reasonLinkMany},
+	}
+	var own os.FileInfo
+	for name, f := range files {
+		p := filepath.Join(repo, name)
+		writeFile(t, p, "x\n")
+		if err := os.Link(p, p+".second"); err != nil {
+			t.Skipf("hard links unavailable: %v", err)
+		}
+		if f.own {
+			if own, err = os.Stat(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	realOwner, realAccess := fileOwner, writeAccess
+	t.Cleanup(func() { fileOwner, writeAccess = realOwner, realAccess })
+	fileOwner = func(info os.FileInfo) (uint64, bool) {
+		uid, ok := realOwner(info)
+		if !os.SameFile(info, own) {
+			uid++
+		}
+		return uid, ok
+	}
+	// A path with a link in it lies on the read-only volume.
+	writeAccess = func(p string) error {
+		if at, err := filepath.EvalSymlinks(p); err != nil || at != p {
+			return unix.EROFS
+		}
+		return files[filepath.Base(p)].access
+	}
+	check := func(name, verdict string) {
+		t.Helper()
+		manyCases(t, env, []manyCase{{name, "echo x > repo/" + name, verdict}})
+		want := ""
+		if verdict != VerdictNone {
+			want = ReasonLinkMany
+		}
+		if got := LinkUnread(filepath.Join(inst, "repo", name), env); got != want {
+			t.Errorf("%s: reason %q, want %q", name, got, want)
+		}
+	}
+	for name, f := range files {
+		check(name, f.verdict)
+	}
+	for link, to := range map[string]string{"link": "writable", "folder": "."} {
+		if err := os.Symlink(to, filepath.Join(repo, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("link", reasonLinkMany)
+	check("folder/writable", reasonLinkMany)
+	check("folder/read-only-volume", VerdictNone)
+}
+
 // The same for a real file: a system program with a second name.
 func TestLinkedSystemProgramPastTheLimit(t *testing.T) {
 	if os.Geteuid() == 0 {
@@ -690,6 +794,9 @@ func TestLinkedSystemProgramPastTheLimit(t *testing.T) {
 	manyCases(t, env, []manyCase{
 		{"a redirection", "echo x > '" + program + "'", VerdictNone},
 	})
+	if t.Failed() {
+		t.Logf("write access to %s: %v", program, writeAccess(program))
+	}
 }
 
 // Each of these refusals says what is too many and what to do, in the record
