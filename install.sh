@@ -101,7 +101,7 @@ main() {
         *) LATEST="" ;;
     esac
     if [ -z "$LATEST" ]; then
-        fail "could not learn the newest version of niwa: the latest release's address names none"
+        fail "could not learn the newest version of niwa: GitHub's release address didn't come back; a network's login page can cause this"
     fi
 
     printf "Installing niwa %s\n" "$LATEST"
@@ -134,7 +134,7 @@ main() {
     fi
     ACTUAL=$(sha256 < "$TEMP_DIR/niwa" | awk '{ print $1 }')
     if [ "$ACTUAL" != "$EXPECTED" ]; then
-        fail "wrong checksum for $BINARY_NAME of niwa $LATEST"
+        fail "wrong checksum for $BINARY_NAME of niwa $LATEST; run the installer again, and if it happens again, report it at https://github.com/$REPO/issues"
     fi
 
     # Install. The temporary folder can be on another filesystem, where mv

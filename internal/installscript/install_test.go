@@ -594,10 +594,11 @@ func TestTokenIsNotUsed(t *testing.T) {
 // one.
 func TestFailureLeavesEverythingAsItWas(t *testing.T) {
 	const (
-		noVersion   = "Error: could not learn the newest version of niwa"
-		noTag       = noVersion + ": the latest release's address names none"
-		noBinary    = "Error: could not download " + binaryName + " of niwa " + releaseTag
-		wrongSum    = "Error: wrong checksum for " + binaryName + " of niwa " + releaseTag
+		noVersion = "Error: could not learn the newest version of niwa"
+		noTag     = noVersion + ": GitHub's release address didn't come back; a network's login page can cause this"
+		noBinary  = "Error: could not download " + binaryName + " of niwa " + releaseTag
+		wrongSum  = "Error: wrong checksum for " + binaryName + " of niwa " + releaseTag +
+			"; run the installer again, and if it happens again, report it at https://github.com/tsukumogami/niwa/issues"
 		noLine      = "Error: checksums.txt of niwa " + releaseTag + " has no line for " + binaryName
 		noChecksums = "Error: could not download checksums.txt of niwa " + releaseTag
 	)
