@@ -663,9 +663,9 @@ func wakeOwed(m observe.Marker) bool {
 // With owed, no turn in doubt ends (observedActivity): an owed wake isn't sent
 // while a turn is in doubt.
 func observedFacts(c sessionlist.Candidate, m observe.Marker, now time.Time, owed bool) observe.SessionFacts {
-	person, unattributed, inDoubt := observedActivity(c, m, now, owed)
+	person, unattributed, doubts := observedActivity(c, m, now, owed)
 	facts := factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed)))
-	facts.TurnInDoubt = inDoubt
+	facts.TurnInDoubt, facts.PersonDoubt, facts.UnattributedDoubt = doubts.owed, doubts.person, doubts.unattributed
 	if m.IDLeftAt.After(person.MaybeAt) {
 		person.MaybeAt = m.IDLeftAt
 	}
@@ -862,8 +862,8 @@ func observedCandidate(m observe.Marker) (sessionlist.Candidate, bool) {
 // After a changed id it stays unknown whatever came later: the turns are spread
 // over two transcripts, or one isn't read any more (observe.Marker.IDLeftAt), and
 // niwa can't be sure there that no person was cut off. It also stays unknown
-// while a wake is owed, and inDoubt then says that this is why.
-func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time, owed bool) (person, unattributed activity.Activity, inDoubt bool) {
+// while a wake is owed, and doubts.owed then says that this is why.
+func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time, owed bool) (person, unattributed activity.Activity, doubts turnDoubts) {
 	if c.SessionID == m.SessionID {
 		person, unattributed = observedTurns(c, now)
 		doubt := unattributed.DoubtAt
@@ -871,19 +871,68 @@ func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time, 
 		if !doubt.IsZero() && again && !owed && m.IDLeftAt.IsZero() {
 			unattributed = activity.Activity{State: activity.StateAt, At: doubt}
 		}
-		return person, unattributed, owed && !doubt.IsZero()
+		return person, unattributed, doubtsOf(owed, person, unattributed, nil, nil)
 	}
 	first := c
 	c.SessionID = m.SessionID
 	c.ScanTranscript = countOpening(c.ScanTranscript)
 	person, unattributed = observedTurns(c, now)
-	inDoubt = !unattributed.DoubtAt.IsZero()
-	if !transcriptMissing(first) {
-		p, u := observedTurns(first, now)
-		inDoubt = inDoubt || !u.DoubtAt.IsZero()
-		person, unattributed = laterActivity(person, p), laterActivity(unattributed, u)
+	if transcriptMissing(first) {
+		return person, unattributed, doubtsOf(owed, person, unattributed, nil, nil)
 	}
-	return person, unattributed, owed && inDoubt
+	p, u := observedTurns(first, now)
+	doubts = doubtsOf(owed, person, unattributed, &p, &u)
+	return laterActivity(person, p), laterActivity(unattributed, u), doubts
+}
+
+// turnDoubts are the turns in doubt behind a session's two activities, for a
+// decision line's detail. owed says that a wake is owed and one of the
+// unattributed turns is in doubt.
+type turnDoubts struct {
+	owed                 bool
+	person, unattributed observe.Doubt
+}
+
+// doubtsOf are the turns in doubt behind person and unattributed, read under
+// the id the session runs under, and behind oldPerson and oldUnattributed, read
+// under the one it had before, nil when nothing was. With owed, a doubtful
+// unattributed turn alone keeps the wake from being sent, so it's named
+// whatever the other transcript reads.
+func doubtsOf(owed bool, person, unattributed activity.Activity, oldPerson, oldUnattributed *activity.Activity) turnDoubts {
+	d := turnDoubts{person: doubtBehind(person, oldPerson), unattributed: doubtBehind(unattributed, oldUnattributed)}
+	if !owed {
+		return d
+	}
+	switch {
+	case oldUnattributed != nil && !oldUnattributed.DoubtAt.IsZero():
+		d.owed, d.unattributed = true, observe.DoubtOldID
+	case !unattributed.DoubtAt.IsZero():
+		d.owed, d.unattributed = true, observe.DoubtTurn
+	}
+	return d
+}
+
+// doubtBehind is the turn in doubt that makes an activity unknown, a under the
+// id the session runs under and old under the one before. A doubt under the old
+// id goes first, since only that one never ends. There is none where either
+// can't be read for another reason, which a turn in doubt would hide. A read
+// that only didn't reach far enough back is no such reason.
+func doubtBehind(a activity.Activity, old *activity.Activity) observe.Doubt {
+	inDoubt := func(a activity.Activity) bool {
+		return a.State == activity.StateUnknown && a.Reason == activity.ReasonAmbiguousClaim && !a.LedgerUnread
+	}
+	unreadable := func(a activity.Activity) bool {
+		return a.State == activity.StateUnknown && a.Reason != activity.ReasonBeyondRead && !inDoubt(a)
+	}
+	switch {
+	case unreadable(a) || old != nil && unreadable(*old):
+		return ""
+	case old != nil && inDoubt(*old):
+		return observe.DoubtOldID
+	case inDoubt(a):
+		return observe.DoubtTurn
+	}
+	return ""
 }
 
 // countOpening is scan, or the usual one when it's nil, for a transcript that

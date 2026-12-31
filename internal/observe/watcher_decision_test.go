@@ -179,6 +179,38 @@ func TestOnlySessionsOnADialogGetADecision(t *testing.T) {
 	}
 }
 
+// withoutDecisions is another home with home's record, its decision lines taken
+// out, and how many those were.
+func withoutDecisions(t *testing.T, home string) (bare string, removed int) {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(home, ".niwa", "observer", "record", "*.jsonl"))
+	if len(files) == 0 {
+		t.Fatal("no record")
+	}
+	bare = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bare, ".niwa", "observer", "record"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(bare, ".niwa", "observer"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		data, _ := os.ReadFile(f)
+		var kept []string
+		for _, l := range strings.SplitAfter(string(data), "\n") {
+			if strings.Contains(l, `"kind":"decision"`) {
+				removed++
+				continue
+			}
+			kept = append(kept, l)
+		}
+		if err := os.WriteFile(filepath.Join(bare, ".niwa", "observer", "record", filepath.Base(f)), []byte(strings.Join(kept, "")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bare, removed
+}
+
 func TestLogPrintsDecisionsAndSummaryIgnoresThem(t *testing.T) {
 	home, w, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	ctx := context.Background()
@@ -196,33 +228,7 @@ func TestLogPrintsDecisionsAndSummaryIgnoresThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same record with its decision lines taken out.
-	files, _ := filepath.Glob(filepath.Join(home, ".niwa", "observer", "record", "*.jsonl"))
-	if len(files) == 0 {
-		t.Fatal("no record")
-	}
-	bare := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(bare, ".niwa", "observer", "record"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(bare, ".niwa", "observer"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	removed := 0
-	for _, f := range files {
-		data, _ := os.ReadFile(f)
-		var kept []string
-		for _, l := range strings.SplitAfter(string(data), "\n") {
-			if strings.Contains(l, `"kind":"decision"`) {
-				removed++
-				continue
-			}
-			kept = append(kept, l)
-		}
-		if err := os.WriteFile(filepath.Join(bare, ".niwa", "observer", "record", filepath.Base(f)), []byte(strings.Join(kept, "")), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	bare, removed := withoutDecisions(t, home)
 	if removed != 3 {
 		t.Fatalf("%d decision lines in the record, want 3", removed)
 	}

@@ -1095,6 +1095,12 @@ line holds:
   crashed. `resets` is a usage limit's reset time, and `limit_type`
   which limit it was: `five_hour`, `seven_day`, or `other` for a type niwa
   doesn't know or an error that names none.
+- `detail`: more about the reason, in words. Where a workspace's command took
+  part, it's what that command said or how it failed, and `question` and
+  `command` name it. On a `cant-tell` line about a [turn that may be niwa's or
+  a person's](#doubtful-turns) it is `a turn in doubt`, or `a turn in doubt from
+  before the session changed its id`. If a command said something too, that
+  follows after a semicolon.
 
 `niwa observe log` prints decision lines after their pass's readings.
 `niwa observe summary` and the record's compaction read session lines only,
@@ -1283,11 +1289,14 @@ error, gets a decision line too: what stopped it, and whether it would be
 brought back. The observer only records this. It brings no stopped session
 back on any host, armed or not, so the line never says `act`.
 
-The line is written when the decision, its reason or the reset time changes.
-Passes that find the same as before write nothing, across a restart of the
-observer too. A new cause or settle word alone writes no line either, so the
-last line can name an older one. A session that finished, or that the runner no
-longer lists, gets none.
+The line is written when the decision, its reason or the reset time changes, or
+when a [turn in doubt](#doubtful-turns) comes to be behind the reason, no longer
+is, or is another kind of one. Passes that find the same as before write
+nothing, across a restart of the observer too, with one exception: after a
+restart, a line whose reason is `activity-unreadable` or
+`unattributed-unreadable` is written once more. A new cause or settle word alone
+writes no line either, so the last line can name an older one. A session that
+finished, or that the runner no longer lists, gets none.
 
 The cause is the first of these that applies. Everything that could be
 somebody's own stop comes before anything that is brought back, so a usage
@@ -2991,6 +3000,47 @@ alone.
 
 When niwa can't read the session's state file, no later turn or answer ends the
 doubt, and the watcher leaves the session alone.
+
+The decision line's `detail` says when such a turn is why the session is left
+alone, whether it stands on a dialog, is stopped, or is owed a wake. There are
+two texts:
+
+- `a turn in doubt`: the turn is in the transcript of the id the session runs
+  under. In a session that kept its id, type there or answer a permission prompt,
+  more than two minutes after any resume or prompt of niwa's. If the watcher owes
+  the session a wake, or its id has changed, it takes `niwa retask` as well,
+  before or after that.
+- `a turn in doubt from before the session changed its id`: the turn is in the
+  transcript of the id the session had before, and there may be another under the
+  new id. Nothing ends this one. `niwa retask` gets the session going, but the
+  watcher won't look after it again, so whenever it stands on a prompt or stops,
+  that's for you to see to.
+
+So a session the watcher leaves alone over somebody's turn is in one of three
+states:
+
+- **Left alone for now.** The reason is `person-active` or
+  `unattributed-active`, with neither text. It ends by itself, 30 minutes after
+  the turn.
+- **Left alone until somebody does something.** The text is `a turn in doubt`.
+- **Not looked after any more.** The text is `a turn in doubt from before the
+  session changed its id`.
+
+A line with `activity-unreadable` or `unattributed-unreadable` and neither text
+is about something else, such as a transcript or a state file niwa can't read.
+That comes first: while one of the session's files can't be read, the line has
+no text even if there is a turn in doubt too. Only a `turn-in-doubt` line always
+has one.
+
+This lists the sessions whose last decision line has one of the texts:
+
+```sh
+niwa observe log | jq -sc 'map(select(.kind == "decision" and .session)) | group_by(.session)[] | last
+  | select((.detail // "") | startswith("a turn in doubt")) | {t, session, class, reason, detail}'
+```
+
+A dialog gets no further line once it's gone, so look at `t` to see how old the
+line is.
 
 The wake pass then can't tell niwa's own prompts from any typed turn, so its 15
 minutes run from the latest one. The wake is then refused for the file

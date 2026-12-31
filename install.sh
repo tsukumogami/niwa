@@ -11,7 +11,32 @@
 #
 # Environment variables:
 #   INSTALL_DIR   Override install directory (default: ~/.niwa/bin)
-#   GITHUB_TOKEN  Use for GitHub API requests to avoid rate limits
+#
+# The newest version is the one https://github.com/tsukumogami/niwa/releases/latest
+# redirects to, so no GitHub API call and no token is needed. When a step before
+# the new binary is in place fails, an installed niwa stays as it was.
+
+# fail stops the script. Only for the steps before the new binary is in place.
+fail() {
+    printf "Error: %s. Nothing was installed.\n" "$1" >&2
+    exit 1
+}
+
+# not_written stops the script when the new binary is in place already.
+not_written() {
+    printf "Error: niwa %s is installed at %s/niwa, but %s could not be written.\n" "$LATEST" "$INSTALL_DIR" "$1" >&2
+    exit 1
+}
+
+cleanup() {
+    if [ -n "$TEMP_DIR" ]; then rm -rf "$TEMP_DIR"; fi
+    if [ -n "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi
+}
+
+# download fetches a URL into a file. No redirect may lead it to plain http.
+download() {
+    curl -fsSL --proto '=https' -o "$1" "$2"
+}
 
 main() {
     set -eu
@@ -26,7 +51,7 @@ main() {
     done
 
     REPO="tsukumogami/niwa"
-    API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+    RELEASES_URL="https://github.com/${REPO}/releases"
     INSTALL_DIR="${INSTALL_DIR:-$HOME/.niwa/bin}"
     NIWA_HOME="${INSTALL_DIR%/bin}"
     ENV_FILE="$NIWA_HOME/env"
@@ -54,67 +79,86 @@ main() {
 
     printf "Detected platform: %s-%s\n" "$OS" "$ARCH"
 
-    # Get latest release tag
-    printf "Fetching latest release...\n"
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        # The header goes to curl on standard input: as an argument, anyone on
-        # this machine could read the token in the process list. printf is a
-        # shell builtin, so it starts no process that would show it either.
-        LATEST=$(printf 'header = "Authorization: token %s"\n' "$GITHUB_TOKEN" | curl -fsSL --config - "$API_URL" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+    # Without a way to check the download, nothing is downloaded.
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256() { sha256sum; }
+    elif command -v shasum >/dev/null 2>&1; then
+        sha256() { shasum -a 256; }
     else
-        LATEST=$(curl -fsSL "$API_URL" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+        fail "sha256sum or shasum is needed to check the download; install coreutils (sha256sum) or perl (shasum)"
     fi
 
+    # Get latest release tag, from the address releases/latest redirects to.
+    # Both files are then downloaded by this tag, so they belong together even
+    # when a newer release comes out meanwhile.
+    printf "Fetching latest release...\n"
+    LATEST_URL=$(curl -fsSLI --proto '=https' -o /dev/null -w '%{url_effective}' "$RELEASES_URL/latest") ||
+        fail "could not learn the newest version of niwa"
+    # An address without a tag stays whole here, and its : and / are refused.
+    LATEST=${LATEST_URL##*/releases/tag/}
+    case "$LATEST" in
+        *[!0-9A-Za-z.-]*) LATEST="" ;;
+        v[0-9]*.[0-9]*.[0-9]*) ;;
+        *) LATEST="" ;;
+    esac
     if [ -z "$LATEST" ]; then
-        printf "Failed to determine latest version\n" >&2
-        exit 1
+        fail "could not learn the newest version of niwa: the address GitHub gave names no version; a network's login page can cause this"
     fi
 
     printf "Installing niwa %s\n" "$LATEST"
 
     # Download binary and checksums
     BINARY_NAME="niwa-${OS}-${ARCH}"
-    DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${LATEST}/${BINARY_NAME}"
-    CHECKSUM_URL="https://github.com/${REPO}/releases/download/${LATEST}/checksums.txt"
+    DOWNLOAD_URL="$RELEASES_URL/download/${LATEST}"
 
-    TEMP_DIR=$(mktemp -d)
-    trap 'rm -rf "$TEMP_DIR"' EXIT
+    # A signal ends some shells without running the EXIT trap, so each one
+    # goes through exit.
+    TEMP_DIR=""
+    STAGE_DIR=""
+    trap cleanup EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    TEMP_DIR=$(mktemp -d) || fail "could not make a temporary folder"
 
     printf "Downloading %s...\n" "$BINARY_NAME"
-    curl -fsSL -o "$TEMP_DIR/niwa" "$DOWNLOAD_URL"
-    curl -fsSL -o "$TEMP_DIR/checksums.txt" "$CHECKSUM_URL"
+    download "$TEMP_DIR/niwa" "$DOWNLOAD_URL/$BINARY_NAME" ||
+        fail "could not download $BINARY_NAME of niwa $LATEST"
+    download "$TEMP_DIR/checksums.txt" "$DOWNLOAD_URL/checksums.txt" ||
+        fail "could not download checksums.txt of niwa $LATEST"
 
     # Verify checksum
     printf "Verifying checksum...\n"
-    EXPECTED=$(grep "${BINARY_NAME}$" "$TEMP_DIR/checksums.txt" | awk '{print $1}')
+    EXPECTED=$(awk -v name="$BINARY_NAME" '$2 == name { print $1; exit }' "$TEMP_DIR/checksums.txt")
     if [ -z "$EXPECTED" ]; then
-        printf "Error: could not find checksum for %s\n" "$BINARY_NAME" >&2
-        exit 1
+        fail "checksums.txt of niwa $LATEST has no line for $BINARY_NAME"
+    fi
+    ACTUAL=$(sha256 < "$TEMP_DIR/niwa" | awk '{ print $1 }')
+    if [ "$ACTUAL" != "$EXPECTED" ]; then
+        fail "wrong checksum for $BINARY_NAME of niwa $LATEST; run the installer again, and if it happens again, report it at https://github.com/$REPO/issues"
     fi
 
-    if command -v sha256sum >/dev/null 2>&1; then
-        printf "%s  %s/niwa\n" "$EXPECTED" "$TEMP_DIR" | sha256sum -c - >/dev/null
-    elif command -v shasum >/dev/null 2>&1; then
-        printf "%s  %s/niwa\n" "$EXPECTED" "$TEMP_DIR" | shasum -a 256 -c - >/dev/null
-    else
-        printf "Warning: could not verify checksum (sha256sum/shasum not found)\n" >&2
-    fi
-
-    # Install
-    mkdir -p "$INSTALL_DIR"
-    chmod +x "$TEMP_DIR/niwa"
-    mv "$TEMP_DIR/niwa" "$INSTALL_DIR/niwa"
+    # Install. The temporary folder can be on another filesystem, where mv
+    # copies. So the copy goes into the install folder first, and the rename
+    # there puts the new binary in the old one's place in one step.
+    {
+        mkdir -p "$INSTALL_DIR" &&
+            STAGE_DIR=$(mktemp -d "$INSTALL_DIR/.niwa.XXXXXX") &&
+            cp "$TEMP_DIR/niwa" "$STAGE_DIR/niwa" &&
+            chmod +x "$STAGE_DIR/niwa" &&
+            mv -f "$STAGE_DIR/niwa" "$INSTALL_DIR/niwa"
+    } || fail "could not write to $INSTALL_DIR"
 
     printf "\nniwa %s installed to %s/niwa\n" "$LATEST" "$INSTALL_DIR"
 
     # Create env file with PATH export (and optional shell-init delegation)
     if [ "$NO_SHELL_INIT" = "true" ]; then
-        cat > "$ENV_FILE" << ENVEOF
+        cat > "$ENV_FILE" << ENVEOF || not_written "$ENV_FILE"
 # niwa shell configuration
 export PATH="${INSTALL_DIR}:\$PATH"
 ENVEOF
     else
-        cat > "$ENV_FILE" << ENVEOF
+        cat > "$ENV_FILE" << ENVEOF || not_written "$ENV_FILE"
 # niwa shell configuration
 export PATH="${INSTALL_DIR}:\$PATH"
 if command -v niwa >/dev/null 2>&1; then
@@ -144,7 +188,7 @@ ENVEOF
                 echo ""
                 echo "# niwa"
                 echo "$source_line"
-            } >> "$config_file"
+            } >> "$config_file" || not_written "$config_file"
             printf "  Configured: %s\n" "$config_file"
         }
 
