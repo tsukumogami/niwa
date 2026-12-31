@@ -253,7 +253,8 @@ func TestLoopInAFunctionOverFullPaths(t *testing.T) {
 		{`(cd /tmp && rm -f "$d"/set*)`, `"$PWD"/lnk`, ""},
 		{`(cd /tmp && cd "$d" && rm -f set*.json)`, `"$PWD"/.claude`, `"$PWD"/a "$PWD"/b`},
 		{`(cd /tmp && tar czf "$d.tgz" x)`, "", `"$PWD"/a "$PWD"/b`},
-		{`(cd /tmp && cp "$d" .)`, "", `"$PWD"/*.txt`},
+		// Not /tmp itself, which may hold the fixture.
+		{`(cd /tmp/elsewhere && cp "$d" .)`, "", `"$PWD"/*.txt`},
 	} {
 		if c.held != "" {
 			cases = append(cases,
