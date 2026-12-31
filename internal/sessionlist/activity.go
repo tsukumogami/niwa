@@ -206,13 +206,13 @@ func countedActivity(res activity.Result, now time.Time, st workspace.SessionSta
 		answered := activity.Resolve(activity.Result{Answers: res.Answers, Whole: true}, now)
 		unattributed = typed
 		if typed.State == activity.StateAt {
-			unattributed = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+			unattributed = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim, LedgerUnread: true}
 		}
 		if answered.State == activity.StateAt && (typed.State != activity.StateAt || !typed.At.After(answered.At)) {
 			return answered, unattributed
 		}
 		if typed.State == activity.StateAt {
-			return activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}, unattributed
+			return activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim, LedgerUnread: true}, unattributed
 		}
 		return typed, unattributed
 	}

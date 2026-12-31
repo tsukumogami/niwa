@@ -346,6 +346,8 @@ type stopDecision struct {
 	marker Marker
 	line   *DecisionLine
 	keep   *BringBackState
+	// doubt is the turn in doubt line names, for the watcher to remember.
+	doubt Doubt
 	// unkept is set when the kept state couldn't be read, so the watcher has
 	// to remember the decision itself.
 	unkept bool
@@ -475,10 +477,11 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 		kept.Cause, kept.FirstSeen = in.Cause.Cause, now
 		out.keep = &kept
 	}
-	if kept.Decision == decision && kept.Reason == reason && kept.Resets.Equal(in.Cause.Resets) {
+	doubt := in.Facts.DoubtFor(reason)
+	if kept.Decision == decision && kept.Reason == reason && kept.Resets.Equal(in.Cause.Resets) && w.sameDoubt(m.SessionID, reason, doubt) {
 		return out
 	}
-	out.keep = &kept
+	out.keep, out.doubt = &kept, doubt
 	kept.Decision, kept.Reason, kept.Resets = decision, reason, in.Cause.Resets
 	out.line = &DecisionLine{
 		T: now, Kind: kindDecision, Session: m.SessionID, Class: r.Class,
@@ -489,7 +492,19 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 		out.line.Settle = in.Cause.Settle
 	}
 	out.line.showMode(mode)
+	out.line.showDoubt(in.Facts)
 	return out
+}
+
+// sameDoubt reports whether the last line about session's stop, one with this
+// reason, named doubt. A watcher that has written none since it started can't
+// know for the two reasons a turn in doubt can be behind, and says no: the line
+// is then written once more. No other reason has a doubt to name.
+func (w *Watcher) sameDoubt(session string, reason DecisionReason, doubt Doubt) bool {
+	if last, ok := w.stopDoubts[session]; ok {
+		return last == doubt
+	}
+	return reason != WhyActivityUnreadable && reason != WhyUnattributedUnreadable
 }
 
 // showMode puts on a stop's line what the workspace's mode command said, as a
@@ -529,6 +544,12 @@ func (w *Watcher) keepStop(d stopDecision, now time.Time) {
 	id := d.marker.SessionID
 	if d.keep == nil {
 		return
+	}
+	if d.line != nil {
+		if w.stopDoubts == nil {
+			w.stopDoubts = map[string]Doubt{}
+		}
+		w.stopDoubts[id] = d.doubt
 	}
 	if d.unkept {
 		if w.stopUnkept == nil {

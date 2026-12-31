@@ -555,12 +555,17 @@ const OwnPromptWindow = 30 * time.Second
 // activity. The caller sets it too, and only the wake pass's quiet period and
 // the observer read it. It has nothing to do with Result.Doubts, the lines no
 // label settles.
+//
+// LedgerUnread is set on an ambiguous claim that the caller answered because
+// the session's state file couldn't be read. Any typed turn could be niwa's
+// then, and none is shown to be in doubt. Only the observer reads it.
 type Activity struct {
-	State   string
-	At      time.Time
-	Reason  string
-	MaybeAt time.Time
-	DoubtAt time.Time
+	State        string
+	At           time.Time
+	Reason       string
+	MaybeAt      time.Time
+	DoubtAt      time.Time
+	LedgerUnread bool
 }
 
 // Entry is one session-state ledger entry as the claim reads it: when a

@@ -547,6 +547,8 @@ type retaskHookRefusal struct {
 	Command  string
 	// Stale is what a wake-stale refusal found (observe.UnstickResult.Stale).
 	Stale string
+	// Doubt is the turn in doubt behind a refusal, for its decision line.
+	Doubt observe.Doubt
 }
 
 func (e *retaskHookRefusal) Error() string {
