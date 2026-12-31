@@ -86,9 +86,9 @@ shows an "(accepts session messages)" marker in the human output.
 
 protected is on every record too. It is true when the instance is on the
 workspace's list of protected instances (niwa protect), false when it isn't,
-and null when niwa can't tell, because the list can't be read or one from
-before the workspace's folder was moved is waiting to be taken over. null isn't
-"no": niwa removes nothing it can't tell about. A true record shows a
+and null when niwa can't tell: the list can't be read, one from before the
+workspace's folder was moved is waiting to be taken over, or the instance's own
+state can't be read while an entry matches no instance. null isn't "no": niwa removes nothing it can't tell about. A true record shows a
 "(protected)" marker and a "  protected by: ..." line in the human output,
 which also says whether the workspace has a list, whether it's empty, and which
 entries match no instance.
@@ -174,9 +174,10 @@ func runList(cmd *cobra.Command, args []string) error {
 	resume := annotateFromSessionMappings(records, class.WorkspaceRoot, defaultJobsDir(), now)
 	markBeingMade(records)
 	protected := readProtectView(class.WorkspaceRoot)
-	protectedEntries := map[string]*protect.Entry{}
+	protectedEntries, protectedUnsure := map[string]*protect.Entry{}, map[string]string{}
 	for i := range records {
-		records[i].Protected, protectedEntries[records[i].Path] = protected.protected(records[i].Path)
+		p := records[i].Path
+		records[i].Protected, protectedEntries[p], protectedUnsure[p] = protected.protected(p)
 	}
 	// The unit records the removal pass leaves, each matched against the
 	// instance's ledger on the machine, so a record niwa didn't write is
@@ -224,6 +225,9 @@ func runList(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), line)
 		if entry != nil {
 			fmt.Fprintf(cmd.OutOrStdout(), "  protected by: %s\n", protectedBy(*entry))
+		}
+		if why := protectedUnsure[r.Path]; why != "" {
+			fmt.Fprintf(cmd.OutOrStdout(), "  protected: niwa can't tell, so it keeps the instance: %s\n", why)
 		}
 		// What the last removal pass found, from the unit record it left.
 		for _, l := range unitStateLines(removal.ReadUnit(ledger, r.Path), now) {

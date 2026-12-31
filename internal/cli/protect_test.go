@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/protect"
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -53,8 +55,14 @@ func protectFixture(t *testing.T) (home, root string) {
 // protectAs runs niwa protect or niwa unprotect with args as place.
 func protectAs(t *testing.T, place attribution.Attribution, args ...string) (string, error) {
 	t.Helper()
+	return protectPlacedBy(t, func(string) attribution.Attribution { return place }, args...)
+}
+
+// protectPlacedBy is protectAs for a caller that placer places.
+func protectPlacedBy(t *testing.T, placer func(root string) attribution.Attribution, args ...string) (string, error) {
+	t.Helper()
 	prev := protectPlace
-	protectPlace = func(string) attribution.Attribution { return place }
+	protectPlace = placer
 	defer func() { protectPlace = prev }()
 	cmd := newProtectCmd()
 	if args[0] == "unprotect" {
@@ -147,15 +155,83 @@ func TestProtect_FailsWhileTheInstanceIsRemoved(t *testing.T) {
 	}
 }
 
-func TestProtect_RenamedFolderWithAnUnreadableState(t *testing.T) {
-	_, root := protectFixture(t)
-	dir := filepath.Join(root, "ws+a")
+// A second protect that fails doesn't call an instance unprotected that an
+// earlier entry protects.
+func TestProtect_FailsOnAnInstanceThatHasAnEntry(t *testing.T) {
+	home, root := protectFixture(t)
+	mustProtect(t, suitePerson, "ws+a")
+	holdRealInstanceLock(t, home, filepath.Join(root, "ws+a"), "destroy")
+	_, err := protectAs(t, agentPlace(protectMaker), "protect", "ws+a", "--reason", "another")
+	if err == nil || strings.Contains(err.Error(), "NOT protected") || !strings.Contains(err.Error(), "no entry was added; ws+a was protected already: a person") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func damageState(t *testing.T, dir string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestProtect_AnInstanceWithAnUnreadableState(t *testing.T) {
+	_, root := protectFixture(t)
+	damageState(t, filepath.Join(root, "ws+a"))
 	mustProtect(t, suitePerson, "ws+a")
 	if got := protectedNames(root); len(got) != 1 || got[0] != "ws+a" {
 		t.Errorf("entries = %v", got)
+	}
+}
+
+// Renamed, and with a state niwa can't read, a protected instance shares nothing
+// with its entry any more. It stays, and niwa list says that niwa can't tell.
+func TestProtect_RenamedFolderWithAnUnreadableState(t *testing.T) {
+	_, root := protectFixture(t)
+	mustProtect(t, suitePerson, "ws+a")
+	renamed := filepath.Join(root, "ws+renamed")
+	if err := os.Rename(filepath.Join(root, "ws+a"), renamed); err != nil {
+		t.Fatal(err)
+	}
+	damageState(t, renamed)
+	if err := workspace.CheckProtected(root, renamed); !errors.Is(err, protect.ErrProtected) {
+		t.Errorf("the renamed instance: %v", err)
+	}
+	if err := workspace.CheckProtected(root, filepath.Join(root, "ws+b")); err != nil {
+		t.Errorf("another instance is kept: %v", err)
+	}
+	if out := runListAs(t, false, false); !strings.Contains(out, "protected: niwa can't tell, so it keeps the instance: its own state can't be read") {
+		t.Errorf("list doesn't say so: %s", out)
+	}
+	var records []struct {
+		Path      string `json:"path"`
+		Protected *bool  `json:"protected"`
+	}
+	if err := json.Unmarshal([]byte(runListAs(t, true, false)), &records); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if unsure := filepath.Base(r.Path) == "ws+renamed"; unsure != (r.Protected == nil) {
+			t.Errorf("%s: protected = %v", r.Path, r.Protected)
+		}
+	}
+	if len(records) != 2 {
+		t.Errorf("records = %+v", records)
+	}
+}
+
+func TestProtect_WrongArgumentsExitTwo(t *testing.T) {
+	protectFixture(t)
+	for _, args := range [][]string{
+		{"protect", "--reason", "x"},
+		{"protect", "ws+a", "ws+b", "--reason", "x"},
+		{"unprotect", "--reason", "x"},
+		{"unprotect", "ws+a", "ws+b", "--reason", "x"},
+	} {
+		_, err := protectAs(t, suitePerson, args...)
+		var exit *exitCodeError
+		if !errors.As(err, &exit) || exit.code != 2 {
+			t.Errorf("%q: %v", args, err)
+		}
 	}
 }
 
@@ -197,6 +273,10 @@ func TestUnprotect_WhoMay(t *testing.T) {
 			if len(left) != 2 {
 				t.Errorf("left %v", left)
 			}
+			// Whoever may take it off has to be found by the message.
+			if tc.reason == clidoc.ReasonNotDispatched && !strings.Contains(err.Error(), "The entry for ws+a was made by the agent session "+protectMaker+", ") {
+				t.Errorf("the refusal doesn't name the maker: %v", err)
+			}
 		})
 	}
 }
@@ -232,6 +312,93 @@ func TestUnprotect_DispatchSubtree(t *testing.T) {
 	}
 	if got := protectedNames(root); len(got) != 1 || got[0] != destroySibInst {
 		t.Errorf("entries = %v", got)
+	}
+}
+
+// An entry can stand for several instances, here through a creation time they
+// share. A session needs the right to all of them, not only to the one it names.
+func TestUnprotect_AnEntryForSeveralInstances(t *testing.T) {
+	lockTestHome(t)
+	root, _ := destroyCallerFixture(t)
+	mustProtect(t, agentPlace(protectMaker), destroyOwnInst)
+	if err := workspace.CheckProtected(root, filepath.Join(root, destroySibInst)); err == nil {
+		t.Fatal("the entry stands for one instance only")
+	}
+	if out, err := protectAs(t, destroyManagerA, "unprotect", destroyOwnInst, "--reason", "done"); err == nil {
+		t.Errorf("taken off: %q", out)
+	}
+	if got := protectedNames(root); len(got) != 1 {
+		t.Errorf("entries = %v", got)
+	}
+}
+
+// With an entry of its own and one of another session, a session takes off its
+// own and is told that the instance stays protected.
+func TestUnprotect_LeavesAnotherSessionsEntry(t *testing.T) {
+	_, root := protectFixture(t)
+	mustProtect(t, agentPlace(protectMaker), "ws+a")
+	mustProtect(t, agentPlace(protectOther), "ws+a")
+	out, err := protectAs(t, agentPlace(protectMaker), "unprotect", "ws+a", "--reason", "done")
+	if err == nil || !strings.Contains(err.Error(), "ws+a is still protected by another entry: the agent session "+protectOther) {
+		t.Errorf("err = %v", err)
+	}
+	if got, _ := refusalReasonAndDetail(err); got != clidoc.ReasonWord(clidoc.ReasonProtected) {
+		t.Errorf("reason %q", got)
+	}
+	if !strings.Contains(out, "took ws+a off the list of protected instances: the agent session "+protectMaker) {
+		t.Errorf("the output doesn't name what came off: %q", out)
+	}
+	if l := workspace.ReadProtected(root).Entries; len(l) != 1 || l[0].By.Session != protectOther {
+		t.Errorf("entries = %+v", l)
+	}
+}
+
+// A caller is placed by what niwa finds, not only by what a test hands in: a
+// manager by its caller key, and an agent without one as no session at all.
+func TestUnprotect_PlacesItsCaller(t *testing.T) {
+	lockTestHome(t)
+	root, _ := destroyCallerFixture(t)
+	place := func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	withoutAgentVariables(t)
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+	if out, err := protectPlacedBy(t, place, "protect", destroySibInst, "--reason", "only copy"); err != nil {
+		t.Fatalf("%v, %q", err, out)
+	}
+	if l := workspace.ReadProtected(root).Entries; len(l) != 1 || l[0].By.Session != lineageManagerB {
+		t.Fatalf("entries = %+v", l)
+	}
+
+	os.Unsetenv(config.CallerKeyEnv)
+	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "ancestor 4211 is claude"}
+	}))
+	_, err := protectPlacedBy(t, place, "unprotect", destroySibInst, "--reason", "done")
+	if got, _ := refusalReasonAndDetail(err); err == nil || got != clidoc.ReasonWord(clidoc.ReasonUnboundSession) {
+		t.Errorf("without its key: reason %q, %v", got, err)
+	}
+
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+	if out, err := protectPlacedBy(t, place, "unprotect", destroySibInst, "--reason", "done"); err != nil {
+		t.Errorf("%v, %q", err, out)
+	}
+}
+
+func TestUnprotect_ARenamedInstanceByEitherName(t *testing.T) {
+	for _, name := range []string{"ws+a", "ws+renamed"} {
+		_, root := protectFixture(t)
+		mustProtect(t, suitePerson, "ws+a")
+		if err := os.Rename(filepath.Join(root, "ws+a"), filepath.Join(root, "ws+renamed")); err != nil {
+			t.Fatal(err)
+		}
+		if out := runListAs(t, false, true); !strings.Contains(out, "ws+a (now ws+renamed): a person, ") {
+			t.Errorf("list --protected: %s", out)
+		}
+		if out, err := protectAs(t, suitePerson, "unprotect", name, "--reason", "done"); err != nil {
+			t.Errorf("%s: %v, %q", name, err, out)
+		}
+		if got := protectedNames(root); len(got) != 0 {
+			t.Errorf("%s: entries = %v", name, got)
+		}
 	}
 }
 
@@ -286,6 +453,12 @@ func TestList_Protected(t *testing.T) {
 	}
 	if out := runListAs(t, false, false); !strings.Contains(out, "the protected entry ws+b matches no instance") {
 		t.Errorf("unmatched entry isn't named: %s", out)
+	}
+	text := runListAs(t, false, true)
+	for _, want := range []string{workspace.ReadProtected(root).Path, "ws+a: a person, ", "ws+b (matches no instance): a person, "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("list --protected lacks %q: %s", want, text)
+		}
 	}
 	var doc clidoc.Protected
 	if err := json.Unmarshal([]byte(runListAs(t, true, true)), &doc); err != nil {
@@ -353,6 +526,19 @@ func TestProtect_TakeOverAfterAMove(t *testing.T) {
 	}
 	if out := runListAs(t, false, false); !strings.Contains(out, "--take-over "+old) {
 		t.Errorf("list doesn't say so: %s", out)
+	}
+	if out := runListAs(t, false, true); !strings.Contains(out, "--take-over "+old) {
+		t.Errorf("list --protected doesn't say so: %s", out)
+	}
+	var doc clidoc.Protected
+	if err := json.Unmarshal([]byte(runListAs(t, true, true)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.State != protect.StateMoved || len(doc.OlderFiles) != 1 || doc.OlderFiles[0] != old || !strings.Contains(doc.Detail, "--take-over") {
+		t.Errorf("document = %+v", doc)
+	}
+	if _, err := protectAs(t, suitePerson, "unprotect", "ws+a", "--reason", "done"); err == nil || !strings.Contains(err.Error(), "--take-over "+old) {
+		t.Errorf("unprotect doesn't name the older list: %v", err)
 	}
 	if out, err := protectAs(t, suitePerson, "protect", "--take-over", old); err != nil {
 		t.Fatalf("%v, %q", err, out)

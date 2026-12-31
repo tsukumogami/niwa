@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/protect"
 )
 
 // The settings file is the user's alone, in directories that are too, and its
@@ -172,5 +174,29 @@ func TestSweepLaunchSettingsGoesOn(t *testing.T) {
 	}
 	if _, err := os.Stat(gone); err == nil {
 		t.Error("the sweep stopped at the first file it couldn't remove")
+	}
+}
+
+// The file of a protected instance stays, though the instance is missing.
+func TestSweepLaunchSettingsKeepsAProtectedInstances(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	kept, gone := hostdir.WatchSettingsPath(home, root, "ws+kept"), hostdir.WatchSettingsPath(home, root, "ws+gone")
+	putAt(t, kept, "{}")
+	putAt(t, gone, "{}")
+	if _, err := protect.Add(home, root, protect.Facts{Folder: "ws+kept"}, protect.Entry{
+		Instance: "ws+kept", At: time.Now(), Reason: "only copy",
+		By: attribution.Attribution{Kind: attribution.Person, Evidence: "a terminal"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SweepLaunchSettings(home, root, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("the protected instance's file: %v", err)
+	}
+	if _, err := os.Stat(gone); err == nil {
+		t.Error("the other file stayed")
 	}
 }

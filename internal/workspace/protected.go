@@ -88,9 +88,21 @@ func CheckProtected(workspaceRoot, dir string) error {
 	})
 }
 
+// CheckNewProtected is CheckProtected for a directory that isn't an instance yet:
+// a claim, or what a create made so far. That its state can't be read says nothing,
+// since no entry can mean it under an earlier name.
+func CheckNewProtected(workspaceRoot, dir string) error {
+	f := ProtectFacts(dir)
+	f.Readable = true
+	return ReadProtected(workspaceRoot).Check(f, func() ([]protect.Facts, error) {
+		return AllProtectFacts(workspaceRoot)
+	})
+}
+
 // CheckWorkspaceProtected returns the refusal to remove the workspace whole: it
-// names every protected instance in it. A list that can't be read, or an older
-// one that may be this workspace's, refuses too, whatever the workspace holds.
+// names every protected instance in it, and every entry that matches none, whose
+// instance may be on a disk that isn't mounted. A list that can't be read, or an
+// older one that may be this workspace's, refuses too, whatever the workspace holds.
 func CheckWorkspaceProtected(workspaceRoot string) error {
 	list := ReadProtected(workspaceRoot)
 	facts, err := AllProtectFacts(workspaceRoot)
@@ -106,6 +118,10 @@ func CheckWorkspaceProtected(workspaceRoot string) error {
 		if err := list.Check(f, instances); err != nil {
 			kept = append(kept, err)
 		}
+	}
+	for _, e := range list.Unmatched(facts) {
+		kept = append(kept, &protect.Kept{Instance: e.Instance, Why: fmt.Sprintf("%s put it on this workspace's list on %s, with the reason %q, and niwa finds no such instance. "+
+			"It may be on a disk that isn't mounted. If it's gone, a person can take the entry off the list", protect.Who(e.By), e.At.UTC().Format("2006-01-02"), e.Reason)})
 	}
 	if len(kept) == 0 {
 		return nil

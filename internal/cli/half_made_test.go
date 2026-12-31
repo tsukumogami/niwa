@@ -84,6 +84,11 @@ func TestReclaimIfDeadClaim_Protected(t *testing.T) {
 			t.Errorf("%s was reclaimed", filepath.Base(d))
 		}
 	}
+	// An entry that matches no instance can't mean a create that never finished.
+	putOnList(t, root, filepath.Join(root, "missing"))
+	if other := writeDeadClaimDir(t, root, "other", []string{}); !reclaimIfDeadClaim(other) || !pathGone(other) {
+		t.Error("an entry without an instance kept another dead claim")
+	}
 }
 
 // A live claimer's directory is not reclaimed even with a temp file in .niwa/.

@@ -317,6 +317,19 @@ func protectRoutes() map[string]func(*testing.T) protectRoute {
 	docPass := func(t *testing.T, f *docDraftEnv) string { return f.docs.mustRun(t) }
 	routes["watch prunes a document session"] = document(nil, docPass)
 	routes["watch settles a staging that was cut short"] = document(cutShort, docPass)
+	routes["watch prunes a decided document session"] = document(func(t *testing.T, f *docDraftEnv) {
+		_, store, ok := documentStoreFor(f.root, f.rec.Handle, f.rec)
+		if !ok {
+			t.Fatal("the document has no store")
+		}
+		if err := os.MkdirAll(store.Decided(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.rec.Decided = &watch.DocumentDecision{Handle: f.rec.Handle, Outcome: watch.DecisionDiscarded}
+		if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+			t.Fatal(err)
+		}
+	}, docPass)
 	routes["watch discard of a document session"] = document(nil, func(t *testing.T, f *docDraftEnv) string {
 		out, errOut, err := f.discardNamed(t, f.rec.Handle, discardOpts{yes: true})
 		return said(out, errOut, err)

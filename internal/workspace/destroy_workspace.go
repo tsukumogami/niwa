@@ -269,7 +269,7 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		if err := os.RemoveAll(filepath.Join(keyDir, hostdir.OnReapFailuresDirName)); err != nil {
 			return fmt.Errorf("removing the held on-reap failure counts: %w", err)
 		}
-		// So does the list of protected instances, which protected none of them.
+		// So does the list of protected instances, which had no entry left.
 		if err := protect.RemoveFile(opts.Home, filepath.Base(keyDir)); err != nil {
 			return fmt.Errorf("removing the list of protected instances: %w", err)
 		}

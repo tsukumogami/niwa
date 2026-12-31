@@ -75,6 +75,41 @@ func TestDestroyInstance_KeepsProtected(t *testing.T) {
 	stillThere(t, kept, free, statePath(kept), statePath(free))
 }
 
+// An entry whose instance niwa doesn't find keeps the whole workspace, since the
+// instance may be on a disk that isn't mounted. It doesn't keep the folder of a
+// create that failed, which is a new one.
+func TestAnEntryWithoutAnInstance(t *testing.T) {
+	home, root, kept, free := protectedFixture(t)
+	away := filepath.Join(home, "away")
+	if err := os.Rename(kept, away); err != nil {
+		t.Fatal(err)
+	}
+	opts := DestroyWorkspaceOpts{Home: home, BeforeInstanceRemoval: func(dir string) error {
+		t.Errorf("the removal of %s began", dir)
+		return nil
+	}}
+	if err := DestroyWorkspace(root, opts); !errors.Is(err, protect.ErrProtected) || !strings.Contains(err.Error(), "ws+x-1") || !strings.Contains(err.Error(), "finds no such instance") {
+		t.Errorf("err = %v", err)
+	}
+	stillThere(t, free, protectedPath(home, root))
+
+	made := filepath.Join(root, "ws+x-3")
+	if err := os.Mkdir(made, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("the create failed")
+	if err := (createFolder{path: made, owned: true}).discard(failed); !errors.Is(err, failed) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Lstat(made); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the failed create's folder stayed: %v", err)
+	}
+}
+
+func protectedPath(home, root string) string {
+	return filepath.Join(home, ".niwa", hostdir.WorkspaceKey(root), "protected.json")
+}
+
 func TestDestroyInstance_RenamedFolderStaysProtected(t *testing.T) {
 	_, root, kept, _ := protectedFixture(t)
 	renamed := filepath.Join(root, "other")

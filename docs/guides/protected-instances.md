@@ -19,13 +19,21 @@ get past the list. To remove the instance, someone takes it off the list first.
 
 `niwa protect <instance> --reason <text>` takes the name `niwa list` shows, and
 needs a reason. Anyone who can run niwa in the workspace may protect an
-instance. A name that matches no instance is refused. An instance that's
-protected already keeps the entry it has.
+instance. A name that matches no instance is refused.
+
+Running it again changes nothing: the entry that's there stays as it is. The same
+goes for an instance that a person, or a caller niwa couldn't identify, has
+protected already. On top of an agent's entry, though, another maker gets one of
+their own. So an instance can have several entries, and it stays protected until
+the last of them is off.
 
 A command that is working on the instance holds its lock, and `protect` waits up
 to 20 seconds for it. If the command is still at it, or has begun to remove the
 instance, `protect` fails, says that the instance is **not** protected, and
-changes nothing. Run it again once the other command is done.
+changes nothing. Run it again once the other command is done. An instance that
+had an entry before is still protected, and the message says that instead.
+`protect` works only where niwa can lock files. On a file system without file
+locks it adds no entry.
 
 The entry holds the folder's name, the instance's name and creation time, who
 made the entry, when and why. Any one of the three marks is enough to match, so
@@ -46,7 +54,22 @@ The session that made an entry may take it off even when the instance is outside
 its subtree, or when the instance's session records are gone. That only allows
 the `unprotect`. A later `niwa destroy` still applies its own rule for callers.
 
-The name can also be that of an entry that matches no instance any more.
+What follows from the table:
+
+- A session's subtree includes the session itself. A worker can therefore take
+  off an entry its manager's session made for the worker's own instance. To keep
+  that instance from its worker too, have a person protect it.
+- An agent's `unprotect` takes off only the entries it may. When another one
+  stays, the command says so and fails, and the instance is still protected.
+- A chat at the workspace root that no dispatch started is an agent niwa can't
+  identify. It can protect an instance and can't take the entry off again.
+- A scheduled job counts as no person here, even where
+  `unattended_person_commands` lets it run a person's other commands.
+- An entry can match more than one instance, after a folder was copied for
+  example. An agent then needs the right to each of them.
+
+The name can also be that of an entry that matches no instance any more. The file
+keeps the newest 100 withdrawals, with who took the entry off, when and why.
 
 ## What stays and what doesn't
 
@@ -84,7 +107,8 @@ The undo of a failed `niwa dispatch` doesn't ask `before_remove`, so that comman
 can't keep the instance there.
 
 `niwa destroy --workspace` is refused while the workspace has a protected
-instance. It names each one and touches nothing.
+instance, or an entry whose instance niwa doesn't find: that instance may be on a
+disk that isn't mounted. It names each one and touches nothing.
 
 Two things go on as before:
 
@@ -106,8 +130,10 @@ and names every entry that matches no instance. `niwa list --protected` prints
 all entries.
 
 In `niwa list --json` each record has `protected`: `true`, `false` or `null`.
-`null` means that niwa can't tell. Don't read it as "no": niwa removes nothing it
-can't tell about. `niwa list --protected --json` prints a
+`null` means that niwa can't tell: the list can't be read, an older list may be
+this workspace's, or the instance's own state can't be read while an entry
+matches no instance. Don't read it as "no": niwa removes nothing it can't tell
+about. `niwa list --protected --json` prints a
 [`niwa.protected/v1`](program-results.md#niwaprotectedv1) document.
 
 An entry whose instance is gone stays until someone takes it off. `niwa create`
@@ -119,7 +145,8 @@ list, any name could be on it, so `niwa create`, `niwa dispatch` and
 
 The list is `~/.niwa/w-<key>/protected.json`, one file for each workspace on each
 machine, outside every instance. An agent whose sandbox denies writes to
-`~/.niwa/` can't change it. Change it with the commands, not by hand.
+`~/.niwa/` can't change it. Change it with the commands. Editing it by hand is
+only for [repairing it](#repairing-the-list).
 
 The list belongs to the home folder niwa runs with. A niwa that runs with another
 `HOME` doesn't find it, and neither does one whose list was deleted. Such a niwa
@@ -127,13 +154,78 @@ protects nothing and can't tell that anything is missing.
 
 - **No list** changes nothing. niwa behaves as it did without one.
 - **A list niwa can't read** keeps every instance in the workspace, since any of
-  them could be on it. The message names the file, and a person repairs it.
+  them could be on it. The message names the file, what is wrong with it and what
+  to do. The next section has the details.
 - **An instance whose own `.niwa/instance.json` can't be read** is kept while an
   entry matches no instance, since that entry could mean this one.
 
 An older niwa on the same machine doesn't know the list and removes a protected
 instance like any other. Upgrade every niwa that works on the workspace before
 you rely on it.
+
+## Repairing the list
+
+A list niwa can't read stops every removal in the workspace, and every new
+instance, until a person has repaired it. What to do depends on what the message
+says is wrong:
+
+- **Its access rights.** Run the `chmod 600 <file>` the message gives. Nobody but
+  you may have access to the file.
+- **Its contents.** Correct what the message names, so that the file has the form
+  below. If you can't, move the file aside and put the instances on the list again
+  with `niwa protect`. **In between, nothing is protected**, so do it while no
+  other niwa command runs in the workspace.
+- **Its schema.** Another version of niwa wrote the file. Run that version, or a
+  later one, and don't change the file.
+- **A link, a folder, or a file of another user.** niwa expects a regular file
+  there, not a link, that belongs to you and has mode 0600. Put one there.
+
+This is a complete list with one entry:
+
+```json
+{
+  "schema": "niwa.protect/v1",
+  "root": "/home/me/work/tsuku",
+  "entries": [
+    {
+      "instance": "tsuku+review",
+      "name": "tsuku+review",
+      "created": "2030-01-02T09:30:00Z",
+      "by": {
+        "kind": "person",
+        "evidence": "a terminal"
+      },
+      "at": "2030-01-02T12:00:00Z",
+      "reason": "only copy of the benchmark notes"
+    }
+  ]
+}
+```
+
+| Field | Required | What it holds |
+|---|---|---|
+| `schema` | yes | `niwa.protect/v1` |
+| `root` | yes | The workspace's folder, as an absolute path |
+| `entries` | yes | The entries. An empty list, `[]`, protects nothing |
+| `withdrawn`, `taken_over` | no | niwa's record of entries taken off and lists taken over. Without `taken_over`, an older list counts again |
+
+Each entry has these fields:
+
+| Field | Required | What it holds |
+|---|---|---|
+| `instance` | yes | The name of the instance's folder |
+| `name`, `created` | no | The name and the creation time in the instance's `.niwa/instance.json`. Copy them from there: without them, a renamed folder may no longer match |
+| `by` | yes | Who made the entry: `kind` is `person`, `agent` or `unknown`, and `evidence` is a short text that isn't empty. An agent's also has `session`, its session id, when niwa knew it |
+| `at` | yes | When, in the form of the example |
+| `reason` | yes | Why, on one line of at most 512 bytes |
+
+niwa refuses a file with any other field, with a field twice in one place, or
+with anything after the list.
+
+A crash or a full disk can't leave half a list: niwa writes a new file beside the
+old one, named `.protected.json-` and a number, and puts it in the old one's
+place only when it's complete. Such a file left behind by a crash means nothing
+to niwa, and you can delete it.
 
 ## When the workspace's folder was moved
 
@@ -148,11 +240,15 @@ niwa protect --take-over ~/.niwa/w-<old key>/protected.json
 
 It copies the old list's entries into this workspace's list as they are, with who
 made them and when. The old file stays, and niwa no longer asks about it.
+Anyone may run it, agents included, since it only adds protection.
 
-If the old file can't be read, a person repairs it or moves it out of `~/.niwa`.
+If the old file can't be read, a person [repairs it](#repairing-the-list) or
+moves it out of `~/.niwa`. After that, nothing on that list is protected any more.
 
-niwa can't notice a workspace that was copied while the original is still there.
-Protect the copy's instances again.
+niwa can't notice two cases. Protect the instances again in both:
+
+- You copied a workspace, and the original is still there.
+- You moved a workspace, and there is a new workspace at its old path.
 
 ## The list, the keep record and koto's pin
 

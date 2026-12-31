@@ -120,7 +120,7 @@ func (f createFolder) discard(err error) error {
 		return err
 	}
 	if f.owned {
-		if kept := CheckProtected(filepath.Dir(f.path), f.path); kept != nil {
+		if kept := CheckNewProtected(filepath.Dir(f.path), f.path); kept != nil {
 			return &LeftoverError{What: "folder", Path: f.path, Err: err, Kept: kept.Error()}
 		}
 		_ = os.RemoveAll(f.path)

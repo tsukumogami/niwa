@@ -164,7 +164,7 @@ func (l List) State(moved []Older) string {
 func (l List) Blocked(instances func() ([]Facts, error)) error {
 	if l.Err != nil {
 		return &Kept{Why: fmt.Sprintf("niwa can't read the list of protected instances at %s, so it can't tell which ones are on it: %v. "+
-			"Nothing is removed until that file can be read; a person can repair it", l.Path, l.Err)}
+			"Nothing is removed until that file can be read. %s", l.Path, l.Err, l.Repair())}
 	}
 	moved, err := l.Moved(instances)
 	if err != nil {
@@ -176,10 +176,15 @@ func (l List) Blocked(instances func() ([]Facts, error)) error {
 	return &Kept{Why: moved[0].why()}
 }
 
+// Repair says what a person does about a list whose Err is set.
+func (l List) Repair() string {
+	return repair(l.Err, ", or move the file aside and put the instances on the list again with niwa protect. In between, nothing is protected")
+}
+
 func (o Older) why() string {
 	if o.Err != nil {
 		return fmt.Sprintf("niwa can't read the list of protected instances at %s and can't tell which workspace it belongs to: %v. "+
-			"Nothing is removed until a person repairs that file or moves it out of ~/.niwa", o.Path, o.Err)
+			"Nothing is removed until a person repairs that file or moves it out of ~/.niwa. %s", o.Path, o.Err, repair(o.Err, ""))
 	}
 	return fmt.Sprintf("this workspace's folder seems to have been moved: the list of protected instances at %s was written for %s, which is gone, and it names instances here. "+
 		"Nothing is removed until that list is taken over. A person can do that with: niwa protect --take-over %s", o.Path, o.Root, shellWord(o.Path))

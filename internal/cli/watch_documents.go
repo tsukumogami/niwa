@@ -423,6 +423,10 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 					entry.State = watch.DocObserved
 					entry.Commit, entry.Handle = "", ""
 					then = "the document won't be staged again until it is accepted again"
+					// Nothing would find the store again, and no session used it.
+					if storeCreated {
+						_ = store.Remove()
+					}
 				}
 				if err := watch.SaveDocState(s.root, s.state); err != nil {
 					fmt.Fprintf(stderr, "niwa watch: warning: couldn't record what became of the failed stage of %s:%s: %v\n",

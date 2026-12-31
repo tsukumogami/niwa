@@ -1,6 +1,7 @@
 package protect
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -189,7 +190,28 @@ func TestUnreadableListKeepsEverything(t *testing.T) {
 	good := func(root string) string {
 		return `{"schema":"niwa.protect/v1","root":"` + root + `","entries":[]}`
 	}
+	// repair is what the message tells a person to do, by the kind of damage.
+	repair := map[string]string{
+		"later schema":   "run the niwa version that wrote it, or a later one",
+		"open to others": "chmod 600 ",
+		"no access":      "chmod 600 ",
+		"a link":         "a regular file there, not a link",
+		"a directory":    "a regular file there, not a link",
+	}
 	for name, damage := range map[string]func(t *testing.T, p, root string){
+		"no access": func(t *testing.T, p, root string) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads every file")
+			}
+			put(t, p, good(root), 0)
+		},
+		"no entries": func(t *testing.T, p, root string) {
+			put(t, p, strings.Replace(good(root), `,"entries":[]`, "", 1), 0o600)
+		},
+		"null entries": func(t *testing.T, p, root string) { put(t, p, strings.Replace(good(root), "[]", "null", 1), 0o600) },
+		"entries twice": func(t *testing.T, p, root string) {
+			put(t, p, strings.Replace(good(root), `"entries":[]`, `"entries":[{}],"Entries":[]`, 1), 0o600)
+		},
 		"empty":   func(t *testing.T, p, root string) { put(t, p, "", 0o600) },
 		"cut off": func(t *testing.T, p, root string) { put(t, p, good(root)[:40], 0o600) },
 		"unknown field": func(t *testing.T, p, root string) {
@@ -222,9 +244,15 @@ func TestUnreadableListKeepsEverything(t *testing.T) {
 			if l.State(nil) != StateUnreadable {
 				t.Fatalf("state = %q", l.State(nil))
 			}
-			wantKept(t, l.Check(inst(7), these(inst(7))), p)
+			step := repair[name]
+			if step == "" {
+				step = "correct that in the file, or move the file aside and put the instances on the list again with niwa protect. In between, nothing is protected"
+			}
+			wantKept(t, l.Check(inst(7), these(inst(7))), p, "Repairing the list", step)
 			if _, err := Add(home, root, inst(1), entryFor(inst(1), person)); err == nil {
 				t.Error("an entry was added to a list that can't be read")
+			} else if !strings.Contains(err.Error(), step) {
+				t.Errorf("a refused protect lacks %q: %v", step, err)
 			}
 		})
 	}
@@ -353,4 +381,98 @@ func TestCheckReason(t *testing.T) {
 	if err := CheckReason("só cópia, wait for review"); err != nil {
 		t.Error(err)
 	}
+}
+
+// The example a person repairs a list by has to be one niwa reads.
+func TestTheGuidesExampleIsAList(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/guides/protected-instances.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(string(guide), "\n## Repairing the list\n")
+	_, example, fenced := strings.Cut(section, "```json\n")
+	example, _, closed := strings.Cut(example, "```")
+	if !found || !fenced || !closed {
+		t.Fatal("the guide has no example under Repairing the list")
+	}
+	f, err := parse([]byte(example))
+	if err != nil || len(f.Entries) != 1 {
+		t.Fatalf("%d entries, %v", len(f.Entries), err)
+	}
+	// Each field the guide calls required is, and the others can go.
+	for field, required := range map[string]bool{
+		"schema": true, "root": true, "entries": true, "instance": true, "by": true, "at": true, "reason": true,
+		"name": false, "created": false,
+	} {
+		var list map[string]any
+		if err := json.Unmarshal([]byte(example), &list); err != nil {
+			t.Fatal(err)
+		}
+		delete(list, field)
+		if entries, _ := list["entries"].([]any); len(entries) == 1 {
+			delete(entries[0].(map[string]any), field)
+		}
+		data, err := json.Marshal(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parse(data); (err != nil) != required {
+			t.Errorf("without %s: %v", field, err)
+		}
+	}
+}
+
+func TestAFailedWriteLeavesTheList(t *testing.T) {
+	home, root := madeWorkspace(t)
+	add(t, home, root, inst(1), person)
+	p := path(home, hostdir.WorkspaceKey(root))
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := errors.New("no space left on device")
+	prev := syncFile
+	t.Cleanup(func() { syncFile = prev })
+	syncFile = func(*os.File) error { return full }
+	if _, err := Add(home, root, inst(2), entryFor(inst(2), person)); !errors.Is(err, full) {
+		t.Errorf("err = %v", err)
+	}
+	if after, err := os.ReadFile(p); err != nil || string(after) != string(before) {
+		t.Errorf("the list changed: %v\n%s", err, after)
+	}
+	files, err := os.ReadDir(filepath.Dir(p))
+	if err != nil || len(files) != 1 {
+		t.Errorf("the write left files behind: %v, %v", files, err)
+	}
+}
+
+// An entry taken off after one move doesn't come back with the next: the first
+// list, which still has it, stays taken over.
+func TestMovedTwice(t *testing.T) {
+	home, first := madeWorkspace(t)
+	add(t, home, first, inst(1), person)
+	add(t, home, first, inst(2), person)
+	move := func(from, name string) string {
+		to := filepath.Join(home, name)
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := TakeOver(home, to, path(home, hostdir.WorkspaceKey(from)), person, noon); err != nil {
+			t.Fatal(err)
+		}
+		return to
+	}
+	second := move(first, "second")
+	always := func(Entry) bool { return true }
+	off, _, err := Withdraw(home, second, func(e Entry) bool { return e.Matches(inst(1)) }, always, Withdrawal{By: person, At: noon, Reason: "done"})
+	if err != nil || len(off) != 1 {
+		t.Fatalf("withdrawal: %v, %v", off, err)
+	}
+	third := move(second, "third")
+	here := these(inst(1), inst(2))
+	l := read(home, third)
+	if err := l.Check(inst(1), here); err != nil {
+		t.Errorf("the entry came back: %v", err)
+	}
+	wantKept(t, l.Check(inst(2), here), inst(2).Folder)
 }

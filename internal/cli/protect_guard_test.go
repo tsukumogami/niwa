@@ -105,8 +105,33 @@ var needsNoLook = map[string][]string{
 		"internal/workspace/fallback.go:cloneAndCopy",
 		"internal/workspace/fallback.go:shallowCloneToTemp",
 	},
-	"takes a session out of the agent's list, and every caller has looked at the list of protected instances first": {
+	"takes a session out of the agent's list. Every caller has looked at the list of protected instances first, but for removeCopy (retask) and withdrawResumedJob (resume): they take out only a session the same command has just started": {
 		"internal/removalpass/destroy_session.go:RealRemoveClaudeSession",
+	},
+	"removes the job directory a session left in the agent's own folder. Every route to it has looked at the list first": {
+		"internal/removal/jobdir_remove.go:RemoveJobDir",
+		"internal/removal/jobdir_remove.go:remove",
+		"internal/removalpass/jobdir_left.go:Remove",
+	},
+	"is the walk the staged removal runs over what it staged": {
+		"internal/stagedremove/stagedremove.go:RemoveEntry",
+		"internal/stagedremove/stagedremove.go:removeContents",
+	},
+	"removes one linked worktree: the sweep and the pass look before they call it, and RemovalPrelude before it finishes one": {
+		"internal/removal/rmtree.go:RemoveWorktreeAt",
+		"internal/removal/rmtree.go:finishAdminDir",
+		"internal/removal/rmtree.go:removeWorktreeAt",
+		"internal/removal/rmtree.go:worktreeAt",
+		"internal/removal/worktree_mark.go:finishMarked",
+	},
+	"removes one idle build tree, which a protected instance doesn't keep, or is the walk that does it": {
+		"internal/removal/rmtree.go:RemoveTreeAt",
+		"internal/removal/rmtree.go:walkDir",
+		"internal/removal/trim.go:TrimTree",
+	},
+	"removes parts of the kept set, which lies outside every instance": {
+		"internal/removal/keptset.go:Move",
+		"internal/removal/keptset.go:sweep",
 	},
 }
 
@@ -200,11 +225,15 @@ func deletesTree(n ast.Node) bool {
 	case *ast.Ident:
 		switch n.Name {
 		case "RemoveAll", "safeRemoveAll", "Rmdir", "StageEntry", "RemoveStaged", "RemoveStagingDir", "RemoveEntry",
+			"RemoveTreeAt", "RemoveWorktreeAt", "removeWorktreeAt", "RemoveJobDir",
 			"removeInOrder", "removeTopLevel", "stageAndRemove", "removeLeftover":
 			return true
 		}
 	case *ast.CallExpr:
 		switch calledName(n) {
+		case "Unlinkat":
+			flag, ok := n.Args[len(n.Args)-1].(*ast.SelectorExpr)
+			return ok && flag.Sel.Name == "AT_REMOVEDIR"
 		case "Command", "CommandContext", "command":
 		default:
 			return false
@@ -227,7 +256,7 @@ func looksAtList(n ast.Node) bool {
 		return false
 	}
 	name := calledName(call)
-	return name == "CheckProtected" || name == "CheckWorkspaceProtected"
+	return name == "CheckProtected" || name == "CheckNewProtected" || name == "CheckWorkspaceProtected"
 }
 
 func calledName(call *ast.CallExpr) string {

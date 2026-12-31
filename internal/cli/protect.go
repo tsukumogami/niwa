@@ -60,7 +60,7 @@ When the workspace's folder was moved, its old list stays behind under
 ~/.niwa, and nothing in the workspace is removed until it's taken over.
 --take-over <file> does that: it copies that list's entries into this
 workspace's list as they are, and takes no instance and no --reason.`,
-		Args: cobra.MaximumNArgs(1),
+		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: runProtect,
 	}
 	cmd.Flags().String(protectReasonFlag, "", "why the instance has to stay")
@@ -82,7 +82,7 @@ in its own dispatch subtree. An entry a person made, or a caller niwa couldn't
 identify, comes off only by a person.
 
 The name may also be that of an entry that matches no instance.`,
-		Args: cobra.ExactArgs(1),
+		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: runUnprotect,
 	}
 	cmd.Flags().String(protectReasonFlag, "", "why the instance no longer has to stay")
@@ -137,12 +137,15 @@ func runProtect(cmd *cobra.Command, args []string) error {
 	// The removals take the same lock and look at the list under it. So either
 	// the entry is there when one looks, or it's done before the entry is made.
 	release, err := provision.TakeRealLock(dir, "protect")
+	if errors.Is(err, workspace.ErrLockHeld) {
+		return notAdded(root, dir, fmt.Errorf("%w. Nothing was changed; run the same command again once that is done", provision.BusyError(dir, err)))
+	}
 	if err != nil {
-		return fmt.Errorf("%s is NOT protected: %w. Nothing was changed; run the same command again once that is done", name, provision.BusyError(dir, err))
+		return notAdded(root, dir, fmt.Errorf("protect works only with the instance's lock, which niwa can't take here: %w", err))
 	}
 	defer release()
 	if err := protectable(dir); err != nil {
-		return fmt.Errorf("%s is NOT protected: %w", name, err)
+		return notAdded(root, dir, err)
 	}
 	if err := workspace.ReadProtected(root).Blocked(func() ([]protect.Facts, error) { return workspace.AllProtectFacts(root) }); err != nil {
 		return fmt.Errorf("%s wasn't put on the list: %w", name, err)
@@ -165,6 +168,20 @@ func runProtect(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s is protected: no niwa command removes it while it's on the list.\n", name)
 	return nil
+}
+
+// notAdded is the failure of a protect that added no entry because of err. An
+// entry the instance has already still holds.
+func notAdded(root, dir string, err error) error {
+	name := cleanOrEmpty(filepath.Base(dir))
+	list := workspace.ReadProtected(root)
+	if e, ok := list.Entry(workspace.ProtectFacts(dir)); ok {
+		return fmt.Errorf("no entry was added; %s was protected already: %s. The new one failed because %w", name, protectedBy(e), err)
+	}
+	if list.Err != nil {
+		return fmt.Errorf("%s wasn't put on the list: %w", name, err)
+	}
+	return fmt.Errorf("%s is NOT protected: %w", name, err)
 }
 
 // protectInstanceDir finds the instance arg names, by its folder's name first
@@ -233,13 +250,13 @@ func runUnprotect(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	matches, dir, err := protectMatcher(root, args[0])
+	matches, dir, facts, err := protectMatcher(root, args[0])
 	if err != nil {
 		return err
 	}
 	list := workspace.ReadProtected(root)
 	if list.Err != nil {
-		return fmt.Errorf("nothing was unprotected: the list of protected instances at %s can't be read: %w", list.Path, list.Err)
+		return fmt.Errorf("nothing was unprotected: the list of protected instances at %s can't be read: %w. %s", list.Path, list.Err, list.Repair())
 	}
 	place := protectCaller(root)
 	name := filepath.Base(dir)
@@ -248,7 +265,7 @@ func runUnprotect(cmd *cobra.Command, args []string) error {
 	}
 	var refusal error
 	off, stayed, err := protect.Withdraw(enginebase.HomeDir(), root, matches, func(e protect.Entry) bool {
-		err := unprotectEntryRefusal(root, dir, e, place)
+		err := unprotectEntryRefusal(root, name, entryDirs(root, dir, facts, e), e, place)
 		if refusal == nil {
 			refusal = err
 		}
@@ -258,7 +275,11 @@ func runUnprotect(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("nothing was unprotected: %w", err)
 	}
 	if len(off) == 0 && len(stayed) == 0 {
-		return fmt.Errorf("nothing was unprotected: no entry in %s names %q", list.Path, args[0])
+		err := fmt.Errorf("nothing was unprotected: no entry in %s names %q", list.Path, args[0])
+		if blocked := list.Blocked(func() ([]protect.Facts, error) { return facts, nil }); blocked != nil {
+			err = fmt.Errorf("%w. %w", err, blocked)
+		}
+		return err
 	}
 	out := cmd.OutOrStdout()
 	for _, e := range off {
@@ -273,13 +294,29 @@ func runUnprotect(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// protectMatcher says which entries arg names, and the folder they stand for.
-// Those are the ones that match the instance of that name, or, when there is
-// none, the ones that carry the name themselves.
-func protectMatcher(root, arg string) (func(protect.Entry) bool, string, error) {
+// entryDirs is every instance e protects, which can be more than the one that was
+// named, or dir when there is none.
+func entryDirs(root, dir string, facts []protect.Facts, e protect.Entry) []string {
+	var dirs []string
+	for _, f := range facts {
+		if e.Matches(f) {
+			dirs = append(dirs, filepath.Join(root, f.Folder))
+		}
+	}
+	if len(dirs) == 0 {
+		return []string{dir}
+	}
+	return dirs
+}
+
+// protectMatcher says which entries arg names, and the folder they stand for, with
+// the facts of the workspace's instances. The entries are the ones that match the
+// instance of that name, or, when there is none, the ones that carry the name
+// themselves.
+func protectMatcher(root, arg string) (func(protect.Entry) bool, string, []protect.Facts, error) {
 	facts, err := workspace.AllProtectFacts(root)
 	if err != nil {
-		return nil, "", fmt.Errorf("listing the workspace's instances: %w", err)
+		return nil, "", nil, fmt.Errorf("listing the workspace's instances: %w", err)
 	}
 	for _, named := range []func(protect.Facts) bool{
 		func(f protect.Facts) bool { return f.Folder == arg },
@@ -287,11 +324,11 @@ func protectMatcher(root, arg string) (func(protect.Entry) bool, string, error) 
 	} {
 		for _, f := range facts {
 			if named(f) {
-				return func(e protect.Entry) bool { return e.Matches(f) }, filepath.Join(root, f.Folder), nil
+				return func(e protect.Entry) bool { return e.Matches(f) }, filepath.Join(root, f.Folder), facts, nil
 			}
 		}
 	}
-	return func(e protect.Entry) bool { return e.Instance == arg || e.Name == arg }, filepath.Join(root, filepath.Base(arg)), nil
+	return func(e protect.Entry) bool { return e.Instance == arg || e.Name == arg }, filepath.Join(root, filepath.Base(arg)), facts, nil
 }
 
 // unprotectCallerRefusal refuses a caller niwa can place neither as a person nor
@@ -309,9 +346,10 @@ func unprotectCallerRefusal(name string, place attribution.Attribution) error {
 }
 
 // unprotectEntryRefusal is the refusal for a caller that may not take e off, or
-// nil when it may. dir is the instance e stands for.
-func unprotectEntryRefusal(root, dir string, e protect.Entry, place attribution.Attribution) error {
-	name := filepath.Base(dir)
+// nil when it may. dirs are the instances e stands for: taking it off leaves none
+// of them protected by it, so the caller needs the right to each. name is the one
+// that was asked for.
+func unprotectEntryRefusal(root, name string, dirs []string, e protect.Entry, place attribution.Attribution) error {
 	switch {
 	case place.IsPerson():
 		return nil
@@ -321,7 +359,13 @@ func unprotectEntryRefusal(root, dir string, e protect.Entry, place attribution.
 	case e.By.Session == place.Session:
 		return nil
 	}
-	return instanceCallerRefusal(verbUnprotect, root, dir, place)
+	for _, dir := range dirs {
+		if err := instanceCallerRefusal(verbUnprotect, root, dir, place); err != nil {
+			reason, detail := refusalReasonAndDetail(err)
+			return destroyRefuse(reason, "%s. The entry for %s was made by %s; that session can take it off too", detail, e.Instance, protectedBy(e))
+		}
+	}
+	return nil
 }
 
 // protectView is the list as niwa list shows it: what one read found, set
@@ -348,18 +392,22 @@ func readProtectView(root string) protectView {
 }
 
 // protected says whether the list protects the instance at dir, with the entry
-// that does. It's nil when niwa can't tell.
-func (v protectView) protected(dir string) (*bool, *protect.Entry) {
+// that does. It's nil when niwa can't tell, and unsure says why when that is so for
+// this instance alone.
+func (v protectView) protected(dir string) (protected *bool, by *protect.Entry, unsure string) {
 	err := v.list.Check(workspace.ProtectFacts(dir), func() ([]protect.Facts, error) { return v.facts, nil })
 	yes := err != nil
 	var kept *protect.Kept
 	if !errors.As(err, &kept) {
-		return &yes, nil
+		return &yes, nil, ""
 	}
-	if kept.Entry == nil {
-		return nil, nil
+	switch {
+	case kept.Entry != nil:
+		return &yes, kept.Entry, ""
+	case kept.Instance != "":
+		return nil, nil, kept.Why
 	}
-	return &yes, kept.Entry
+	return nil, nil, ""
 }
 
 // footer is what niwa list says about the list as a whole.
@@ -411,11 +459,14 @@ func runListProtected(w io.Writer, root string, asJSON bool) error {
 	if asJSON {
 		return clidoc.Encode(w, doc)
 	}
-	if v.state != protect.StateReadable {
+	if len(v.list.Entries) == 0 {
 		v.footer(w)
 		return nil
 	}
 	fmt.Fprintf(w, "protected instances: %s\n", doc.File)
+	if v.detail != "" {
+		fmt.Fprintf(w, "warning: %s\n", v.detail)
+	}
 	for _, e := range v.list.Entries {
 		m := v.matching(e)
 		switch m {
