@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -126,6 +127,10 @@ func ResolveApplyScope(cwd, instanceFlag string) (*ApplyScope, error) {
 		}, nil
 
 	case CwdInsideInstance:
+		// A root with its config set aside is not an orphan instance.
+		if errors.Is(configErr, config.ErrConfigAside) {
+			return nil, configErr
+		}
 		cfg := ""
 		if configErr == nil {
 			cfg = configPath
