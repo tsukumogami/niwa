@@ -94,6 +94,7 @@ main() {
     printf "Fetching latest release...\n"
     LATEST_URL=$(curl -fsSLI --proto '=https' -o /dev/null -w '%{url_effective}' "$RELEASES_URL/latest") ||
         fail "could not learn the newest version of niwa"
+    # An address without a tag stays whole here, and its : and / are refused.
     LATEST=${LATEST_URL##*/releases/tag/}
     case "$LATEST" in
         *[!0-9A-Za-z.-]*) LATEST="" ;;
@@ -101,7 +102,7 @@ main() {
         *) LATEST="" ;;
     esac
     if [ -z "$LATEST" ]; then
-        fail "could not learn the newest version of niwa: GitHub's release address didn't come back; a network's login page can cause this"
+        fail "could not learn the newest version of niwa: the address GitHub gave names no version; a network's login page can cause this"
     fi
 
     printf "Installing niwa %s\n" "$LATEST"

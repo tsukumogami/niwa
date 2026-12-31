@@ -39,9 +39,16 @@ const (
 	curlFailure = "curl: (22) The requested URL returned error: 403"
 )
 
+// standInHead starts every stand-in. Asked --stand-in, it only says that it is
+// one, which is how checkStandIns knows it runs.
+const standInHead = `#!/bin/sh
+if [ "$*" = --stand-in ]; then echo stand-in; exit 0; fi
+`
+
 // curlStandIn records each call in its own directory under $CURL_RECORD: the
 // arguments, one per line, and the config when --config - names standard
-// input. Like curl, it leaves standard input alone otherwise.
+// input. The script passes no config; TestTokenIsNotUsed looks for a token in
+// one. Like curl, the stand-in leaves standard input alone otherwise.
 //
 // It answers the three requests the script makes and refuses every other.
 // The lookup ends at the address in $CURL_LATEST. A newer release comes out
@@ -52,8 +59,7 @@ const (
 // $CURL_CUT cuts the binary short, and is curl's exit code for it.
 // $INTERRUPT=curl:TERM ends the script with that signal during the binary's
 // download; cpStandIn does the same for cp.
-const curlStandIn = `#!/bin/sh
-n=1
+const curlStandIn = standInHead + `n=1
 while ! mkdir "$CURL_RECORD/$n" 2>/dev/null; do n=$((n + 1)); done
 call="$CURL_RECORD/$n"
 out= url= prev= format=
@@ -103,8 +109,7 @@ esac
 `
 
 // cpStandIn is a copy that stops half way, as on a full disk.
-const cpStandIn = `#!/bin/sh
-for arg in "$@"; do from=$to to=$arg; done
+const cpStandIn = standInHead + `for arg in "$@"; do from=$to to=$arg; done
 [ -d "$to" ] && to="$to/${from##*/}"
 head -c 10 "$from" > "$to"
 case "${INTERRUPT:-}" in cp:*) kill -s "${INTERRUPT#cp:}" "$PPID"; exit 0 ;; esac
@@ -113,18 +118,11 @@ exit 1
 `
 
 // mvStandIn records its arguments and the file it is about to replace, then
-// does what it was asked.
-const mvStandIn = `#!/bin/sh
-printf '%s\n' "$@" >> "$CURL_RECORD/mv"
+// does what it was asked. It needs options.installed, which puts that file
+// there.
+const mvStandIn = standInHead + `printf '%s\n' "$@" >> "$CURL_RECORD/mv"
 cat "$HOME/.niwa/bin/niwa" > "$CURL_RECORD/replaced"
 exec /bin/mv "$@"
-`
-
-// printfStandIn runs only in a shell whose printf is not a builtin. There the
-// script's printf would be a process with the token in its arguments.
-const printfStandIn = `#!/bin/sh
-echo "printf ran as a program" >&2
-exit 97
 `
 
 // standIns is the directory that comes first on the script's PATH. Its
@@ -142,7 +140,6 @@ func TestMain(m *testing.M) {
 			defer os.RemoveAll(dir)
 			err = errors.Join(
 				os.WriteFile(filepath.Join(dir, "curl"), []byte(curlStandIn), 0o755),
-				os.WriteFile(filepath.Join(dir, "printf"), []byte(printfStandIn), 0o755),
 				os.Mkdir(filepath.Join(dir, "cp"), 0o755),
 				os.WriteFile(filepath.Join(dir, "cp", "cp"), []byte(cpStandIn), 0o755),
 				os.Mkdir(filepath.Join(dir, "mv"), 0o755),
@@ -165,7 +162,7 @@ func linkTools(dir string) error {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range []string{"awk", "basename", "cat", "chmod", "cp", "grep", "head", "mkdir", "mktemp", "mv", "rm", "sed", "tr", "uname"} {
+	for _, name := range []string{"awk", "basename", "cat", "chmod", "cp", "grep", "head", "mkdir", "mktemp", "mv", "rm", "tr", "uname"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			return err
@@ -203,21 +200,24 @@ type result struct {
 	home, record   string
 	calls          []curlCall
 	// before and after are the home folder's files around the run, and
-	// leftovers what the script left in the temporary folder.
+	// leftovers what the script left in the folder $TMPDIR names. On macOS
+	// mktemp -d makes the script's temporary folder elsewhere, so only a run
+	// on Linux shows one left behind.
 	before, after map[string]string
 	leftovers     []string
 }
 
 type options struct {
-	// env holds the variables the case adds, GITHUB_TOKEN among them.
+	// env holds the variables the case adds: GITHUB_TOKEN, or CURL_FAIL,
+	// CURL_CUT and INTERRUPT, which steer the stand-ins (see curlStandIn).
 	env []string
 	// piped gives the script to the shell on standard input, as
 	// "curl ... | sh" does, instead of by name.
 	piped bool
 	// suffix is added to the end of a piped script.
 	suffix string
-	// installed puts an older niwa, its env file and shell files that load it
-	// in the home folder first.
+	// installed puts an older niwa, its env file and some shell files in the
+	// home folder first. The shell files don't load the env file yet.
 	installed bool
 	// latest is the address the lookup ends at; the release's when empty.
 	latest string
@@ -323,6 +323,25 @@ func tree(t *testing.T, root string) map[string]string {
 	return found
 }
 
+// checkStandIns ends the test before the script starts unless each program of
+// want is, in the shell, folder and environment the script gets, the file want
+// names, and runs. A shell passes over a program it can't run and takes the
+// next one on PATH, and the next curl is the real one.
+func checkStandIns(ctx context.Context, t *testing.T, shell []string, dir string, env []string, want map[string]string) {
+	t.Helper()
+	const ask = `found=$(command -v "$1"); echo "$found"; [ "$found" = "$2" ] && "$2" --stand-in`
+	for program, path := range want {
+		cmd := exec.CommandContext(ctx, shell[0], append(shell[1:len(shell):len(shell)], "-c", ask, "ask", program, path)...)
+		cmd.Dir, cmd.Env = dir, env
+		if got, err := cmd.CombinedOutput(); err != nil || string(got) != path+"\nstand-in\n" {
+			t.Fatalf("the script was not started: %s has to be the stand-in %s and has to run, but the shell says %q (%v)", program, path, got, err)
+		}
+	}
+}
+
+// runInstaller runs install.sh in the shell with the stand-ins on PATH. It
+// starts the script only when checkStandIns finds them there, and ends the test
+// when the script made a request the stand-in curl didn't record.
 func runInstaller(t *testing.T, shell []string, opts options) result {
 	t.Helper()
 	script, err := filepath.Abs("../../install.sh")
@@ -375,12 +394,14 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 	if latest == "" {
 		latest = releasesURL + "tag/" + releaseTag
 	}
+	wantStandIns := map[string]string{"curl": filepath.Join(standIns, "curl")}
 	path := standIns + string(os.PathListSeparator) + os.Getenv("PATH")
 	if opts.noChecksumTool {
 		path = standIns + string(os.PathListSeparator) + filepath.Join(standIns, "no-checksum-tool")
 	}
 	if opts.standIn != "" {
 		path = filepath.Join(standIns, opts.standIn) + string(os.PathListSeparator) + path
+		wantStandIns[opts.standIn] = filepath.Join(standIns, opts.standIn, opts.standIn)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -419,6 +440,7 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 		cmd.Env = append(cmd.Env, "SHELL=/bin/bash")
 	}
 	cmd.Env = append(cmd.Env, opts.env...)
+	checkStandIns(ctx, t, shell, cmd.Dir, cmd.Env, wantStandIns)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
@@ -453,6 +475,17 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 			args:   strings.Split(strings.TrimSuffix(string(args), "\n"), "\n"),
 			config: string(config),
 		})
+	}
+	// Every run asks for the version, unless it is refused before that, and one
+	// that checks the checksum has downloaded both files.
+	requests := 1
+	if opts.noChecksumTool {
+		requests = 0
+	} else if strings.Contains(res.stdout, "Verifying checksum") {
+		requests = 3
+	}
+	if len(res.calls) < requests {
+		t.Fatalf("the stand-in curl recorded %d requests, want at least %d: something else answered\nstdout: %s\nstderr: %s", len(res.calls), requests, res.stdout, res.stderr)
 	}
 	return res
 }
@@ -595,7 +628,7 @@ func TestTokenIsNotUsed(t *testing.T) {
 func TestFailureLeavesEverythingAsItWas(t *testing.T) {
 	const (
 		noVersion = "Error: could not learn the newest version of niwa"
-		noTag     = noVersion + ": GitHub's release address didn't come back; a network's login page can cause this"
+		noTag     = noVersion + ": the address GitHub gave names no version; a network's login page can cause this"
 		noBinary  = "Error: could not download " + binaryName + " of niwa " + releaseTag
 		wrongSum  = "Error: wrong checksum for " + binaryName + " of niwa " + releaseTag +
 			"; run the installer again, and if it happens again, report it at https://github.com/tsukumogami/niwa/issues"
@@ -648,7 +681,7 @@ func TestFailureLeavesEverythingAsItWas(t *testing.T) {
 }
 
 // checkUntouched checks the home folder is as it was before the script ran,
-// and the temporary folder is empty.
+// and nothing is left where leftovers looks.
 func checkUntouched(t *testing.T, res result) {
 	t.Helper()
 	if !maps.Equal(res.after, res.before) {
@@ -666,11 +699,15 @@ func TestInterruptedInstallLeavesEverythingAsItWas(t *testing.T) {
 		for _, signal := range []string{"HUP", "INT", "TERM"} {
 			t.Run(during+" "+signal, func(t *testing.T) {
 				eachShell(t, func(t *testing.T, shell []string) {
+					// The failing cp only where the signal comes during the copy: in
+					// the download cases it would end a script that ignores the signal.
+					standIn := ""
 					if during == "cp" {
 						skipIfBuiltIn(t, shell, "cp")
+						standIn = "cp"
 					}
 					forms(t, func(t *testing.T, piped bool) {
-						res := runInstaller(t, shell, options{piped: piped, installed: true, standIn: "cp", env: []string{"INTERRUPT=" + during + ":" + signal}})
+						res := runInstaller(t, shell, options{piped: piped, installed: true, standIn: standIn, env: []string{"INTERRUPT=" + during + ":" + signal}})
 						if res.exit == 0 {
 							t.Error("exit 0, want a failure")
 						}
