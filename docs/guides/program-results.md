@@ -194,8 +194,8 @@ sessions` only looks: it leaves such a workspace as it is and refuses with
 moment, so a program can try once more. After an interrupted one there are two
 cases. With `.niwa` missing, a command such as `niwa list` run from the same
 folder puts the configuration back. With a `.niwa` that has no `workspace.toml`
-beside `.niwa.prev`, niwa moves neither, and `niwa list` names the two folders
-for a person to compare.
+beside `.niwa.prev`, niwa moves neither, and `niwa list` run at the workspace
+root names the two folders for a person to compare.
 
 ## Versioning
 
