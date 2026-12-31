@@ -9,11 +9,18 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// decideHookLine decides a Bash line run in dir as the hook classifies it:
-// ~ expanded against env.Home, every write target and glob write target
-// resolved, the line's own operations kept, and the writes under a name known
-// only at run time and the reads of files that can hold a secret added.
+// decideHookLine decides a Bash line run in dir as the hook classifies it
+// (readHookLine).
 func decideHookLine(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
+	return decideFor(readHookLine(cmd, shell, dir, env), b)
+}
+
+// readHookLine reads a Bash line run in dir as the hook does: ~ expanded
+// against env.Home, every write target and glob write target resolved, the
+// line's own operations kept, and the writes under a name known only at run
+// time and the reads of files that can hold a secret added. What it finds is
+// the same for each session.
+func readHookLine(cmd, shell, dir string, env PathEnv) Input {
 	o := Floor().ShellopsOptions()
 	o.Cwd = dir
 	o.Shell = shell
@@ -28,7 +35,7 @@ func decideHookLine(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
 	ops = append(ops, ResolveRefs(r.Refs)...)
 	ops = append(ops, UnknownNameWrites(cmd, o, r, e, time.Minute)...)
 	ops = append(ops, SecretReads(cmd, o, r, e)...)
-	return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
+	return Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}
 }
 
 // A write through $PWD or ${PWD}, quoted or not, is checked as the path it

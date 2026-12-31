@@ -9,9 +9,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,33 +48,44 @@ func readAll(cmd, shell, dir string, env PathEnv) Input {
 // names a file, as below every limit.
 type manyCase struct{ name, line, want string }
 
-// manyCases checks each case in both shells and for each kind of session.
+// manyCases checks each case in both shells and for each kind of session. The
+// cases run side by side, one for each processor, and all have ended when it
+// returns, so a caller may change files and package variables between calls. A
+// case only reads them.
 func manyCases(t *testing.T, env PathEnv, cases []manyCase) {
 	t.Helper()
 	limits := []string{reasonLoopNames, reasonLoopWork, reasonBraceWords, reasonLinkMany}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			for _, shell := range sedWriteShells {
-				read := readAll(c.line, shell, env.Instance, env)
-				for _, s := range sedWriteSessions() {
-					v := decideFor(read, s.b)
-					got := v.Verdict
-					for _, why := range limits {
-						if v.LogReason == logText(why) {
-							got += " " + why
-						}
-					}
-					want := c.want
-					if slices.Contains(limits, want) {
-						want = VerdictDeny + " " + want
-					}
-					if got != want {
-						t.Errorf("%s, %s: %.100q: %.120q (rule %q, reason %.200q), want %.120q", shell, s.name, c.line, got, v.Rule, v.Reason, want)
+	check := func(t *testing.T, c manyCase) {
+		for _, shell := range sedWriteShells {
+			read := readAll(c.line, shell, env.Instance, env)
+			for _, s := range sedWriteSessions() {
+				v := decideFor(read, s.b)
+				got := v.Verdict
+				for _, why := range limits {
+					if v.LogReason == logText(why) {
+						got += " " + why
 					}
 				}
+				want := c.want
+				if slices.Contains(limits, want) {
+					want = VerdictDeny + " " + want
+				}
+				if got != want {
+					t.Errorf("%s, %s: %.100q: %.120q (rule %q, reason %.200q), want %.120q", shell, s.name, c.line, got, v.Rule, v.Reason, want)
+				}
 			}
+		}
+	}
+	var wg sync.WaitGroup
+	turns := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for _, c := range cases {
+		turns <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-turns }()
+			t.Run(c.name, func(t *testing.T) { check(t, c) })
 		})
 	}
+	wg.Wait()
 }
 
 // manyFixture is protectFixture with a server file at the instance's top, and
