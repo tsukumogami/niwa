@@ -53,6 +53,11 @@ func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, i
 	owed := wakesOwed(kept[0])
 	if len(owed) > 0 {
 		way = "; " + owedWakeWay(workspaceRoot, []string{instanceDir}, owed)
+		if kept[0].GateUnasked {
+			way += "; --force doesn't ask the workspace's own check either; repair the file first to get that answer"
+		}
+	} else if v == removalpass.VerbDestroy && kept[0].Damaged != "" {
+		way = damagedForceWay(kept[0])
 	}
 	if answer == clidoc.AnswerCouldNotCheck {
 		first := kept[0].Items[0]
@@ -67,6 +72,21 @@ func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, i
 		return removalpass.WithAnswer(fmt.Errorf("%w%s", again, way), answer)
 	}
 	return removalpass.WithAnswer(fmt.Errorf("%w, or use --force to %s it anyway", again, v.Cmd), answer)
+}
+
+// damagedForceWay is the way past a damaged session record that may name the
+// instance of k: a destroy of this one, and what goes with it.
+func damagedForceWay(k removalpass.DestroyKept) string {
+	name := filepath.Base(k.Instance)
+	cmd, ok := removalpass.DestroyPasteCommand(name, "--force")
+	if !ok {
+		cmd = "niwa destroy --force, naming the instance,"
+	}
+	way := "; " + cmd + " removes this one instance anyway, with unpushed work in it and its sessions"
+	if k.GateUnasked {
+		way += ", and without asking the workspace's own check; repair the file first to get that answer"
+	}
+	return way
 }
 
 // instanceWork is what judgeInstanceWork found in an instance it let go: the

@@ -247,12 +247,22 @@ func otherSession(id string) string {
 	return "another session"
 }
 
+// sharedWayOut says what a person does about the instance of two sessions, m the
+// one the command wasn't given. niwa stop needs the short id m's record holds.
+func sharedWayOut(stopPrefix, instance string, m workspace.SessionMapping) string {
+	stop := "in Claude Code's agent view if it is running there"
+	if m.Handle != "" {
+		stop = "with " + stopPrefix + " " + m.SessionID + " if it is running"
+	}
+	return fmt.Sprintf("stop it %s, and once neither session is needed a person runs niwa destroy %s, which removes the instance and the sessions Claude Code still lists", stop, shellword.Token(instance))
+}
+
 // strayWayOut says what a person does about another session Claude Code lists
-// in the instance, or about one a session record names there (mapped).
-func (b *cleanupBlockers) strayWayOut(id, shortID string, mapped bool) string {
+// in the instance, or about one a session record, mapped, names there.
+func (b *cleanupBlockers) strayWayOut(id, shortID string, mapped *workspace.SessionMapping) string {
 	switch {
-	case mapped && workspace.ValidSessionID(id):
-		return fmt.Sprintf("stop it with %s %s if it is running, and once neither session is needed a person runs niwa destroy %s", b.stopPrefix, id, shellword.Token(b.instance))
+	case mapped != nil && workspace.ValidSessionID(id):
+		return sharedWayOut(b.stopPrefix, b.instance, *mapped)
 	case shortID != "" && safeRetaskHandle(shortID):
 		return fmt.Sprintf("once nobody needs it, a person stops session %s and removes it in Claude Code's agent view, then %s", shortID, cleanupRunAgain)
 	}

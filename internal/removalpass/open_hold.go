@@ -261,8 +261,9 @@ func instanceHolds(q OpenQuestion, sessions []recordedSession) []KeepWhy {
 }
 
 // openSessions is every session q is about, each once. unsure is why there may be
-// one more: a record that names the instance without its session, or, when no
-// record names a session for it, one that can't be read and may.
+// one more: a record that names the instance without its session, a damaged session
+// record that is of it or that nobody can place, or, when no record names a session
+// for it, another one that can't be read and may.
 func openSessions(q OpenQuestion) (sessions []recordedSession, unsure string) {
 	add := func(s recordedSession) {
 		for i := range sessions {
@@ -291,10 +292,15 @@ func openSessions(q OpenQuestion) (sessions []recordedSession, unsure string) {
 	r.mappings()
 	r.staged()
 	r.launches()
-	if r.unnamed == "" && (r.found == 0 || q.recordsGone) {
+	switch {
+	case r.unnamed != "":
+		return sessions, r.unnamed
+	case r.unplaced != "":
+		return sessions, r.unplaced
+	case r.found == 0 || q.recordsGone:
 		return sessions, r.damaged
 	}
-	return sessions, r.unnamed
+	return sessions, ""
 }
 
 // recordReader looks through the workspace's records for the sessions of q's
@@ -306,8 +312,12 @@ type recordReader struct {
 	found int
 	// unnamed is a record of the instance that doesn't give its session.
 	unnamed string
-	// damaged is a record that can't be read and may be of the instance.
+	// damaged is a record that can't be read and may be of the instance. It
+	// counts only while no other names a session of it.
 	damaged string
+	// unplaced is a damaged session record that is of the instance or that
+	// nobody can place. It counts whatever other records say.
+	unplaced string
 }
 
 func (r *recordReader) name(s recordedSession) {
@@ -386,9 +396,10 @@ func (r *recordReader) mappings() {
 	if why := UnplacedMapping(mappings, r.q.Instance); why != "" {
 		r.mayName(why)
 	}
-	if len(unread) > 0 {
-		r.mayName("a damaged record may name it; " + RepairRecordStep(unread))
+	if why := anyDamagedWhy(mappings, unread); why != "" {
+		r.mayName(why)
 	}
+	r.unplaced = damagedWhy(mappings, unread, r.q.Instance, anywhereInPass)
 }
 
 func (r *recordReader) staged() {

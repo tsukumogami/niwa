@@ -254,14 +254,28 @@ func TestSettleSession_AnAttachedTerminal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSettleFixture(t)
 			s.owned = removal.NotOwned
-			shortWait()
 			pid := startAs(t, tc.argv)
-			s.procs = always(removal.Process{PID: pid, Start: settleStart, Cwd: s.kept})
-			why := settled(t.Context(), s.question())
+			p := removal.Process{PID: pid, Start: settleStart, Cwd: s.kept}
+			s.procs = func(look int) []removal.Process {
+				if look < 2 {
+					return []removal.Process{p}
+				}
+				return nil
+			}
+			q := s.question()
+			why := settled(t.Context(), q)
 			if tc.attached {
+				wantFree(t, why)
+				if s.looks != 3 {
+					t.Errorf("%d looks, want 3: it wasn't waited for", s.looks)
+				}
+				// Still there once the limit is past.
+				s.looks, s.procs = 0, always(p)
+				q.Until = time.Now().Add(-time.Minute)
+				why = settled(t.Context(), q)
 				wantHeld(t, why, fmt.Sprintf("process %d", pid), "a terminal attached to its session", "close the terminal")
-				if s.looks < 2 {
-					t.Error("it wasn't waited for")
+				if s.looks != 1 {
+					t.Errorf("%d looks past the limit, want one", s.looks)
 				}
 			} else {
 				wantHeld(t, why, "isn't known to be its session's")

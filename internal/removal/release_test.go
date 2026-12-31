@@ -43,6 +43,26 @@ func releaseOf(repo, branch, commit string) release.Release {
 	}
 }
 
+func TestReleaseBranchAheadOfLiveUpstream(t *testing.T) {
+	h := newHeldFixture(t)
+	// The local branch and its upstream need not have the same name.
+	gitRun(t, h.clone, "checkout", "-q", "-b", "work", "--track", "origin/main")
+	commitFile(t, h.clone, "local.txt", "local\n", "local work")
+
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	keepWith(t, v, "commits the clone URL does not show", "branch work")
+	noKeepWith(t, v, "pushed but not matched by content")
+	noKeepWith(t, v, "niwa release add")
+	keepWith(t, v, "branch work", "push the branch")
+
+	// The clone still has the old origin/main. Once the live branch
+	// diverges, the merged-pull-request advice should appear again.
+	commitFile(t, h.other, "other.txt", "remote\n", "remote work")
+	gitRun(t, h.other, "push", "-q", "origin", "main")
+	v = Evaluate(context.Background(), h.unit(), h.policy(t))
+	keepWith(t, v, "pushed but not matched by content", "branch work", "niwa release add")
+}
+
 func TestReleaseSquashMergedBranchIsKeptAndNamedAsPushed(t *testing.T) {
 	h := newHeldFixture(t)
 	squashMerged(t, h, "feature")

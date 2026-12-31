@@ -344,6 +344,10 @@ again. Once a day the watcher scores the record again: when a
 condition no longer holds it removes the marker itself and records a
 decision line with reason "disarmed" naming the condition.
 
+Killing the watcher doesn't switch acting off: a later niwa command starts
+it again, and it reads the same marker. To switch acting off, run niwa
+observe disarm. arm says so on the terminal before it shows the code.
+
 Once armed, where the decision table ends in acting the watcher stops the
 session and wakes it in place through niwa retask's path, as the observer:
 every open call is declined, nothing is approved or answered, and the wake
@@ -388,6 +392,12 @@ var observeDisarmCmd = &cobra.Command{
 
 disarm removes ~/.niwa/observer/armed. The next pass records would-act
 where it would have acted. A host that isn't armed is left as it is.
+
+The watcher starts nothing new from then on. A stop or a wake it is already
+carrying out still finishes. When that is a stop, the wake after it is
+refused and the session stays stopped. To get a session the watcher left
+stopped going again, run niwa retask <name> "<what to do next>".
+
 Unlike arm, disarm is open to every caller, an agent session included,
 since turning acting off only holds sessions where they are.`,
 	Args: cobra.NoArgs,
@@ -571,11 +581,19 @@ func armRefusalFor(a attribution.Attribution) error {
 	return fmt.Errorf("acting stays off: arming the session watcher is a person's decision, and niwa can't place this caller as a person at a terminal (%s); nothing was written", a.Evidence)
 }
 
-// confirmArm asks the person at the controlling terminal to type the code
-// before the marker is written.
+// armTerms is what arm shows on the terminal before it asks for the code:
+// what arming turns on, and how to switch it off again.
+const armTerms = "arming turns the session watcher's acting on for this host: where its decision table ends in acting, it stops and wakes dispatched sessions.\n" +
+	"\n" +
+	"Killing the watcher doesn't switch this off: a later niwa command starts it again. " +
+	"To switch it off, run `niwa observe disarm`. " +
+	"It starts nothing new from then on; a session it had already stopped may stay stopped until you run `niwa retask <name> \"<what to do next>\"`.\n" +
+	"\n"
+
+// confirmArm shows armTerms and asks the person at the controlling terminal
+// to type the code before the marker is written.
 func confirmArm() error {
-	show := "arming turns the session watcher's acting on for this host: where its decision table ends in acting, it stops and wakes dispatched sessions."
-	switch err := confirmOnTerminal(show, "arm the session watcher"); {
+	switch err := confirmOnTerminal(armTerms, "arm the session watcher"); {
 	case err == nil:
 		return nil
 	case errors.Is(err, errNoTerminal):

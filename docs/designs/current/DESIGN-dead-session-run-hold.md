@@ -304,12 +304,14 @@ The three commands that name an instance make the same reading by two routes:
   a mapped session.
 
 **A record that can't be read.** A session record that can't be read or
-parsed may name any instance, so for the three commands it withholds the bit
-for every instance in the workspace. `workspace.ReadSessionStore` returns
-those records beside the mappings. While one exists, every command that removes
-an instance, the automatic reap included, also keeps one that no readable record
-names. Two don't: `niwa destroy --force` warns and removes it, and a
-`niwa watch` pass removing a finished review goes by its own staged record.
+parsed, or that names no instance, may be of the instance being removed. While
+the workspace holds one, the three commands withhold the bit for every instance.
+`workspace.ReadSessionStore` returns those records beside the mappings, and
+`removalpass.UnreadMayName` says whether one may be of the instance: it is, it
+can't be placed, or no readable record names the instance. While that holds,
+every command that removes an instance, the automatic reap
+included, keeps it, whatever a readable record says, and doesn't run the gate.
+`niwa destroy --force` warns and removes it all the same.
 `ListSessionMappings` still skips the records it can't read.
 
 **What a withheld bit says.** A reading that can't say the sessions ended
@@ -474,8 +476,10 @@ before printing it.
   and that other workspaces may start depending on.
 - Destroy takes a process listing it didn't take before, in a workspace that
   declares a gate command.
-- One session record that can't be read keeps koto's hold on every instance in
-  the workspace for the three commands, until the file is repaired or removed.
+- One damaged session record keeps koto's hold on every instance in the workspace
+  for the three commands, until the file is repaired or moved out. It keeps the
+  instance it is of and those no readable record names, and every instance when
+  nobody can tell which it is of.
 - The removal question and the automatic reap can differ on a stopped, marked
   unit with an unfinished run.
 - Runs left behind accumulate in koto's store until someone cancels them.

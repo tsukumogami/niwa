@@ -341,12 +341,12 @@ exactly.
 - **Output.** `clidoc` gains a `released` member on the cleanup, retire,
   verdicts and refusal documents, beside `losses` and `kept_by`.
 - **Wording.** The rule's `listRefs` adds `%(upstream)`, and its `ref`
-  type (`{OID, Name}` in `git.go`) gains an `Upstream` field. A pending branch
-  with an upstream gets the note "pushed but not matched by content" naming
-  `niwa release add`, and the others keep "commits the clone URL does not
-  show". The scan's `whyNoHome` already reads the upstream; it gains the
-  same wording and pointer for a branch that has one. `local-only` and a detached
-  HEAD keep "isn't pushed".
+  type (`{OID, Name}` in `git.go`) gains an `Upstream` field. For a pending
+  branch ahead of its live upstream, the rule and the scan's `whyNoHome`
+  advise pushing the branch. If the upstream is gone or has diverged,
+  they give the "pushed but not matched by content" note naming
+  `niwa release add`. `local-only` and a detached HEAD keep "isn't pushed".
+  The advice does not change the verdict.
 
 #### Alternatives Considered
 

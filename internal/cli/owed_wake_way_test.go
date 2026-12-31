@@ -945,7 +945,10 @@ func TestOwedWake_TheWaysOnForTwoSessions(t *testing.T) {
 	}
 }
 
-const jobsUnlisted = "the job entries can't be listed"
+const (
+	jobsUnlisted  = "the job entries can't be listed"
+	mappingUnread = "a mapping can't be read"
+)
 
 // unreadRecords is what somebody can repair, after which niwa can tell whether it
 // owes a wake: each breaks one record beside the instance at held and gives what
@@ -1009,7 +1012,7 @@ var unreadRecords = map[string]func(t *testing.T, held string) (names, broken st
 		writeTestFile(t, marker, "{")
 		return laterSID + ".json", marker
 	},
-	"a mapping can't be read": func(t *testing.T, held string) (string, string) {
+	mappingUnread: func(t *testing.T, held string) (string, string) {
 		oweMovedOn(t, held, "elsewhere")
 		breakMapping(t, held, laterSID)
 		return laterSID + ".json", filepath.Join(workspace.SessionsDir(filepath.Dir(held)), laterSID+".json")
@@ -1151,6 +1154,10 @@ func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
 			f := newCleanupFixture(t)
 			f.seed(t, tgtAlpha)
 			names, _ := breakIt(t, f.inst)
+			if name == mappingUnread {
+				// One that may be of this instance has a refusal of its own.
+				breakMappingElsewhere(t, f.inst, laterSID)
+			}
 			if name == jobsUnlisted {
 				// The session's own job entry can't be read either, which cleanup says.
 				_, stderr, err := f.run(t, tgtAlpha.sessionID)
@@ -1168,6 +1175,9 @@ func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
 		t.Run("retire, "+name, func(t *testing.T) {
 			f := newRetireFixture(t, true)
 			names, _ := breakIt(t, f.inst)
+			if name == mappingUnread {
+				breakMappingElsewhere(t, f.inst, laterSID)
+			}
 			out, _, err := f.run(t, "test-ws-pass")
 			if err != nil {
 				t.Fatalf("retire: %v", err)

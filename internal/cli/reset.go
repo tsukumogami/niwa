@@ -58,9 +58,12 @@ sessions can't be listed to find them, it refuses. It also refuses in a
 session running in the instance, which it would end along with itself.
 
 With or without --force, reset refuses when the session records can't be
-read, or when no record niwa can read names the instance and a damaged one,
-which can't be read or parsed, may: its session can't be told, so it can't be
-ended. For a damaged record the refusal names the file and what to do about it.
+read, or when a damaged one, which can't be read or parsed or names no
+instance, may name this one, whatever the others say: its session can't be
+told, so it can't be ended. For a damaged record the refusal names the file and
+what to do about it.
+It refuses too when Claude Code still lists a session that was started for the
+instance and has no session record.
 
 With or without --force, reset refuses while the session watcher's records say
 niwa still owes one of the instance's sessions a wake, or gave up on waking one
@@ -167,7 +170,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if err := checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc); err != nil {
-			return resetRefused(workspaceRoot, instanceDir, err)
+			return resetRefused(ctx, workspaceRoot, instanceDir, err)
 		}
 	} else {
 		if err := forcedResetRecords(workspaceRoot, instanceDir); err != nil {
@@ -253,8 +256,15 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// instance is judged again for what arrived since, and the removal record
 	// of what a release let go is written, as destroy does.
 	//
-	// A mount in the instance stops both, and first: --force doesn't waive it,
-	// so its refusal must not name --force as the way out.
+	// Forced, a listed session without a record is looked for before all of that,
+	// since its listing can take a while and the looks below are the last ones.
+	if resetForce {
+		if why := removalpass.UnrecordedSessionWhy(ctx, workspaceRoot, instanceDir); why != "" {
+			return removalpass.WithAnswer(forcedResetRefused(errors.New(why)), clidoc.AnswerCouldNotCheck)
+		}
+	}
+	// A mount in the instance stops both, and before the rest: --force doesn't
+	// waive it, so its refusal must not name --force as the way out.
 	if err := removalpass.MountRefusal(instanceDir); err != nil {
 		return err
 	}
@@ -273,7 +283,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	} else {
 		worktrees, work, err := judgeReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir)
 		if err != nil {
-			return resetRefused(workspaceRoot, instanceDir, err)
+			return resetRefused(ctx, workspaceRoot, instanceDir, err)
 		}
 		defer worktrees.Close()
 		restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
@@ -286,13 +296,13 @@ func runReset(cmd *cobra.Command, args []string) error {
 			return work.lookAgain(ctx, verbReset, instanceDir, false)
 		})
 		if err != nil {
-			return resetRefused(workspaceRoot, instanceDir, err)
+			return resetRefused(ctx, workspaceRoot, instanceDir, err)
 		}
 		if len(work.releasedRels) > 0 || len(work.letGo) > 0 {
 			record, err = writeInstanceRemovalRecord(workspaceRoot, instanceDir, work.created, work.releasedRels, nil, work.letGo)
 			if err != nil {
 				restoreMarker()
-				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{
+				return resetRefused(ctx, workspaceRoot, instanceDir, &releaseRefusal{
 					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalpass.RemovalRecordUnwritten,
 					Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the instance was kept with nothing removed: %v", err),
 				})

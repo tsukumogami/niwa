@@ -155,23 +155,20 @@ func TestOutsideProgramVerdictOfAHeldInstance(t *testing.T) {
 	}
 }
 
-// With a damaged session record beside them, an instance no readable record
-// names can't be checked, and one that has a record is judged as before.
+// With a damaged session record beside them that nothing places, no instance can
+// be checked: not one without a record, and not one a readable record names.
 func TestOutsideProgramVerdictBesideADamagedRecord(t *testing.T) {
 	p := judged(t)
-	before, _, _ := p.asked(t, "-verdict", p.w.Stopped.Dir)
 	unnamed := fixturews.Session{Instance: "fixture-unnamed", Root: p.w.Root}
 	unnamed.Dir = p.w.AddInstance(t, p.w.Root, unnamed.Instance)
 	record := p.w.DamageRecord(t, p.w.Root)
 
-	named, _, _ := p.asked(t, "-verdict", p.w.Stopped.Dir)
-	sameVerdict(t, named.stdout, before.stdout)
-	sameVerdict(t, named.stdout, p.verdict(t, p.w.Stopped).stdout)
-
-	got, fields, _ := p.asked(t, "-verdict", unnamed.Dir)
-	sameVerdict(t, got.stdout, p.verdict(t, unnamed).stdout)
-	if !strings.Contains(fields, "\nanswer could-not-check\n") || !strings.Contains(fields, filepath.Base(record)) {
-		t.Errorf("the fields are\n%s\nwant could-not-check, naming %s", fields, filepath.Base(record))
+	for _, s := range []fixturews.Session{p.w.Stopped, unnamed} {
+		got, fields, _ := p.asked(t, "-verdict", s.Dir)
+		sameVerdict(t, got.stdout, p.verdict(t, s).stdout)
+		if !strings.Contains(fields, "\nanswer could-not-check\n") || !strings.Contains(fields, filepath.Base(record)) {
+			t.Errorf("%s: niwa judges the instance by the other one alone, or doesn't name the damaged record: the fields are\n%s\nwant could-not-check, naming %s", s.Instance, fields, filepath.Base(record))
+		}
 	}
 }
 

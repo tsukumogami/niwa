@@ -205,6 +205,29 @@ func TestObserveArm_APersonMustTypeTheCode(t *testing.T) {
 	}
 }
 
+// TestObserveArm_SaysHowToSwitchItOffBeforeTheCode: the person arming the host
+// reads how to switch acting off again, word for word, before the code they
+// have to type.
+func TestObserveArm_SaysHowToSwitchItOffBeforeTheCode(t *testing.T) {
+	armHome(t)
+	armAsPerson(t)
+	tty := armTerminal(t, testArmCode+"\n")
+	if _, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	shown := tty.shown.String()
+	const want = "Killing the watcher doesn't switch this off: a later niwa command starts it again. " +
+		"To switch it off, run `niwa observe disarm`. " +
+		"It starts nothing new from then on; a session it had already stopped may stay stopped until you run `niwa retask <name> \"<what to do next>\"`."
+	lines, code := strings.Index(shown, want), strings.Index(shown, testArmCode)
+	if lines < 0 {
+		t.Fatalf("arm showed:\n%s\nwant it to say:\n%s", shown, want)
+	}
+	if code < lines {
+		t.Errorf("arm showed the code before how to switch acting off:\n%s", shown)
+	}
+}
+
 // TestObserveDisarm_OpenToEveryCaller: disarm turns acting off whoever runs
 // it, a dispatched session and an agent's tree included, because disarming
 // only holds sessions where they are.

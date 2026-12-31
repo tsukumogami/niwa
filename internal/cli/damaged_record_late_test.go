@@ -60,9 +60,10 @@ func TestDamagedRecord_StopsEachReadAfterTheReread(t *testing.T) {
 	})
 }
 
-// The line reap prints cuts a reason at 200 characters. The step, with its
-// condition and the folder, and the damaged file's whole name come before the
-// cut, with more than one record damaged too.
+// The line reap prints cuts a reason at 200 characters. The damaged file's whole
+// name and the repair, with the folder and the guide, come before the cut, with
+// more than one record damaged too, and so nothing of the other way out is left
+// that its condition doesn't stand before.
 func TestDamagedRecord_TheReapLineNamesTheFile(t *testing.T) {
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		f := newMarkedPass(t, 0, true)
@@ -84,11 +85,14 @@ func TestDamagedRecord_TheReapLineNamesTheFile(t *testing.T) {
 		}
 		for _, want := range []string{
 			"could not check",
-			damagedStep + " from the root's .niwa/sessions once no live or stopped session needs it: ",
+			damagedStep,
 		} {
 			if !strings.Contains(line, want) {
 				t.Errorf("the kept line doesn't say %q:\n%s", want, errOut)
 			}
+		}
+		if strings.Contains(line, "stops and removes") && !strings.Contains(line, "leave it when unsure") {
+			t.Errorf("the kept line cuts the condition and leaves the act:\n%s", line)
 		}
 		if !strings.Contains(line, otherMappedID+".json") && !strings.Contains(line, passSessionID+".json") {
 			t.Errorf("the kept line cuts the damaged file's name:\n%s", line)
