@@ -319,12 +319,13 @@ func printable(s string) bool {
 }
 
 // Add puts e on the list of the workspace at root. An entry of the same maker for
-// the same instance f stays as it is, and so does a person's: then Add changes
-// nothing and returns the one that's there.
+// exactly the instance f (IsFor) stays as it is, and so does a person's: then Add
+// changes nothing and returns the one that's there. Beside any other entry that
+// matches f, e is added.
 func Add(home, root string, f Facts, e Entry) (existing *Entry, err error) {
 	err = update(home, root, func(l *file) error {
 		for i, have := range l.Entries {
-			if have.Matches(f) && (have.PersonOnly() || have.By.Kind == e.By.Kind && have.By.Session == e.By.Session) {
+			if have.IsFor(f) && (have.PersonOnly() || have.By.Kind == e.By.Kind && have.By.Session == e.By.Session) {
 				existing = &l.Entries[i]
 				return errUnchanged
 			}

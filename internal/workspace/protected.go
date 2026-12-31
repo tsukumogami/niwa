@@ -121,7 +121,7 @@ func CheckWorkspaceProtected(workspaceRoot string) error {
 	}
 	for _, e := range list.Unmatched(facts) {
 		kept = append(kept, &protect.Kept{Instance: e.Instance, Why: fmt.Sprintf("%s put it on this workspace's list on %s, with the reason %q, and niwa finds no such instance. "+
-			"It may be on a disk that isn't mounted. If it's gone, a person can take the entry off the list", protect.Who(e.By), e.At.UTC().Format("2006-01-02"), e.Reason)})
+			"It may be on a disk that isn't mounted. If it's gone, a person can take the entry off the list with: %s", protect.Who(e.By), e.At.UTC().Format("2006-01-02"), e.Reason, e.TakeOff())})
 	}
 	if len(kept) == 0 {
 		return nil

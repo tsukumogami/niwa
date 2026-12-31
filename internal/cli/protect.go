@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/protect"
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -45,8 +46,9 @@ func newProtectCmd() *cobra.Command {
 command removes an instance on the list, or the sessions, job entries and
 records that belong to it, whatever flags it's given and whoever runs it.
 
-Two things in it still go: idle build trees, and a worktree that niwa worktree
-destroy names or whose agent session has ended.
+Three things in it still go: idle build trees, a worktree that niwa worktree
+destroy names or whose agent session has ended, and records of launches that
+never finished, once another session starts there.
 
 Anyone who can run niwa in the workspace may protect an instance. The entry
 holds who did it, when and why, and niwa list shows it. niwa unprotect takes it
@@ -78,8 +80,9 @@ commands judge it again as they judge any other. Nothing is removed by this.
 
 A person may take off any entry. An agent's session may take off an entry it
 made itself, and one another session made when every session of the instance is
-in its own dispatch subtree. An entry a person made, or a caller niwa couldn't
-identify, comes off only by a person.
+in its own dispatch subtree and niwa can read every session record of the
+workspace. An entry a person made, or a caller niwa couldn't identify, comes off
+only by a person.
 
 The name may also be that of an entry that matches no instance.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -171,12 +174,22 @@ func runProtect(cmd *cobra.Command, args []string) error {
 }
 
 // notAdded is the failure of a protect that added no entry because of err. An
-// entry the instance has already still holds.
+// entry of the instance's own still holds. One that only matches it holds for now.
 func notAdded(root, dir string, err error) error {
 	name := cleanOrEmpty(filepath.Base(dir))
 	list := workspace.ReadProtected(root)
-	if e, ok := list.Entry(workspace.ProtectFacts(dir)); ok {
+	f := workspace.ProtectFacts(dir)
+	var own protect.List
+	for _, e := range list.Entries {
+		if e.IsFor(f) {
+			own.Entries = append(own.Entries, e)
+		}
+	}
+	if e, ok := own.Entry(f); ok {
 		return fmt.Errorf("no entry was added; %s was protected already: %s. The new one failed because %w", name, protectedBy(e), err)
+	}
+	if e, ok := list.Entry(f); ok {
+		return fmt.Errorf("no entry was added, so %s has none of its own; for now the entry %s, made by %s, matches it too. The new one failed because %w", name, e.Instance, protectedBy(e), err)
 	}
 	if list.Err != nil {
 		return fmt.Errorf("%s wasn't put on the list: %w", name, err)
@@ -359,6 +372,10 @@ func unprotectEntryRefusal(root, name string, dirs []string, e protect.Entry, pl
 	case e.By.Session == place.Session:
 		return nil
 	}
+	if file, why := damagedSessionRecord(root); why != nil {
+		return destroyRefuse(clidoc.ReasonStateUnknown, "cannot unprotect %s: the entry for %s was made by %s, and niwa can't tell whether another session has the instance, since the session record %s can't be read (%v); the session that made the entry can take it off all the same; %s; nothing was unprotected",
+			name, e.Instance, protectedBy(e), file, why, personRuns("unprotect "+name))
+	}
 	for _, dir := range dirs {
 		if err := instanceCallerRefusal(verbUnprotect, root, dir, place); err != nil {
 			reason, detail := refusalReasonAndDetail(err)
@@ -366,6 +383,41 @@ func unprotectEntryRefusal(root, name string, dirs []string, e protect.Entry, pl
 		}
 	}
 	return nil
+}
+
+// damagedSessionRecord finds a session mapping or lineage entry of the workspace
+// that can't be read or doesn't say which instance it is of, and why. Its session
+// may be one of any instance's, and instanceCallerRefusal leaves it out.
+func damagedSessionRecord(root string) (file string, why error) {
+	mappings, unread, err := workspace.ReadSessionStore(root)
+	if err != nil {
+		return workspace.SessionsDir(root), err
+	}
+	for _, m := range mappings {
+		if p := m.Pathless(); p != nil {
+			unread = append(unread, p)
+		}
+	}
+	for _, err := range unread {
+		var u *workspace.UnreadRecordError
+		if !errors.As(err, &u) {
+			return workspace.SessionsDir(root), err
+		}
+		return filepath.Join(workspace.SessionsDir(root), u.File), u.Err
+	}
+	entries, err := workspace.ListLineageEntries(root)
+	if err != nil {
+		return workspace.LineageDir(root), err
+	}
+	for _, e := range entries {
+		if e.Err == nil && e.Entry.Parsed.LaterVersion {
+			e.Err = lineage.ErrLaterVersion
+		}
+		if e.Err != nil {
+			return filepath.Join(workspace.LineageDir(root), e.DispatchID+".json"), e.Err
+		}
+	}
+	return "", nil
 }
 
 // protectView is the list as niwa list shows it: what one read found, set
@@ -427,7 +479,7 @@ func (v protectView) footer(w io.Writer) {
 		fmt.Fprintf(w, "warning: %s\n", v.detail)
 	}
 	for _, e := range v.list.Unmatched(v.facts) {
-		fmt.Fprintf(w, "warning: the protected entry %s matches no instance: %s\n", e.Instance, protectedBy(e))
+		fmt.Fprintf(w, "warning: the protected entry %s matches no instance: %s\n  if the instance is gone: %s\n", e.Instance, protectedBy(e), e.TakeOff())
 	}
 }
 

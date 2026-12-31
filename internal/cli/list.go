@@ -88,10 +88,11 @@ protected is on every record too. It is true when the instance is on the
 workspace's list of protected instances (niwa protect), false when it isn't,
 and null when niwa can't tell: the list can't be read, one from before the
 workspace's folder was moved is waiting to be taken over, or the instance's own
-state can't be read while an entry matches no instance. null isn't "no": niwa removes nothing it can't tell about. A true record shows a
-"(protected)" marker and a "  protected by: ..." line in the human output,
-which also says whether the workspace has a list, whether it's empty, and which
-entries match no instance.
+state can't be read while an entry matches no instance. null isn't "no": niwa
+removes nothing it can't tell about. A true record shows a "(protected)" marker
+and a "  protected by: ..." line in the human output, which also says whether
+the workspace has a list, whether it's empty, and which entries match no
+instance.
 
 With --protected, lists every entry of that list with who made it, when and
 why, and the instance it matches. With --protected --json, emits one

@@ -129,7 +129,7 @@ var needsNoLook = map[string][]string{
 		"internal/removal/rmtree.go:walkDir",
 		"internal/removal/trim.go:TrimTree",
 	},
-	"removes parts of the kept set, which lies outside every instance": {
+	"removes parts of the kept set, which lies outside every instance; sweep asks KeptSet.Keeps": {
 		"internal/removal/keptset.go:Move",
 		"internal/removal/keptset.go:sweep",
 	},

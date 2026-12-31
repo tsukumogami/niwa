@@ -61,6 +61,14 @@ func (e Entry) sameState(f Facts) bool {
 		!f.Created.IsZero() && e.Created.Equal(f.Created)
 }
 
+// IsFor reports whether e names exactly the instance f describes, by its folder and
+// its creation time. An entry that only Matches may stop matching: another
+// instance's does once apply writes a renamed folder's new name into the state, and
+// one made while the state couldn't be read does once the folder is renamed.
+func (e Entry) IsFor(f Facts) bool {
+	return e.Instance == f.Folder && (f.Created.IsZero() || e.Created.Equal(f.Created))
+}
+
 // PersonOnly reports whether only a person may take e off: a person put it on,
 // or a caller niwa couldn't identify.
 func (e Entry) PersonOnly() bool { return !e.By.Identified() }
@@ -188,6 +196,11 @@ func (o Older) why() string {
 	}
 	return fmt.Sprintf("this workspace's folder seems to have been moved: the list of protected instances at %s was written for %s, which is gone, and it names instances here. "+
 		"Nothing is removed until that list is taken over. A person can do that with: niwa protect --take-over %s", o.Path, o.Root, shellWord(o.Path))
+}
+
+// TakeOff is the command that takes e off the list, as it is typed in a shell.
+func (e Entry) TakeOff() string {
+	return "niwa unprotect " + shellWord(e.Instance) + ` --reason "<why>"`
 }
 
 // shellWord quotes s for a shell when it holds anything but plain characters.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,21 +36,28 @@ func protectFixture(t *testing.T) (home, root string) {
 	home = lockTestHome(t)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	root = destroyTestSetup(t, []string{"ws+a", "ws+b"})
-	for i, name := range []string{"ws+a", "ws+b"} {
-		st, err := workspace.LoadState(filepath.Join(root, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		st.Created = time.Date(2030, 1, 1, i, 0, 0, 0, time.UTC)
-		if err := workspace.SaveState(filepath.Join(root, name), st); err != nil {
-			t.Fatal(err)
-		}
-	}
+	createdApart(t, root, "ws+a", "ws+b")
 	chdirTo(t, root)
 	prevWait, prevPoll := provision.LockWait, provision.LockPoll
 	provision.LockWait, provision.LockPoll = 20*time.Millisecond, time.Millisecond
 	t.Cleanup(func() { provision.LockWait, provision.LockPoll = prevWait, prevPoll })
 	return home, root
+}
+
+// createdApart gives each named instance a creation time of its own.
+func createdApart(t *testing.T, root string, names ...string) {
+	t.Helper()
+	for i, name := range names {
+		dir := filepath.Join(root, name)
+		st, err := workspace.LoadState(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Created = time.Date(2030, 1, 1, i, 0, 0, 0, time.UTC)
+		if err := workspace.SaveState(dir, st); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // protectAs runs niwa protect or niwa unprotect with args as place.
@@ -288,16 +296,7 @@ func TestUnprotect_DispatchSubtree(t *testing.T) {
 	root, _ := destroyCallerFixture(t)
 	// The fixture writes one creation time for all, which would make them one
 	// instance to the list.
-	for i, name := range []string{destroyOwnInst, destroySibInst, destroyReapInst, destroyBareInst} {
-		st, err := workspace.LoadState(filepath.Join(root, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		st.Created = time.Date(2030, 1, 1, i, 0, 0, 0, time.UTC)
-		if err := workspace.SaveState(filepath.Join(root, name), st); err != nil {
-			t.Fatal(err)
-		}
-	}
+	createdApart(t, root, destroyOwnInst, destroySibInst, destroyReapInst, destroyBareInst)
 	mustProtect(t, agentPlace(protectMaker), destroyOwnInst)
 	mustProtect(t, agentPlace(protectMaker), destroySibInst)
 	if out, err := protectAs(t, destroyManagerA, "unprotect", destroyOwnInst, "--reason", "done"); err != nil {
@@ -419,6 +418,46 @@ func TestUnprotect_AnEntryThatMatchesNoInstance(t *testing.T) {
 	}
 }
 
+// The refusal of a whole-workspace destroy names the command that ends it, as a
+// shell takes it.
+func TestDestroyWorkspace_NamesTheWayPastAGoneInstance(t *testing.T) {
+	home := lockTestHome(t)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	const gone = "ws b's"
+	root := destroyTestSetup(t, []string{"ws+a", gone})
+	createdApart(t, root, "ws+a", gone)
+	chdirTo(t, root)
+	mustProtect(t, suitePerson, gone)
+	if err := os.RemoveAll(filepath.Join(root, gone)); err != nil {
+		t.Fatal(err)
+	}
+
+	err, stderr := runWorkspaceDestroy(t, root)
+	if got, _ := refusalReasonAndDetail(err); err == nil || got != clidoc.ReasonWord(clidoc.ReasonProtected) {
+		t.Fatalf("destroy --workspace = %v\n%s", err, stderr)
+	}
+	assertInstancesExist(t, root, "ws+a")
+	_, typed, found := strings.Cut(err.Error(), "off the list with: niwa ")
+	if !found {
+		t.Fatalf("the refusal names no command: %v", err)
+	}
+	words, shErr := exec.Command("sh", "-c", `printf '%s\n' `+typed).Output()
+	if shErr != nil {
+		t.Fatalf("a shell can't read %q: %v", typed, shErr)
+	}
+	args := strings.Split(strings.TrimSuffix(string(words), "\n"), "\n")
+	if out, err := protectAs(t, suitePerson, args...); err != nil {
+		t.Fatalf("niwa %q: %v\n%s", args, err, out)
+	}
+
+	if err, stderr := runWorkspaceDestroy(t, root); err != nil {
+		t.Fatalf("destroy --workspace after it = %v\n%s", err, stderr)
+	}
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the workspace is still there: %v", err)
+	}
+}
+
 // runListAs runs niwa list in the cwd with the given flags.
 func runListAs(t *testing.T, asJSON, onlyProtected bool) string {
 	t.Helper()
@@ -451,7 +490,7 @@ func TestList_Protected(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "ws+b"), filepath.Join(t.TempDir(), "elsewhere")); err != nil {
 		t.Fatal(err)
 	}
-	if out := runListAs(t, false, false); !strings.Contains(out, "the protected entry ws+b matches no instance") {
+	if out := runListAs(t, false, false); !strings.Contains(out, "the protected entry ws+b matches no instance") || !strings.Contains(out, `niwa unprotect ws+b --reason "<why>"`) {
 		t.Errorf("unmatched entry isn't named: %s", out)
 	}
 	text := runListAs(t, false, true)

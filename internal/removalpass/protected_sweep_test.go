@@ -35,13 +35,24 @@ func TestSweepsKeepTheRecordsOfAProtectedInstance(t *testing.T) {
 				SessionID: heldSession, InstanceName: filepath.Base(f.instance), InstancePath: f.instance,
 				Created: f.made, Ephemeral: true, Agent: "claude", Origin: workspace.MappingOriginDispatch, DispatchID: heldDispatch,
 			}))
-			must(t, workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now()))
-			old := time.Now().Add(-long)
-			must(t, os.Chtimes(filepath.Join(workspace.RunningModeDir(f.root), heldSession+".json"), old, old))
-		}, func(f *heldFixture) error {
-			_, err := workspace.ReadRunningMode(f.root, heldSession)
-			return err
-		}},
+			writeOldRunningMode(t, f, long)
+		}, readRunningMode},
+		"running mode, unreadable mapping": {func(t *testing.T, f *heldFixture) {
+			writeOldRunningMode(t, f, long)
+			must(t, os.MkdirAll(workspace.SessionsDir(f.root), 0o755))
+			must(t, os.WriteFile(filepath.Join(workspace.SessionsDir(f.root), heldSession+".json"), []byte("{"), 0o644))
+		}, readRunningMode},
+		"running mode, mapping without a path": {func(t *testing.T, f *heldFixture) {
+			writeOldRunningMode(t, f, long)
+			must(t, os.MkdirAll(workspace.SessionsDir(f.root), 0o755))
+			must(t, os.WriteFile(filepath.Join(workspace.SessionsDir(f.root), heldSession+".json"),
+				[]byte(`{"session_id":"`+heldSession+`","instance_name":"`+filepath.Base(f.instance)+`"}`), 0o644))
+		}, readRunningMode},
+		"running mode, unreadable mapping of no known session": {func(t *testing.T, f *heldFixture) {
+			writeOldRunningMode(t, f, long)
+			must(t, os.MkdirAll(workspace.SessionsDir(f.root), 0o755))
+			must(t, os.WriteFile(filepath.Join(workspace.SessionsDir(f.root), "damaged.json"), []byte("{"), 0o644))
+		}, readRunningMode},
 		"holder record": {func(t *testing.T, f *heldFixture) {
 			f.write(t, ended(f.hold()))
 			must(t, os.RemoveAll(f.instance))
@@ -69,4 +80,18 @@ func TestSweepsKeepTheRecordsOfAProtectedInstance(t *testing.T) {
 			}
 		}
 	}
+}
+
+// writeOldRunningMode writes the running mode record of the fixture's session, last
+// written age ago.
+func writeOldRunningMode(t *testing.T, f *heldFixture, age time.Duration) {
+	t.Helper()
+	must(t, workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now()))
+	old := time.Now().Add(-age)
+	must(t, os.Chtimes(filepath.Join(workspace.RunningModeDir(f.root), heldSession+".json"), old, old))
+}
+
+func readRunningMode(f *heldFixture) error {
+	_, err := workspace.ReadRunningMode(f.root, heldSession)
+	return err
 }

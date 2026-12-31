@@ -144,6 +144,11 @@ type KeptSet struct {
 	// that builds the kept set without the pass (a test) does.
 	FloorBytes int64
 	FloorFrom  string
+	// Keeps is why the files of the instance of that name and creation time stay
+	// past their due date, or nil when they may go. The files of an instance that
+	// is still there are here when its removal failed after they were moved. A nil
+	// Keeps keeps none.
+	Keeps func(instance string, created time.Time) error
 }
 
 // KeptRefusal is why a move into the kept set didn't happen. The unit is
@@ -1110,8 +1115,10 @@ func (p KeptPart) Removable(now time.Time) bool {
 type KeptEntry struct {
 	Instance string
 	// Name is the entry's directory name, the UTC time of its move.
-	Name      string
-	Dir       string
+	Name string
+	Dir  string
+	// Created is when the instance was created, zero when unknown.
+	Created   time.Time
 	Moved     time.Time
 	Files     KeptPart
 	Discarded KeptPart
@@ -1164,7 +1171,7 @@ func (k KeptSet) view(v keptVisit, now time.Time) KeptEntry {
 		e.Err = errText(err)
 		return e
 	}
-	e.Moved = rec.Moved
+	e.Created, e.Moved = rec.Created, rec.Moved
 	e.Files.Due, e.Files.Files = rec.Due, rec.Files
 	e.Files.IsDue = e.Files.Present && !now.Before(rec.Due)
 	e.Files.FirstShownDue = parseShown(rec.FirstShownDue)
@@ -1207,8 +1214,9 @@ type KeptExpiry struct {
 	// Removed is every part removed, in the order removed, as the removal
 	// log records it.
 	Removed []KeptRemoval
-	// Held names each part that was due to go and was kept because its files
-	// couldn't be checked against entry.json or didn't match it.
+	// Held names each part that was due to go and was kept, because Keeps gave a
+	// reason or because its files couldn't be checked against entry.json or didn't
+	// match it.
 	Held []string
 	// Unknown names each entry a clear asked for that the kept set doesn't
 	// hold.
@@ -1415,7 +1423,11 @@ func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptE
 			if sel.notice && now.Sub(parseShown(*shown)) < keptNotice {
 				return true
 			}
-			bytes, err := checkPart(entryPath, part, recorded)
+			err := k.keeps(v.instance, rec.Created)
+			var bytes int64
+			if err == nil {
+				bytes, err = checkPart(entryPath, part, recorded)
+			}
 			if err != nil {
 				res.Held = append(res.Held, id+"/"+part+": "+err.Error())
 				return true
@@ -1572,8 +1584,18 @@ func (k KeptSet) CheckPart(e KeptEntry, part string) error {
 	if part == keptDiscardedPart {
 		files = e.Discarded.Files
 	}
+	if err := k.keeps(e.Instance, e.Created); err != nil {
+		return err
+	}
 	_, err := checkPart(filepath.Join(k.Dir, e.Instance, e.Name), part, files)
 	return err
+}
+
+func (k KeptSet) keeps(instance string, created time.Time) error {
+	if k.Keeps == nil {
+		return nil
+	}
+	return k.Keeps(instance, created)
 }
 
 // logRemoval appends r to the removal log, renaming a log that has reached

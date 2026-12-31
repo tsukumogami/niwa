@@ -23,9 +23,12 @@ instance. A name that matches no instance is refused.
 
 Running it again changes nothing: the entry that's there stays as it is. The same
 goes for an instance that a person, or a caller niwa couldn't identify, has
-protected already. On top of an agent's entry, though, another maker gets one of
-their own. So an instance can have several entries, and it stays protected until
-the last of them is off.
+protected already. What counts is an entry for exactly this instance, with the
+same folder name and creation time. After you renamed the folder, or when niwa
+couldn't read the instance's state the first time, running it again adds a full
+entry beside the old one. On top of an agent's entry, though, another maker gets
+one of their own. So an instance can have several entries, and it stays protected
+until the last of them is off.
 
 A command that is working on the instance holds its lock, and `protect` waits up
 to 20 seconds for it. If the command is still at it, or has begun to remove the
@@ -50,8 +53,12 @@ commands judge the instance again. Who may run it depends on who made the entry:
 | A caller niwa couldn't identify | A person |
 | An agent's session | A person, that same session, or a session that has every session of the instance in its own dispatch subtree |
 
+An agent can't take off another session's entry while a session record of the
+workspace, a session mapping or a lineage entry, can't be read: that session may
+be working in the instance. The message names the file.
+
 The session that made an entry may take it off even when the instance is outside
-its subtree, or when the instance's session records are gone. That only allows
+its subtree, or when session records are gone or can't be read. That only allows
 the `unprotect`. A later `niwa destroy` still applies its own rule for callers.
 
 What follows from the table:
@@ -108,15 +115,22 @@ can't keep the instance there.
 
 `niwa destroy --workspace` is refused while the workspace has a protected
 instance, or an entry whose instance niwa doesn't find: that instance may be on a
-disk that isn't mounted. It names each one and touches nothing.
+disk that isn't mounted. It names each one and touches nothing. For an instance
+that is gone, it also gives the `niwa unprotect` command that takes the entry off.
 
-Two things go on as before:
+`niwa reset` makes an instance again under the name in its state. When you renamed
+the folder and another folder has that name now, protected or not, reset refuses
+before it removes anything, and names both.
+
+Three things go on as before:
 
 - **Build trees.** Idle build trees in a protected instance are still trimmed
   (`[session.removal] trim`). The list keeps the instance, not its build output.
 - **Worktrees you remove yourself.** `niwa worktree destroy` works in a protected
   instance, and so does the removal at the end of the agent's session that made
   the worktree. The automatic sweep of old worktrees leaves them alone.
+- **Records of launches that never finished.** Starting a session in an instance
+  replaces the records of earlier launches there that never finished.
 
 A refusal says who protected the instance, when and why, and whom to ask. In
 `--json` output its reason is `protected`; see
@@ -158,6 +172,13 @@ protects nothing and can't tell that anything is missing.
   to do. The next section has the details.
 - **An instance whose own `.niwa/instance.json` can't be read** is kept while an
   entry matches no instance, since that entry could mean this one.
+
+Protect an instance first and rename its folder afterwards. If you renamed it and
+ran `niwa apply` before you protected it, session records that still have the old
+path aren't covered: nothing connects them with the instance any more.
+
+Files a removal had moved into the kept set before it failed stay there past their
+due date while their instance is protected.
 
 An older niwa on the same machine doesn't know the list and removes a protected
 instance like any other. Upgrade every niwa that works on the workspace before

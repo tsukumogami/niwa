@@ -35,7 +35,9 @@ var findTranscriptFunc = sessiontranscript.Find
 // those are: a launch record can't be read or names no valid session, a file
 // beside them has a name that is no dispatch's, the holder records can't be
 // listed, or one that can't be read has no session id in its file name. The
-// record of a session mapped to a protected instance stays too.
+// record of a session mapped to a protected instance stays too. So does that of a
+// session whose mapping doesn't say its instance, while the workspace has a list:
+// a mapping that can't be read and isn't named for a session stops the sweep.
 func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEntry, w io.Writer, now time.Time) {
 	owned := map[string]bool{}
 	for _, e := range entries {
@@ -63,12 +65,19 @@ func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEnt
 		}
 	}
 	if workspace.HasProtected(workspaceRoot) {
-		mappings, err := workspace.ListSessionMappings(workspaceRoot)
+		mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 		if err != nil {
 			return
 		}
+		for _, err := range unread {
+			var u *workspace.UnreadRecordError
+			if !errors.As(err, &u) || u.SessionID() == "" {
+				return
+			}
+			owned[u.SessionID()] = true
+		}
 		for _, m := range mappings {
-			if m.InstancePath != "" && ProtectedWhy(workspaceRoot, m.InstancePath).Reason != "" {
+			if m.InstancePath == "" || ProtectedWhy(workspaceRoot, m.InstancePath).Reason != "" {
 				owned[m.SessionID] = true
 			}
 		}
