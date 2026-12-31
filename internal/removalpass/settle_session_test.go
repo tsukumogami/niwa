@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionhold"
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -30,7 +31,8 @@ func init() {
 	}
 }
 
-// startAs starts a process with the command line argv and returns its number.
+// startAs starts a process with the command line argv and returns its number once
+// the process shows that command line.
 func startAs(t *testing.T, argv []string) int {
 	t.Helper()
 	exe, err := os.Executable()
@@ -40,6 +42,7 @@ func startAs(t *testing.T, argv []string) int {
 	must(t, err)
 	must(t, cmd.Start())
 	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	ownargs.Wait(t, cmd)
 	return cmd.Process.Pid
 }
 

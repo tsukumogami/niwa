@@ -2,9 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 )
 
 // Like the reproduction beside them, these tests start real processes in a
@@ -137,11 +136,8 @@ func TestWatchDiscard_AHookWhoseEnvironmentReadsEmptyKeepsTheInstanceWithoutAWai
 
 // emptyEnvHookIn starts /bin/sleep in dir with an empty environment and
 // returns its pid once its exec has finished. /bin/sleep can't write hookIn's
-// ready byte, so on Linux it waits for /proc/<pid>/cmdline to read non-empty
-// instead: the kernel records the new program's arguments late in exec, after
-// os/exec's Start has returned (internal/removal's startSleeper comment
-// describes the same window). macOS gets no wait: the window is a Linux one,
-// and whether macOS has one too was reasoned about, not probed.
+// ready byte, so ownargs waits for its command line instead: until that is its
+// own, the environment read can be the test's.
 func emptyEnvHookIn(t *testing.T, dir string) int {
 	t.Helper()
 	cmd := exec.Command("/bin/sleep", "60")
@@ -156,19 +152,7 @@ func emptyEnvHookIn(t *testing.T, dir string) int {
 		cmd.Process.Kill()
 		<-done
 	})
-	if runtime.GOOS == "linux" {
-		path := fmt.Sprintf("/proc/%d/cmdline", cmd.Process.Pid)
-		deadline := time.Now().Add(30 * time.Second)
-		for {
-			if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("pid %d never finished its exec of /bin/sleep", cmd.Process.Pid)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+	ownargs.Wait(t, cmd)
 	return cmd.Process.Pid
 }
 

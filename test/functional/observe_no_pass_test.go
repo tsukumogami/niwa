@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 )
 
 // noPassTextMax bounds each text a failed restart prints: the watcher's log and
@@ -251,6 +252,7 @@ func TestDescribeWatchersTellsNoneFromCantTell(t *testing.T) {
 	if err := standIn.Start(); err != nil {
 		t.Fatal(err)
 	}
+	ownargs.Wait(t, standIn)
 	want := fmt.Sprintf("watcher running: process %d for ", standIn.Process.Pid)
 	if got := describeWatchers(s); !strings.HasPrefix(got, want) {
 		t.Errorf("with a watcher: got %q, want it to start with %q", got, want)

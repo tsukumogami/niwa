@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -318,6 +319,16 @@ func runApplyAtRoot(t *testing.T, workspaceRoot string, flag scopeFlag) error {
 func runApplyIn(t *testing.T, dir string, args []string, flag scopeFlag) (string, error) {
 	t.Helper()
 
+	var stderr bytes.Buffer
+	runErr := runApplyWriting(t, dir, args, flag, &stderr)
+	return stderr.String(), runErr
+}
+
+// runApplyWriting is runApplyIn with the command's stderr going to stderr as
+// it is written.
+func runApplyWriting(t *testing.T, dir string, args []string, flag scopeFlag, stderr io.Writer) error {
+	t.Helper()
+
 	savedWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -332,13 +343,11 @@ func runApplyIn(t *testing.T, dir string, args []string, flag scopeFlag) (string
 	applyCascade = flag == withCascade
 	applyNoCascade = flag == withNoCascade
 
-	var stdout, stderr bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
-	runErr := runApply(cmd, args)
-	return stderr.String(), runErr
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(stderr)
+	return runApply(cmd, args)
 }
 
 // TestRunApply_RootScopeCascadesIntoInstances drives runApply at ROOT scope

@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 )
 
 // reexecVar, set in a re-executed test binary, names the directory the
@@ -58,6 +60,7 @@ func TestReexecChild(t *testing.T) {
 	if err := sleeper.Start(); err != nil {
 		t.Fatal(err)
 	}
+	ownargs.Wait(t, sleeper)
 	go func() { _ = sleeper.Wait() }()
 	b, _ := json.Marshal(reexecReady{Root: root.Path, Sleeper: sleeper.Process.Pid})
 	tmp := filepath.Join(dir, "ready.tmp")

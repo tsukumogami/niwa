@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -76,6 +77,7 @@ func startSleep(t *testing.T, dir string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	ownargs.Wait(t, cmd)
 	return cmd
 }
 

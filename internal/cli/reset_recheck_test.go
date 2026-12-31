@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/ownargs"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -151,6 +152,7 @@ func startProcessAs(t *testing.T, exe, argv0, dir string) (pid int, end func()) 
 		}
 	}
 	t.Cleanup(end)
+	ownargs.Wait(t, cmd)
 	prev := removalpass.ListProcessesFunc
 	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 	removalpass.ListProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
