@@ -168,8 +168,8 @@ func shownDir(dir string) string {
 	return filepath.Join(string(filepath.Separator), filepath.Base(filepath.Dir(dir)), filepath.Base(dir))
 }
 
-// The second session's mapping isn't there, or can't be read, when the unit is
-// judged, and is there before the sessions to remove are chosen.
+// The second session's mapping isn't there, or names another instance and can't be
+// read, when the unit is judged, and is there before the sessions to remove are chosen.
 func TestPassJobDirs_ASessionMappedAfterTheJudgmentKeepsTheUnit(t *testing.T) {
 	for _, before := range []string{"missing", "malformed"} {
 		t.Run(before, func(t *testing.T) {
@@ -183,7 +183,7 @@ func TestPassJobDirs_ASessionMappedAfterTheJudgmentKeepsTheUnit(t *testing.T) {
 				t.Fatal(err)
 			}
 			if before == "malformed" {
-				writeTestFile(t, mapping, "{")
+				damagedElsewhere(t, f.root, secondSessionID)
 			}
 			f.moveInTheGate(t, staged, mapping)
 

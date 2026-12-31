@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,11 +49,11 @@ var owedUnderAnotherID = map[string]struct {
 	// The same of a mapping, a marker, a job entry and a line of the transcript.
 	"its mapping can't be read": {func(t *testing.T, dir string) {
 		oweMovedOn(t, dir, "elsewhere")
-		breakMapping(t, dir, laterSID)
+		breakMappingElsewhere(t, dir, laterSID)
 	}, laterSID + ".json"},
 	"another session's mapping can't be read": {func(t *testing.T, dir string) {
 		oweMovedOn(t, dir, "elsewhere")
-		breakMapping(t, dir, "99999999-0000-4000-8000-000000000008")
+		breakMappingElsewhere(t, dir, "99999999-0000-4000-8000-000000000008")
 	}, ""},
 	"a job entry can't be read": {func(t *testing.T, dir string) {
 		oweMovedOn(t, dir, "elsewhere")
@@ -124,17 +125,19 @@ func oweWentOn(t *testing.T, dir, at string, ids ...string) {
 	}
 }
 
+// movedOnDispatch is the dispatch of oweMovedOn's launch record.
+const movedOnDispatch = "d0000000-0000-4000-8000-000000000009"
+
 // oweMovedOn has a session that went on in another instance than dir owed a wake,
 // beside a launch record of instance that can't be read.
 func oweMovedOn(t *testing.T, dir, instance string) {
 	t.Helper()
-	const dispatch = "d0000000-0000-4000-8000-000000000009"
 	root := filepath.Dir(dir)
 	oweWake(t, filepath.Join(root, "elsewhere"), laterSID)
 	claude := claudeconfig.Dir(enginebase.HomeDir(), os.Getenv)
 	writeTestFile(t, claudeconfig.TranscriptPath(claude, filepath.Join(root, "elsewhere"), laterSID), `{"type":"assistant","uuid":"call-1","cwd":"`+filepath.Join(root, "elsewhere")+`"}`+"\n")
 	if err := workspace.CreateLineageEntry(root, lineage.Entry{
-		DispatchID: dispatch, Instance: instance, Agent: "claude", Origin: lineage.OriginDispatch, WrittenAt: time.Now().UTC().Format(time.RFC3339),
+		DispatchID: movedOnDispatch, Instance: instance, Agent: "claude", Origin: lineage.OriginDispatch, WrittenAt: time.Now().UTC().Format(time.RFC3339),
 		ParentSession: lineage.Link{Source: lineage.SourceNone}, ParentDispatch: lineage.Link{Source: lineage.SourceNone},
 		Principal: lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
 	}); err != nil {
@@ -143,7 +146,7 @@ func oweMovedOn(t *testing.T, dir, instance string) {
 	if err := os.MkdirAll(workspace.LaunchDir(root), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, filepath.Join(workspace.LaunchDir(root), dispatch+".json"), "{")
+	writeTestFile(t, filepath.Join(workspace.LaunchDir(root), movedOnDispatch+".json"), "{")
 }
 
 // breakMapping has niwa's mapping of session id, in the workspace of the instance
@@ -151,6 +154,36 @@ func oweMovedOn(t *testing.T, dir, instance string) {
 func breakMapping(t *testing.T, dir, id string) {
 	t.Helper()
 	writeTestFile(t, filepath.Join(workspace.SessionsDir(filepath.Dir(dir)), id+".json"), "{")
+}
+
+// breakMappingElsewhere is breakMapping for a mapping that still says it is of
+// another instance, and no launch record leaves that open. So only the wake keeps
+// dir.
+func breakMappingElsewhere(t *testing.T, dir, id string) {
+	t.Helper()
+	root := filepath.Dir(dir)
+	if err := os.Remove(filepath.Join(workspace.LaunchDir(root), movedOnDispatch+".json")); err != nil {
+		t.Fatal(err)
+	}
+	damagedElsewhere(t, root, id)
+}
+
+// damagedElsewhere writes a session record of id that doesn't parse and names the
+// instance elsewhere, which it makes, in the workspace at root.
+func damagedElsewhere(t *testing.T, root, id string) {
+	t.Helper()
+	dir := makeReapInstance(t, root, "elsewhere")
+	writeTestFile(t, filepath.Join(workspace.SessionsDir(root), id+".json"), damagedRecordAt(id, dir, time.Now()))
+}
+
+// damagedRecordAt is a session record of id, written at created, that doesn't parse
+// and still names the instance at dir. The zero time leaves out when it was.
+func damagedRecordAt(id, dir string, created time.Time) string {
+	date := ""
+	if !created.IsZero() {
+		date = fmt.Sprintf(`"created":%q,`, created.UTC().Format(time.RFC3339Nano))
+	}
+	return fmt.Sprintf(`{"session_id":%q,%s"instance_path":%q,"ephemeral":"yes"}`, id, date, dir)
 }
 
 // oweLost is oweWake for a session whose transcript is gone.

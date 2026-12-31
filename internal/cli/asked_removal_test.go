@@ -222,8 +222,8 @@ func TestAskedRemoval_DestroyWorkspaceReadsEachInstance(t *testing.T) {
 		if err == nil || f.removedFromDisk(t) {
 			t.Errorf("destroy --workspace removed an instance while a session record can't be read (error %v):\n%s", err, out)
 		}
-		if got := endedRuns(t, f.seen); len(got) != 1 || got[0] != "[]" {
-			t.Errorf("the command saw %q; want one run with an empty value", got)
+		if got := endedRuns(t, f.seen); len(got) != 0 {
+			t.Errorf("the command saw %q; want no run, since niwa can't tell it every session", got)
 		}
 		f.runUntouched(t)
 	})
@@ -243,12 +243,15 @@ func listProcesses(t *testing.T, listing removal.Listing) {
 	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &listing }
 }
 
-// A damaged session record changes nothing when no run needs the instance: the
-// pre-removal command, told an empty value, lets it go.
+// A damaged session record of another instance changes nothing when no run needs
+// this one: the pre-removal command, told an empty value, lets it go. The value is
+// withheld while any record of the workspace is damaged.
 func TestAskedRemoval_ADamagedRecordHoldsNothingByItself(t *testing.T) {
 	for _, c := range askedCommands {
 		t.Run(c.name, func(t *testing.T) {
 			f := newAskedRemoval(t)
+			writeTestMapping(t, f.root, resumedRunID, makeReapInstance(t, f.root, "test-ws-other"), "claude")
+			launchedFor(t, f.root, resumedRunID)
 			writeTestFile(t, f.recordPath(resumedRunID), `{"session_id":`)
 			seen := filepath.Join(t.TempDir(), "seen.log")
 			f.replaceCommand(t, fmt.Sprintf(`printf '[%%s]\n' "$NIWA_REMOVE_SESSIONS_ENDED" >> '%s'`, seen))
@@ -275,8 +278,6 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 		// want is in what every command prints, or wantOf[command] instead.
 		want   string
 		wantOf map[string]string
-		// also, when set, is in what every command prints beside want.
-		also string
 		// told is set when the command may hear that the sessions ended.
 		told bool
 		// two is set when two sessions are mapped to the instance, so
@@ -320,7 +321,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 				writeTestFile(t, filepath.Join(f.jobsDir, resumedRunID[:8], "state.json"),
 					fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"working","cwd":%q}`, resumedRunID, f.clone))
 			},
-			want: "rooted",
+			wantOf: map[string]string{"cleanup": "rooted", "retire": "a session that Claude Code doesn't list also uses this instance (its folder is in the instance)", "destroy": "rooted"},
 		},
 		{
 			name: "a working session is mapped to it through a symlink",
@@ -333,7 +334,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 						fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"working","tempo":"active"}`, resumedRunID))
 				}
 			},
-			wantOf: map[string]string{"cleanup": resumedRunID, "retire": "its session is working", "destroy": "its session is working"},
+			wantOf: map[string]string{"cleanup": resumedRunID, "retire": resumedRunID + " also uses this instance", "destroy": "its session is working"},
 			two:    true,
 		},
 		{
@@ -354,16 +355,14 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 		{
 			name:  "a session record can't be parsed",
 			setup: func(t *testing.T, f askedRemoval) { writeTestFile(t, f.recordPath(resumedRunID), `{"session_id":`) },
-			want:  "parsing session record " + resumedRunID + ".json",
-			also:  runHolds,
+			want:  "session record " + resumedRunID + ".json is damaged",
 		},
 		{
 			name: "a session record can't be opened",
 			setup: func(t *testing.T, f askedRemoval) {
 				unopenableRecord(t, f.recordPath(resumedRunID))
 			},
-			want: "reading session record " + resumedRunID + ".json",
-			also: runHolds,
+			want: "session record " + resumedRunID + ".json is damaged",
 		},
 		{
 			name: "the processes can't be listed",
@@ -417,9 +416,6 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 				}
 				if !strings.Contains(out, want) {
 					t.Errorf("niwa %s doesn't say %q", c.name, want)
-				}
-				if !strings.Contains(out, tc.also) {
-					t.Errorf("niwa %s doesn't say %q", c.name, tc.also)
 				}
 				for _, v := range endedRuns(t, f.seen) {
 					if v != "[]" && (!tc.told || v != "[1]") {

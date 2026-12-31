@@ -330,39 +330,23 @@ func UnplacedMapping(mappings []workspace.SessionMapping, instancePath string) s
 	return ""
 }
 
-// UnreadMayName is why instancePath can't be called unmapped while a session
-// record in the workspace can't be read or parsed: which instance such a
-// record names can't be told, so it may be this one. It is "" when every
-// record was read, and when a readable one names the instance, which is then
-// judged by the sessions it is known to have. mappings and unread are one
-// ReadSessionStore reading, and instancePath is spelled under the root.
+// UnreadMayName is why instancePath can't be called judged while a session record
+// in the workspace is damaged: the record is of the instance, or nobody can tell
+// which one it is of (placeDamaged). Its session may still need the instance,
+// whatever a readable record that names it too says. It is "" when every record
+// was read, and when a readable one names the instance and each damaged one is of
+// another (damagedFor). mappings and unread are one ReadSessionStore reading, and
+// instancePath is spelled under the root.
 func UnreadMayName(mappings []workspace.SessionMapping, unread []error, instancePath string) string {
-	if len(unread) == 0 {
-		return ""
-	}
-	path := filepath.Clean(instancePath)
-	for _, m := range mappings {
-		if m.InstancePath != "" && filepath.Clean(m.InstancePath) == path {
-			return ""
-		}
-	}
-	return "a damaged record may name it; " + RepairRecordStep(unread)
+	return damagedWhy(mappings, unread, instancePath, anywhereByHand)
 }
 
-// RepairRecordStep is what a person does about the session records in unread,
-// then the first of them, why it can't be read and how many more there are.
-// Removing the file is safe only once no session needs it, and a stopped one does
-// while it's to be woken or resumed: without the record its instance reads as one
-// no session owns, and the next command may remove it. Some callers cut the reason at 200 characters, so the
-// step comes first and is short enough to leave the file's name whole
-// (TestDamagedRecord_TheReapLineNamesTheFile).
+// RepairRecordStep is what a person does about the session records in unread
+// where no instance is asked about. Some callers cut a reason at 200 characters,
+// which leaves the file's name, that it's damaged and where the guide says how to
+// repair it (TestDamagedRecord_TheReapLineNamesTheFile).
 func RepairRecordStep(unread []error) string {
-	more := ""
-	if n := len(unread) - 1; n > 0 {
-		more = fmt.Sprintf("; %d more like it", n)
-	}
-	return "repair the file, or remove it from the root's .niwa/sessions once no live or stopped session needs it: " +
-		unread[0].Error() + more
+	return damagedStep(damagedRecords(nil, unread), "")
 }
 
 // UnownedWhy is why instancePath can't be called unmapped: a mapping that
@@ -456,20 +440,22 @@ func SelectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, gr
 		if m.Origin == workspace.MappingOriginWatch {
 			continue
 		}
-		if m.InstancePath != "" {
-			path := filepath.Clean(m.InstancePath)
-			if onDisk[path] {
-				continue
-			}
-			// Gone from the instance list but still on disk: the directory
-			// is there under a spelling the enumeration doesn't produce (a
-			// symlinked path, say), or it isn't an instance any more. Either
-			// way this walk can't say the instance is gone, and running the
-			// command would close a session's state while its directory
-			// may still be in use. Leaving the mapping costs one record.
-			if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
-				continue
-			}
+		// One without a path is damaged, not one whose instance is gone.
+		if m.InstancePath == "" {
+			continue
+		}
+		path := filepath.Clean(m.InstancePath)
+		if onDisk[path] {
+			continue
+		}
+		// Gone from the instance list but still on disk: the directory
+		// is there under a spelling the enumeration doesn't produce (a
+		// symlinked path, say), or it isn't an instance any more. Either
+		// way this walk can't say the instance is gone, and running the
+		// command would close a session's state while its directory
+		// may still be in use. Leaving the mapping costs one record.
+		if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
+			continue
 		}
 		if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, grace); verdict != sessionlist.IsGone {
 			continue
@@ -732,9 +718,8 @@ func SelectBackstopTargets(workspaceRoot, jobsDir string, now time.Time, grace *
 			continue
 		}
 
-		// Nor one a record that can't be read may name. It is asked last, so
-		// only an instance the backstop would take is reported: a damaged
-		// record may name any instance.
+		// Nor one a damaged record may name. It is asked last, so only an
+		// instance the backstop would take is reported.
 		if why := UnreadMayName(mappings, unread, rec.Path); why != "" {
 			spared = append(spared, SparedInstance{Name: filepath.Base(rec.Path), Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 			continue

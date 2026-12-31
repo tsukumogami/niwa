@@ -18,7 +18,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // ---- NIWA_REMOVE_SESSIONS_ENDED ----
@@ -118,13 +117,12 @@ func TestRemovalGateEnded_ReapOfAGoneHookSessionSaysOne(t *testing.T) {
 	}
 }
 
-// A session record the reap can't parse changes nothing for the instances the
-// intact records name: withholding the value for it is for a removal somebody
-// asked for by name.
-func TestRemovalGateEnded_ReapWithADamagedRecordStillSaysOne(t *testing.T) {
+// A session record the reap can't parse changes nothing for an instance when it is
+// of another one.
+func TestRemovalGateEnded_ReapBesideADamagedRecordOfAnotherInstanceSaysOne(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	writeTestFile(t, filepath.Join(workspace.SessionsDir(f.root), resumedRunID+".json"), `{"session_id":`)
+	damagedElsewhere(t, f.root, resumedRunID)
 	log := endedGate(t, f.root, 1)
 	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)

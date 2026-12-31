@@ -92,7 +92,7 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 	sweepHolders(workspaceRoot, w, now)
 	entries, err := workspace.ListLaunchRecords(workspaceRoot)
 	if err != nil {
-		fmt.Fprintf(w, "niwa: warning: could not read the launch store %s: %s\n",
+		fmt.Fprintf(w, "niwa: warning: could not read the launch store %s, so no launch record was removed: %s\n",
 			removal.ScrubEvidence(workspace.LaunchDir(workspaceRoot), 400), removal.ScrubEvidence(err.Error(), 400))
 		return 0
 	}
