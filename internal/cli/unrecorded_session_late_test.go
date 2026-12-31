@@ -310,28 +310,58 @@ func TestPreflight_AFailedFirstReadingOfTheRecordsKeepsTheInstance(t *testing.T)
 			t.Fatal(err)
 		}
 		writeTestFile(t, records, "")
-		file := filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile)
-		content, err := os.ReadFile(file)
-		if err == nil {
-			err = os.Remove(file)
-		}
-		if err == nil {
-			err = syscall.Mkfifo(file, 0o600)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan error, 1)
-		go func() {
-			pipe, err := os.OpenFile(file, os.O_WRONLY, 0)
-			if err != nil {
-				done <- err
+		onceOpened(t, filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile), func() error {
+			return errors.Join(os.Remove(records), os.Rename(away, records))
+		})
+		look(nil)
+	})
+}
+
+// onceOpened puts a named pipe in file's place and calls do when somebody opens it
+// to read, who gets file's content after that. The test fails when nobody has
+// opened it by the end.
+//
+// Nothing here waits in an open, which a signal can interrupt: the reader's end can
+// then come and go before the other side is there, and each waits for the other for
+// good. The pipe is opened for writing without waiting, again and again, which works
+// once a reader waits in its own open. And file is a regular file again before the
+// pipe is let go, so a reader whose open starts over finds that one.
+func onceOpened(t *testing.T, file string, do func() error) {
+	t.Helper()
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regular := filepath.Join(filepath.Dir(file), "once-opened")
+	if err := os.Rename(file, regular); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	over, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			pipe, err := os.OpenFile(file, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+			if err == nil {
+				err = errors.Join(do(), os.Rename(regular, file))
+				// Without a reader now, its open starts over and it reads file.
+				if _, werr := pipe.Write(content); !errors.Is(werr, syscall.EPIPE) {
+					err = errors.Join(err, werr)
+				}
+				done <- errors.Join(err, pipe.Close())
 				return
 			}
-			_, werr := pipe.Write(content)
-			done <- errors.Join(os.Remove(records), os.Rename(away, records), werr, pipe.Close())
-		}()
-		look(nil)
+			select {
+			case <-over:
+				done <- fmt.Errorf("nobody opened %s to read it: %w", file, err)
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(over)
 		if err := <-done; err != nil {
 			t.Error(err)
 		}

@@ -3,11 +3,10 @@
 package cli
 
 import (
-	"errors"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -25,84 +24,79 @@ func runApplyAtRootCapturing(t *testing.T, workspaceRoot string) (error, string)
 	return runErr, stderr
 }
 
+// writeHook keeps what is written to it and calls do once, inside the first
+// write that holds all of want.
+type writeHook struct {
+	bytes.Buffer
+	want []string
+	do   func()
+	done bool
+}
+
+func (w *writeHook) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	if w.done {
+		return n, err
+	}
+	for _, s := range w.want {
+		if !strings.Contains(string(p), s) {
+			return n, err
+		}
+	}
+	w.done = true
+	w.do()
+	return n, err
+}
+
 // TestRunApply_RootScopeSkipsInstanceRemovedMidRun covers an instance that is
 // removed after the root apply enumerated it but before the loop reaches it
 // (#485). Nothing is left to apply to it, so the run warns and exits cleanly
 // instead of failing on ENOENT for the removed instance's .gitignore.
 //
-// The removal is staged deterministically. inst-1's .gitignore is a FIFO, so
-// inst-1's apply blocks reading it. Opening the FIFO for writing returns only
-// once that read has started, which is after enumeration listed inst-2. The
-// test then removes inst-2 and writes every pattern the apply wants, so inst-1
-// has nothing to append and converges normally.
+// The removal happens inside the run, at a step the run itself takes: inst-1
+// is half-removed, so the loop passes over it with a warning, and inst-3 is
+// removed while that warning is being written. The loop goes on only when the
+// write returns. By then every instance is listed and inst-3's turn is still
+// to come, since instances are listed by name.
 func TestRunApply_RootScopeSkipsInstanceRemovedMidRun(t *testing.T) {
-	// What an apply writes into an instance's .gitignore, taken from one that
-	// has none.
-	plainRoot, plain := setupRootScopeFixture(t)
-	if err, stderr := runApplyAtRootCapturing(t, plainRoot); err != nil {
-		t.Fatalf("applying the plain workspace: %v\n%s", err, stderr)
-	}
-	patterns, err := os.ReadFile(filepath.Join(plain, ".gitignore"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	root, halfRemoved := setupRootScopeFixture(t)
+	kept := addFixtureInstance(t, root, "inst-2")
+	removed := addFixtureInstance(t, root, "inst-3")
+	setLifecycle(t, halfRemoved, workspace.LifecycleRemoving)
 
-	root, first := setupRootScopeFixture(t)
-	second := addFixtureInstance(t, root, "inst-2")
-
-	fifo := filepath.Join(first, ".gitignore")
-	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
-		t.Fatalf("creating FIFO: %v", err)
-	}
-
-	opened := make(chan struct{}, 1)
-	staged := make(chan error, 1)
-	go func() {
-		f, err := os.OpenFile(fifo, os.O_WRONLY, 0)
-		if err != nil {
-			staged <- err
-			return
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var staging error
+	stderr := &writeHook{want: []string{"warning: skipped ", halfRemoved}, do: func() {
+		// Lstat first: RemoveAll says nothing about a directory that isn't there.
+		if _, staging = os.Lstat(removed); staging == nil {
+			staging = os.RemoveAll(removed)
 		}
-		opened <- struct{}{}
-		rmErr := os.RemoveAll(second)
-		_, wErr := f.Write(patterns)
-		staged <- errors.Join(rmErr, wErr, f.Close())
-	}()
+	}}
+	runErr := runApplyWriting(t, root, nil, withCascade, stderr)
 
-	runErr, stderr := runApplyAtRootCapturing(t, root)
-
-	select {
-	case <-opened:
-	default:
-		// The apply never read inst-1's .gitignore. Release the writer so the
-		// goroutine ends, then fail: the removal was never staged.
-		r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if err == nil {
-			defer r.Close()
-		}
-		<-staged
-		t.Fatalf("apply never read %s, so inst-2 was not removed mid-run; runApply returned %v", fifo, runErr)
+	if !stderr.done {
+		t.Fatalf("the apply never said that it passed over %s, so %s was not removed mid-run; runApply returned %v, stderr:\n%s", halfRemoved, removed, runErr, stderr)
 	}
-	if err := <-staged; err != nil {
-		t.Fatalf("staging the removal: %v", err)
+	if staging != nil {
+		t.Fatalf("staging the removal: %v", staging)
 	}
 
 	if runErr != nil {
 		t.Fatalf("runApply returned an error for an instance removed mid-run: %v", runErr)
 	}
-	if !strings.Contains(stderr, second) || !strings.Contains(stderr, "removed") {
-		t.Errorf("stderr should warn that %s was removed and skipped, got:\n%s", second, stderr)
+	if want := "warning: skipped " + removed + ": the instance was removed during apply\n"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr should say %q, got:\n%s", want, stderr)
 	}
-	if _, err := os.Stat(second); !os.IsNotExist(err) {
+	if _, err := os.Stat(removed); !os.IsNotExist(err) {
 		t.Errorf("the removed instance should stay removed, stat returned %v", err)
 	}
 
-	st, err := workspace.LoadState(first)
+	st, err := workspace.LoadState(kept)
 	if err != nil {
-		t.Fatalf("loading inst-1 state: %v", err)
+		t.Fatalf("loading inst-2 state: %v", err)
 	}
 	if st.LastApplied.IsZero() {
-		t.Error("inst-1 should still converge when another instance is removed, LastApplied is zero")
+		t.Error("inst-2 should still converge when another instance is removed, LastApplied is zero")
 	}
 }
 
