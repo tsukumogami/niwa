@@ -2408,8 +2408,9 @@ literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
 rm "$f"; done`). An item counts the same where the variable is only part of
 the path (`for f in a b; do cp x out/$f; done` writes `out/a` and `out/b`)
 or names the directory the body works in (`for d in out; do cd "$d" && rm
-x; done`), in loops inside loops too. The gate fills in up to 256 such paths
-for a line, a loop's items times the paths its body writes through the
+x; done`), in loops inside loops too, in a function's body, and after an
+earlier `cd` known only at run time. The gate fills in up to 256
+such paths for a line, a loop's items times the paths its body writes through the
 variable, with loops inside loops multiplied. A line past that is refused, as
 the next paragraph says. An item passed to a function (`for f in a
 b; do g $f; done`) isn't filled in for the function's own writes. A loop with no `in` list writes each positional parameter

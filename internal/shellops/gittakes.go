@@ -21,6 +21,10 @@ type Take struct {
 	Nested bool
 	// Lost: Dir is unknown because a git -C is known only at run time.
 	Lost bool
+	// InItem: Rel leads from the directory a loop runs in through the loop's
+	// item, by a cd or a git -C to it. It may start with a folder or a ..
+	// before the item.
+	InItem bool
 }
 
 // takesPass is what ClassifyTakes' reading notes beside the targets: seen,
@@ -31,6 +35,9 @@ type takesPass struct{ seen, over bool }
 // takeMark starts the Path of a target ClassifyTakes' reading records, and
 // parts what it packs into Path and Via (packTake). No path holds it.
 const takeMark = "\x03"
+
+// takeInItem is Take.InItem among the flags packTake puts in Via.
+const takeInItem = "i"
 
 // ClassifyTakes returns what the git clean -x and git stash --all commands of
 // a line take away. It is a reading of its own, so Classify's answer and its
@@ -102,7 +109,7 @@ func unpackTake(w WriteTarget) (Take, bool) {
 		return Take{}, false
 	}
 	return Take{Path: p, Dir: w.Dir, Rel: rel, Via: via, Top: strings.Contains(flags, "t"),
-		Nested: strings.Contains(flags, "n"), Lost: strings.Contains(flags, "l")}, true
+		Nested: strings.Contains(flags, "n"), Lost: strings.Contains(flags, "l"), InItem: strings.Contains(flags, takeInItem)}, true
 }
 
 // onlyTakes returns those of ws that packTake made.
