@@ -1532,15 +1532,30 @@ Each check:
 | `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. For the keep record's hold: `true` once `review` has passed, `false` when the record has no review day. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
 
 A `liveness` check has the `reason` `stopped-unmarked` when the unit's session
-is stopped and the unit carries no retire mark. It never has it for a session
-that's still running, a process inside the instance or a process list niwa
-couldn't read. The word isn't permission to remove anything: the unit is kept,
-its `removal_answer` is `held`, and `niwa cleanup` makes its own checks before
-it removes an instance. It's also the reason of one check only, so read them
+is stopped and the unit carries no valid retire mark. A mark that doesn't count
+is no valid mark: one that later work voided, one that's damaged or can't be
+read, one made for another instance, or one niwa's ledger doesn't vouch for. The
+check for a session that's working, for a process inside the instance or for a
+process list niwa couldn't read never has the word.
+
+niwa reads "stopped" from the session's job entry, which says that the session
+isn't working. A session that's open but idle reads the same way, so it has the
+word too. When Claude Code lists that session as running, a `session` check
+stands beside this one, and it means that the session may still be running.
+
+The word isn't permission to remove anything: the unit is kept and its
+`removal_answer` is `held`. It's also the reason of one check only, so read them
 all. For such a unit niwa looks at the processes too, and each process whose
 working directory is inside the instance, or a list it couldn't read, is a
-`liveness` check of its own after this one. When any other check stands beside
-it, the unit is kept for that reason as well.
+`liveness` check of its own after this one. A process registered with
+`niwa helper` isn't listed, and neither is one that only has a file open in the
+instance. When any other check stands beside this one, the unit is kept for that
+reason as well.
+
+Even when this is the only check, a mark alone may not let the unit go. niwa
+makes more checks once a unit is marked, of its launch record and of the job
+directories of the instance's other sessions among them, and `niwa cleanup`
+makes its own before it removes an instance.
 
 A `hold` check comes from the dispatch-retain marker, from the unit's keep
 record (`.niwa/keep.json`, see the ephemeral session instances guide), or from a session mapped
@@ -1627,7 +1642,7 @@ to a person; never parse it. A field niwa doesn't know is left out.
 | `mark_voided` | Why the unit's mark was voided |
 | `mark_note` | Why a mark in the unit doesn't count |
 | `verdict` | The removal rule's last verdict, `keep` or `reap`; left out when the rule didn't judge the unit |
-| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. For a unit whose session is stopped with no retire mark, it can list the processes inside the instance, or a process list niwa couldn't read, beside that check. An entry has no `reason`. Never `null` |
+| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. Never `null` |
 | `kept_reason` | An acting step's refusal after the rule let the unit go. Its class decides `removal_answer`: `could-not-check` for a before_remove command that never answered, `held` for any other refusal and for a record written before the class was stored |
 | `disagreement` | A refusal recorded against a valid mark: `step`, `message` and `at` |
 | `held` | Left out unless the unit's keep record (`.niwa/keep.json`) held it at the last pass. Otherwise `owner` and `reason`, the record's own text, scrubbed again on read; `review_due`, the record's review day (`YYYY-MM-DD`), left out when the record has none; and `due`, `true` once that day has started (UTC), worked out when the listing is read. A due hold still keeps |
@@ -3109,7 +3124,7 @@ here has no `reason`.
 
 | Word | Meaning |
 |---|---|
-| `stopped-unmarked` | On a `liveness` check: the unit's session is stopped and the unit carries no retire mark. The unit is still kept |
+| `stopped-unmarked` | On a `liveness` check: the unit's session is stopped, by its job entry, and the unit carries no valid retire mark. The unit is still kept |
 
 ## Verdict item kinds
 

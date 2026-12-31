@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -111,5 +112,42 @@ func TestReapVerdictOnlyNamesAStoppedUnmarkedSession(t *testing.T) {
 				t.Errorf("the text form has %d liveness lines, want %d:\n%s", n, liveness, text)
 			}
 		})
+	}
+}
+
+// Stopped is what the session's job entry says, so an open session that is idle
+// has the reason too. When Claude Code lists it as running, a session check that
+// names it stands beside the liveness check.
+func TestReapVerdictOnlyShowsAnIdleRunningSessionBesideStoppedUnmarked(t *testing.T) {
+	f := newPassFixture(t)
+	_, cfg := configDirHome(t)
+	writeTestFile(t, filepath.Join(cfg, "jobs", passSessionID, "state.json"),
+		fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"done","tempo":"idle"}`, passSessionID))
+	row := runningRow(passSessionID)
+	row.Status = "idle"
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{row}})
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &removal.Listing{} }
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
+
+	out, _, err := runReapCommand(t, f.root, "--verdict-only", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := decodeVerdictsStrictly(t, strings.NewReader(out))
+	if len(doc.Units) != 1 {
+		t.Fatalf("%d units, want 1:\n%s", len(doc.Units), out)
+	}
+	u := doc.Units[0]
+	if u.Verdict != "keep" || u.Answer != "held" {
+		t.Errorf("verdict %q, removal answer %q; want keep and held", u.Verdict, u.Answer)
+	}
+	var got []string
+	for _, ch := range u.Checks {
+		got = append(got, ch.Check+"|"+ch.Reason+"|"+ch.Answer+"|"+strings.Join(ch.Sessions, ","))
+	}
+	want := []string{"liveness|stopped-unmarked|held|", "session||held|" + passSessionID}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("checks %q\nwant   %q", got, want)
 	}
 }
