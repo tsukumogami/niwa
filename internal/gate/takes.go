@@ -77,7 +77,9 @@ func TakeWrites(text string, opts shellops.Options, res shellops.Result, env Pat
 			if moves == nil {
 				moves = newLineDirs(res.Commands, env, &stop)
 			}
-			if moves.strays {
+			// A take in a loop's items has those in Rel, so it is looked at
+			// from the folders the line's other moves lead to.
+			if moves.strays && !w.InItem || w.InItem && slices.ContainsFunc(res.Commands, shellops.MovesUnread) {
 				continue
 			}
 			if moves.over || stop.Load() {

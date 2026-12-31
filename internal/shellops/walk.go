@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,6 +74,9 @@ type classifier struct {
 	bodyProbe bool
 	// loopWork is what filling in loop items has cost the line so far.
 	loopWork *loopWork
+	// followsItems: every item of the for loop just read is known, and so is
+	// every directory its body moves to (forItemPaths).
+	followsItems bool
 	// lostRead: the shell text being walked read a positional parameter
 	// the walker can't place, so unplacedWrites probes it (shell). lostMay
 	// holds the words the parameters may have held (scope.posMay) where
@@ -424,7 +428,7 @@ func commandKey(x Command) string {
 // branches can hold the same command with and without a glob (cd "$D"x and
 // cd "$D"*), so the copy kept mustn't decide whether the shell may expand
 // it. Likewise a copy the line itself runs mustn't pass for a loop's item
-// (LoopItem), which says less about where the line goes.
+// (LoopItem, ToItem), which says less about where the line goes.
 func dedupeCommands(xs []Command) []Command {
 	at := map[string]int{}
 	var out []Command
@@ -437,6 +441,7 @@ func dedupeCommands(xs []Command) []Command {
 			continue
 		}
 		out[i].LoopItem = out[i].LoopItem && x.LoopItem
+		out[i].ToItem = out[i].ToItem && x.ToItem
 		if len(x.Globbed) == 0 {
 			continue
 		}
@@ -2208,7 +2213,9 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 		// Before the loop's walk, which may forget the variables the items
 		// and the probe read.
-		judged := c.forItemWrites(cmd, sc, depth, via)
+		c.followsItems = false
+		judged, from := c.forItemWrites(cmd, sc, depth, via), len(c.cmds)
+		follows := c.followsItems
 		round := c.loopInput(s, in)
 		c.loop(sc, func(sc *scope) {
 			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
@@ -2229,6 +2236,9 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			}
 			c.walkStmtsIn(cmd.Do, sc, depth, via, round)
 		})
+		for i, x := range c.cmds[from:] {
+			c.cmds[from+i].ToItem = x.ToItem || follows && MovesUnread(x)
+		}
 	case *syntax.RepeatClause:
 		round := c.loopInput(s, in)
 		c.loop(sc, func(sc *scope) {
@@ -2510,7 +2520,9 @@ func (c *classifier) onLoopWork() (done func()) {
 // body. When it found such a target, or the loop names $HOME or $PWD, which it
 // doesn't read, the body is probed again, the variable holding a mark of its
 // own, so that an outer loop's variable or a parameter in the same path isn't
-// taken for this one. A target that still holds a part known only at run time
+// taken for this one. Where the walker doesn't know the directory, as in a
+// function's body, a third probe follows the body's moves to the items
+// (inItemDir). A target that still holds a part known only at run time
 // is left out, unless a probe around this one fills it in. A loop past
 // MaxLoopNames, or past loopWork's limits, records nothing here. lineLimits
 // notes ReasonLoopNames when the loop writes such a target, or a whole item
@@ -2553,8 +2565,10 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 			known = append(known, a)
 		}
 	}
+	allKnown := len(known) == len(items)
+	c.followsItems = allKnown && !slices.ContainsFunc(first.cmds, MovesUnread)
 	items = known
-	if c.tripped || !over && (len(items) == 0 || !home && !slices.ContainsFunc(first.writes, part(findMatch)) &&
+	if c.tripped || !over && (len(items) == 0 || sc.dirKnown && !home && !slices.ContainsFunc(first.writes, part(findMatch)) &&
 		!slices.ContainsFunc(first.redirectGlobs, part(findMatch)) && !slices.ContainsFunc(first.cmds, globsMatch) &&
 		!slices.ContainsFunc(slices.Concat(first.cmds, first.reads), func(x Command) bool { return readsMatch(x, findMatch) })) {
 		return !c.tripped
@@ -2564,24 +2578,37 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	if over {
 		mark = rangeMark + strconv.Itoa(loops) + "-"
 	}
-	sub := c.probeMatch(func(sub *classifier) {
-		if !c.probing || c.bodyProbe {
-			sub.bodyProbe, sub.homeUnsure, sub.pwdUnsure = true, c.homeUnsure, c.pwdUnsure
-		}
-		bsc := sub.copy(sc)
-		bsc.setVar(name, mark)
-		sub.probeRead[name] = bsc
-		sub.loopDepth, sub.loopName, sub.loopMark = loops, name, mark
-		sub.walkStmts(cmd.Do, bsc, depth, via)
-	})
+	probe := func(dir string, known bool) *classifier {
+		return c.probeMatch(func(sub *classifier) {
+			if !c.probing || c.bodyProbe {
+				sub.bodyProbe, sub.homeUnsure, sub.pwdUnsure = true, c.homeUnsure, c.pwdUnsure
+			}
+			bsc := sub.copy(sc)
+			bsc.dir, bsc.dirKnown = dir, known
+			bsc.setVar(name, mark)
+			sub.probeRead[name] = bsc
+			sub.loopDepth, sub.loopName, sub.loopMark = loops, name, mark
+			sub.walkStmts(cmd.Do, bsc, depth, via)
+		})
+	}
+	sub := probe(sc.dir, sc.dirKnown)
+	probed, moved := sub.cmds, sub
+	if !sc.dirKnown {
+		moved = probe(awayDir, true)
+		sub.writes = append(sub.writes, inItemDir(moved.writes, mark, c.opts.Cwd)...)
+		sub.redirectGlobs = append(sub.redirectGlobs, inItemDir(moved.redirectGlobs, mark, c.opts.Cwd)...)
+		probed = slices.Concat(probed, globsInItemDir(moved.cmds, mark))
+	}
 	if c.tripped {
 		return false
 	}
+	// This probe reads a $PWD before the variable too.
+	c.followsItems = allKnown && !slices.ContainsFunc(sub.cmds, MovesUnread)
 	if over && slices.ContainsFunc(slices.Concat(sub.writes, sub.redirectGlobs), func(w WriteTarget) bool { return holds(w, mark) }) {
 		limits.note(ReasonBraceWords)
 	}
 	parts := slices.ContainsFunc(slices.Concat(sub.writes, sub.redirectGlobs), part(mark)) ||
-		slices.ContainsFunc(sub.cmds, func(x Command) bool { return writesWord(x, mark) })
+		slices.ContainsFunc(probed, func(x Command) bool { return writesWord(x, mark) })
 	tooMany := func() bool {
 		if parts || len(filled) > 0 && slices.ContainsFunc(sub.writes, func(w WriteTarget) bool { return whole(w, mark) }) {
 			limits.note(ReasonLoopNames)
@@ -2594,21 +2621,26 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	marked := func(ws []WriteTarget) []WriteTarget {
 		return distinct(slices.DeleteFunc(slices.Clone(ws), func(w WriteTarget) bool { return !holds(w, mark) }))
 	}
-	writes, globs := marked(sub.writes), marked(sub.redirectGlobs)
-	cmds := slices.DeleteFunc(slices.Clone(sub.cmds), func(x Command) bool {
-		in := x.Dir + " " + strings.Join(x.Patterns, " ")
-		return !globsMatch(x) || !strings.Contains(in, mark) || !c.probing && strings.Contains(strings.ReplaceAll(in, mark, ""), findMatch)
-	})
-	if c.opts.takes != nil {
-		writes, globs, cmds = onlyTakes(writes), nil, nil
+	targets := func(p *classifier, probed []Command) (writes, globs []WriteTarget, cmds []Command) {
+		if c.opts.takes != nil {
+			return onlyTakes(marked(p.writes)), nil, nil
+		}
+		return marked(p.writes), marked(p.redirectGlobs), slices.DeleteFunc(slices.Clone(probed), func(x Command) bool {
+			in := x.Dir + " " + strings.Join(x.Patterns, " ")
+			return !globsMatch(x) || !strings.Contains(in, mark) || !c.probing && strings.Contains(strings.ReplaceAll(in, mark, ""), findMatch)
+		})
 	}
+	writes, globs, cmds := targets(sub, probed)
+	// The probe that knows the directory finds each target once, where the
+	// other may find it too, so its targets are the ones counted.
+	w, g, x := targets(moved, moved.cmds)
 	// An inner loop's targets are among these already, one for each of its
 	// items, so the product is of all the loops around the body.
-	names := len(items) * (len(writes) + len(globs) + len(cmds))
+	names := len(items) * (len(w) + len(g) + len(x))
 	if !parts {
 		// Every write is of an item as it is, one name however often, and
 		// forItemWrites has judged all but those filled in here.
-		names = len(items)*len(cmds) + len(filled)*min(len(writes), 1)
+		names = len(items)*len(x) + len(filled)*min(len(w), 1)
 	}
 	if names > MaxLoopNames {
 		return tooMany()
@@ -2646,8 +2678,19 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 					return out
 				}
 				t.elsewhere, t.ownName, t.inLoop = w.elsewhere && c.probing, false, c.probing
+				if path.IsAbs(t.Path) && !path.IsAbs(t.Dir) {
+					t.Dir = ""
+				}
 				lost = lost || t.Dir == "" && !path.IsAbs(t.Path)
 				out = append(out, t)
+				if u := w; here == "" && filled[a.val] && fromItem(&u, mark) {
+					// $PWD in the list is the loop's directory, wherever the
+					// body has moved.
+					if u, ok = fillItem(u, mark, a, here, globs); ok && (c.probing || !holds(u, findMatch)) {
+						u.elsewhere, u.ownName, u.inLoop = t.elsewhere, false, t.inLoop
+						lost, out = true, append(out, u)
+					}
+				}
 			}
 		}
 		return out
@@ -2658,6 +2701,10 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	all = all && (len(cmds) == 0 || len(literal) == len(items))
 	from := len(c.cmds)
 	c.fillGlobsAt(cmds, mark, literal)
+	if here == "" && len(filled) > 0 {
+		own := slices.DeleteFunc(slices.Clone(literal), func(a arg) bool { return !filled[a.val] })
+		c.fillGlobsAt(globsFromItem(cmds, mark), mark, own)
+	}
 	c.fillReads(sub, mark, items, here)
 	for i := range c.cmds[from:] {
 		c.cmds[from+i].LoopItem = true
@@ -2672,9 +2719,152 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	return all
 }
 
+// MovesUnread reports whether cmd is a cd, chdir or pushd to a directory known
+// only at run time, one to a loop's known items apart (Command.ToItem).
+func MovesUnread(cmd Command) bool {
+	return !cmd.ToItem && slices.Contains(cmd.Argv, NonLiteral) && slices.Contains([]string{"cd", "chdir", "pushd"}, path.Base(cmd.Argv[0]))
+}
+
+// awayDir stands for the directory a loop runs in where the walker doesn't
+// know it, in a probe of the body, so that a cd to an item can be followed. It
+// is deep enough for a body's cd .. to stay in it, and no path holds it.
+var awayDir = strings.Repeat("/"+awayPart, 32)
+
+const awayPart = "\x05"
+
+// fromAway returns p, a path in awayDir or in a directory above it, as the way
+// there from awayDir, ending in a slash, and any other path as it is. Names in
+// front that by their text lead back to the root, as in "/$PWD" and
+// "/tmp/..$PWD", count for nothing.
+func fromAway(p string) string {
+	if i := strings.LastIndex(p, awayDir); i > 0 && path.Clean(p[:i]) == "/" {
+		p = p[i:]
+	}
+	up := ""
+	for d := awayDir; d != "/"; d = path.Dir(d) {
+		if rest, in := strings.CutPrefix(p+"/", d+"/"); in {
+			return up + rest
+		}
+		up += "../"
+	}
+	return p
+}
+
+// fromItem drops the directory in front of the item in w, where the body moved
+// to one known by its full path, and reports whether there was one.
+func fromItem(w *WriteTarget, mark string) bool {
+	at := strings.Index(w.Dir, mark)
+	switch {
+	case !path.IsAbs(w.Dir):
+		return false
+	case at > 0:
+		w.Dir = w.Dir[at:]
+	case strings.HasPrefix(w.Path, mark):
+		w.Dir = ""
+	default:
+		return false
+	}
+	return true
+}
+
+// globsFromItem is fromItem for the glob operands of cmds, those that don't
+// start at the item left out.
+func globsFromItem(cmds []Command, mark string) (out []Command) {
+	for _, x := range cmds {
+		if !path.IsAbs(x.Dir) {
+			continue
+		}
+		dir := ""
+		if at := strings.Index(x.Dir, mark); at > 0 {
+			dir = x.Dir[at:] + "/"
+		}
+		x.Dir, x.NamesIn, x.Patterns = "", "", slices.Clone(x.Patterns)
+		for i, p := range x.Patterns {
+			switch {
+			case p == "" || strings.HasPrefix(p, mark):
+			case dir != "" && !path.IsAbs(p):
+				x.Patterns[i] = dir + p
+			default:
+				x.Patterns[i] = ""
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// inItemDir returns those of ws, targets of a probe in awayDir, that lie in a
+// directory named through the loop's variable (mark), or that a loop in the
+// body filled in, each as a path from the directory the loop runs in. "/x$PWD"
+// names another place, read with cwd, where the line starts, as the loop's
+// directory. As a path of git's it counts as the whole folder git runs in.
+func inItemDir(ws []WriteTarget, mark, cwd string) (out []WriteTarget) {
+	for _, w := range ws {
+		dir := fromAway(w.Dir)
+		if path.IsAbs(dir) || !strings.Contains(dir, mark) && !w.inLoop {
+			continue
+		}
+		w.Dir = ""
+		if take, is := strings.CutPrefix(w.Path, takeMark); is {
+			rel, p, _ := strings.Cut(take, takeMark)
+			if path.IsAbs(p) {
+				// Git reads a path from the directory it runs in, so one
+				// in awayDir becomes the way there from dir.
+				if to, err := filepath.Rel(dir, fromAway(p)); err == nil {
+					p = to
+				}
+			}
+			if strings.Contains(p, awayPart) {
+				// awayDir in another place, as in ":(literal)$PWD" and
+				// "/x$PWD": the whole folder.
+				p = "."
+			}
+			w.Path, w.Via = takeMark+strings.TrimSuffix(dir, "/")+rel+takeMark+p, w.Via+takeInItem
+		} else if !path.IsAbs(w.Path) {
+			w.Path = dir + w.Path
+		} else if to := fromAway(w.Path); path.IsAbs(cwd) && strings.Contains(to, awayPart) {
+			// With Dir set fillItem leaves a glob item out, as it does where
+			// the directory is known.
+			w.Path, w.Dir = strings.ReplaceAll(w.Path, awayDir, cwd), dir
+		} else if !path.IsAbs(to) {
+			if w.Path = strings.TrimSuffix(to, "/"); w.Path == mark {
+				// A bare mark is an item itself, which forItemWrites judges.
+				w.Path = "./" + mark
+			}
+		}
+		if !strings.Contains(w.Path+w.Dir+w.NameIn, awayPart) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// globsInItemDir is inItemDir for the glob operands of cmds.
+func globsInItemDir(cmds []Command, mark string) (out []Command) {
+	for _, x := range cmds {
+		dir := fromAway(x.Dir)
+		if path.IsAbs(dir) || !strings.Contains(dir, mark) && !x.LoopItem {
+			continue
+		}
+		x.Dir, x.NamesIn, x.Patterns = "", "", slices.Clone(x.Patterns)
+		for i, p := range x.Patterns {
+			if p != "" && !path.IsAbs(p) {
+				p = dir + p
+			}
+			if strings.Contains(p, awayPart) {
+				p = ""
+			}
+			x.Patterns[i] = p
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 // readItems returns items, the words of cmd's list, with a plain $HOME and
 // $PWD read as the directories they hold where that is known (homeReadable,
-// pwdReadable), as an operand of a command is read.
+// pwdReadable), as an operand of a command is read, and otherwise $PWD as .
+// (pwdShaped).
 func (c *classifier) readItems(cmd *syntax.ForClause, items []arg, sc *scope, depth int, via string) []arg {
 	wi, ok := cmd.Loop.(*syntax.WordIter)
 	if !ok || !wi.InPos.IsValid() || !usesVar("HOME", wi.Items...) && !usesVar("PWD", wi.Items...) {
@@ -2687,6 +2877,8 @@ func (c *classifier) readItems(cmd *syntax.ForClause, items []arg, sc *scope, de
 	}
 	if inner := read; c.pwdReadable(sc, depth, via) {
 		read = func() { c.withPWD(inner) }
+	} else if sc.sourced == "" && c.pwdShaped(wi.Items, sc) {
+		read = func() { c.withPWDAs(".", inner) }
 	}
 	if read(); len(out) != len(items) {
 		return items
@@ -2721,8 +2913,8 @@ func fillItem(w WriteTarget, mark string, a arg, here string, pattern bool) (Wri
 			in = w.Dir + "/" + in
 		}
 		t.Path, t.NameIn, t.NameRel = item, in, true
-	case strings.HasPrefix(w.Path, mark):
-		t.Path = strings.ReplaceAll(w.Path, mark, item)
+	case strings.HasPrefix(w.Path, mark) || w.Path == "./"+mark:
+		t.Path = strings.ReplaceAll(strings.TrimPrefix(w.Path, "./"), mark, item)
 	default:
 		return t, false
 	}

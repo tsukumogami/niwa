@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -655,8 +656,97 @@ func TestCloseBrackets(t *testing.T) {
 	}
 }
 
-// When the second reading is slow, or panics, it adds nothing and the first
-// answer stands, a refusal and a pass alike.
+// A line LineDirWrites has no time to judge to the end is refused, with a loop
+// or without, and one it has nothing to judge on isn't.
+func TestLineDirWritesOutOfTime(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	t.Cleanup(func() { lineDirsStarted, lineDirsFound = nil, nil })
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	o := Floor().ShellopsOptions()
+	o.Cwd, o.Shell = inst, "/bin/bash"
+	// judge reads cmd with limit. With slow set the work waits there until the
+	// time is over.
+	judge := func(cmd string, slow *func(), limit time.Duration) ([]shellops.Operation, Verdict) {
+		r := shellops.Classify(cmd, o)
+		ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
+		lineDirsStarted, lineDirsFound = nil, nil
+		var release, ended chan struct{}
+		if slow != nil {
+			release, ended = make(chan struct{}), make(chan struct{})
+			*slow = func() { defer close(ended); <-release }
+		}
+		added := LineDirWrites(cmd, o, r, ws, env, limit)
+		if slow != nil {
+			close(release)
+			<-ended
+		}
+		return added, decideFor(Input{Operations: slices.Concat(r.Operations, ResolveWrites(ws, nil, env), added), Commands: r.Commands, Instance: env.Instance, Text: cmd}, b)
+	}
+	const (
+		short = 20 * time.Millisecond
+		edge  = `cd "$(pwd)"; cp q z.txt`
+	)
+	for _, cmd := range []string{
+		`f() { for d in x y; do (cd "$d" && cp q z.txt); done; }; f`,
+		`cd "$(pwd)"; for d in x y; do cp q "$d"/z.txt; done`,
+		`f() { cd x; cd ../y; cp q z.txt; }; f`,
+		edge,
+	} {
+		if added, v := judge(cmd, nil, time.Minute); len(added) != 0 || v.Verdict != VerdictNone {
+			t.Errorf("%q: %v, %s (%s) with time to spare, want none", cmd, added, v.Verdict, v.Reason)
+		}
+		for _, limit := range []time.Duration{short, 0, -time.Second} {
+			slow := &lineDirsStarted
+			if limit <= 0 {
+				slow = nil // the work isn't started
+			}
+			if _, v := judge(cmd, slow, limit); v.Verdict != VerdictDeny || v.Reason != reasonLineTime {
+				t.Errorf("%q: %s (%s) at %v, want the refusal for time", cmd, v.Verdict, v.Reason, limit)
+			}
+		}
+	}
+	// Nothing on these is left to judge.
+	for _, cmd := range []string{"ls x", "cp q x/z.txt", "f() { ls; }; f", `f() { cp q /tmp/z.txt; }; f`, `for d in x y; do cp q "$d"/z.txt; done`} {
+		if added, v := judge(cmd, nil, 0); len(added) != 0 || v.Verdict != VerdictNone {
+			t.Errorf("%q: %v, %s (%s) with no time, want none", cmd, added, v.Verdict, v.Reason)
+		}
+	}
+	// Once every write is judged a refusal stands, though the time ends before
+	// the line is read without its function.
+	for cmd, want := range map[string]string{
+		`f() { rm -f .claude/set*; }; f`:      VerdictDeny,
+		`f() { cd docs && rm -f *.json; }; f`: VerdictNone,
+	} {
+		if _, v := judge(cmd, nil, time.Minute); v.Verdict != want {
+			t.Errorf("%q: %s (%s) with time to spare, want %s", cmd, v.Verdict, v.Reason, want)
+		}
+		if got, v := judge(cmd, &lineDirsFound, short); v.Verdict != VerdictDeny || len(got) == 0 || got[0].Reason != ReasonLineDir {
+			t.Errorf("%q: %v, %s (%s) cut off after the writes, want what was found", cmd, got, v.Verdict, v.Reason)
+		}
+	}
+	// A result that is there when the time ends counts: with nothing found it
+	// is no refusal.
+	var started sync.WaitGroup
+	const refused = `f() { rm -f .claude/set*; }; f`
+	r := shellops.Classify(refused, o)
+	lineDirsStarted, lineDirsFound = nil, func() { panic("planted") }
+	if got := LineDirWrites(refused, o, r, LineGlobWrites(r), env, time.Minute); len(got) != 1 || got[0].Reason != ReasonLineDir {
+		t.Errorf("%q: %v after a panic past the writes, want what was found", refused, got)
+	}
+	lineDirsStarted, lineDirsFound = started.Done, nil
+	r = shellops.Classify(edge, o)
+	started.Add(200)
+	defer started.Wait() // before the cleanup sets them
+	for i := range 200 {
+		added := LineDirWrites(edge, o, r, r.Writes, env, time.Duration(i+1)*5*time.Microsecond)
+		if len(added) > 1 || len(added) == 1 && added[0].Reason != ReasonLineTime {
+			t.Errorf("%v at the edge, want nothing or the refusal for time", added)
+		}
+	}
+}
+
+// When the second reading is slow, the line is refused. When it panics it adds
+// nothing and the first answer stands, a refusal and a pass alike.
 func TestLineDirWritesGivesUp(t *testing.T) {
 	env, inst := lineDirectoryFixture(t)
 	t.Cleanup(func() { lineDirsStarted = nil })
@@ -674,14 +764,14 @@ func TestLineDirWritesGivesUp(t *testing.T) {
 		if got := LineDirWrites(cmd, o, r, ws, env, time.Minute); len(got) == 0 {
 			t.Fatalf("%q: nothing found with time to spare", cmd)
 		}
-		if got := LineDirWrites(cmd, o, r, ws, env, 0); got != nil {
-			t.Errorf("%q: %v found with no time left", cmd, got)
+		if got := LineDirWrites(cmd, o, r, ws, env, 0); len(got) != 1 || got[0].Reason != ReasonLineTime {
+			t.Errorf("%q: %v with no time left, want the refusal for time", cmd, got)
 		}
 		release, ended := make(chan struct{}), make(chan struct{})
 		lineDirsStarted = func() { defer close(ended); <-release }
 		start := time.Now()
-		if got := LineDirWrites(cmd, o, r, ws, env, 20*time.Millisecond); got != nil {
-			t.Errorf("%q: %v found past the limit", cmd, got)
+		if got := LineDirWrites(cmd, o, r, ws, env, 20*time.Millisecond); len(got) != 1 || got[0].Reason != ReasonLineTime {
+			t.Errorf("%q: %v past the limit, want the refusal for time", cmd, got)
 		}
 		if took := time.Since(start); took > 5*time.Second {
 			t.Errorf("%q: gave up after %v", cmd, took)

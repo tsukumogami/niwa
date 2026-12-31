@@ -1019,9 +1019,9 @@ func gateWorktreeRepo(instance string) func(string) (string, bool) {
 // lineDirLimit is the time gate.LineDirWrites, and then
 // gate.UnknownNameWrites with what is left, may take: a fifth of the
 // watchdog's, and never more than half of what the watchdog leaves, so that a
-// slow reading leaves the decision after it time of its own. The first adds
-// nothing once it is out of time; the second then refuses a line that names a
-// protected folder and isn't plainly read-only.
+// slow reading leaves the decision after it time of its own. Out of time,
+// the first refuses a line with a write it hasn't judged; the second refuses
+// one that names a protected folder and isn't plainly read-only.
 func (g *gateContext) lineDirLimit() time.Duration {
 	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
 }

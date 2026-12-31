@@ -616,6 +616,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonLineDir
 		case op.Reason == ReasonLineBounds:
 			it.why = reasonLineBounds
+		case op.Reason == ReasonLineTime:
+			it.why = reasonLineTime
 		case op.Reason == ReasonUnknownName:
 			it.why = reasonUnknownName
 		case op.Reason == ReasonNamesUnread:

@@ -370,6 +370,11 @@ type Command struct {
 	// Dir is then where one round of the loop runs it, not a directory change
 	// of the line's own.
 	LoopItem bool
+	// ToItem is set on a cd, chdir or pushd in a loop's body whose operand is
+	// known only at run time, where the reader knows every item of the loop
+	// and every other move in the body. MovesUnread reads it, and
+	// dedupeCommands keeps it only where every copy has it.
+	ToItem bool
 	// Emits, when set, is the source text of what the command writes where
 	// a later command could read it as shell text: the words of an echo,
 	// print or printf, or the here-document and here-string bodies a cat

@@ -2245,7 +2245,9 @@ than 256 moves, 64 directories to judge from or 2,048 judgments can have each
 relative write of this kind refused; a full path on it is checked as usual.
 For a line or a pattern past those bounds the reason says there are too many
 directories or entries to check. This second reading has a short time limit;
-when it runs out, the line keeps the answer of the first reading.
+when it runs out before every such write is checked, the line is refused. That
+says nothing about the files themselves, and no role lifts it. Run the line
+again; if it's refused again, split it into several commands or write full paths.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any
@@ -2408,8 +2410,9 @@ literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
 rm "$f"; done`). An item counts the same where the variable is only part of
 the path (`for f in a b; do cp x out/$f; done` writes `out/a` and `out/b`)
 or names the directory the body works in (`for d in out; do cd "$d" && rm
-x; done`), in loops inside loops too. The gate fills in up to 256 such paths
-for a line, a loop's items times the paths its body writes through the
+x; done`), in loops inside loops too, in a function's body, and after an
+earlier `cd` known only at run time. The gate fills in up to 256
+such paths for a line, a loop's items times the paths its body writes through the
 variable, with loops inside loops multiplied. A line past that is refused, as
 the next paragraph says. An item passed to a function (`for f in a
 b; do g $f; done`) isn't filled in for the function's own writes. A loop with no `in` list writes each positional parameter

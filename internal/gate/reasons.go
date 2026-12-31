@@ -59,6 +59,9 @@ const (
 	// ReasonLineBounds marks one counted only because judging it from those
 	// directories passes one of LineDirWrites' bounds.
 	ReasonLineBounds = "line-bounds"
+	// ReasonLineTime marks a line LineDirWrites had no time to judge to the
+	// end.
+	ReasonLineTime = "line-time"
 	// ReasonUnknownName marks a gate-write whose target is in a .niwa
 	// directory, or may be a settings file of a .claude directory, with a
 	// name known only at run time (UnknownNameWrites), so its reason says to
@@ -206,6 +209,8 @@ const (
 	reasonLineDir = "gate-write: the gate can't tell which folder {path} is in, and in one it may be, it reaches a protected file; no role lifts that; if it's another file, drop the cd and write its folder in front, or in place of a . (gofmt -w \"$root\")"
 	// reasonLineBounds is for one that reached no protected path the gate read.
 	reasonLineBounds = "gate-write: the gate can't tell which folder {path} is in, and there are too many to check; no role lifts that; drop the cd and write the full path, name a smaller folder in a pattern, or split the line"
+	// reasonLineTime is for a line, with a loop or without.
+	reasonLineTime = "gate-write: refused, because the gate ran out of time checking which folders this line writes in; that says nothing about the files themselves; no role lifts that; run it again; if it's refused again, split it into several commands or write full paths"
 	// reasonUnknownName is for a name in a variable, a substitution or a
 	// program's input, which the gate can't read.
 	reasonUnknownName = "gate-write: {path} may be a file the gate protects: the part shown as $... is known only when the line runs, and no role lifts that; write each file name in full, with no variable, substitution or pattern"

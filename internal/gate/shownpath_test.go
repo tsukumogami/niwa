@@ -79,7 +79,7 @@ func TestGateWriteReasonsFitWithTheLongestPath(t *testing.T) {
 			t.Errorf("%d bytes, over %d: %s", len(got), MaxReason, got)
 		}
 	}
-	for _, why := range []string{reasonNamesUnread, reasonLoopNames, reasonLoopWork, reasonBraceWords} {
+	for _, why := range []string{reasonNamesUnread, reasonLineTime, reasonLoopNames, reasonLoopWork, reasonBraceWords} {
 		if len(why) > MaxReason || strings.Contains(why, pathMark) {
 			t.Errorf("a reason with no path: %s", why)
 		}

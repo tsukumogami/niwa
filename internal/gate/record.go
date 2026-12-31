@@ -238,7 +238,7 @@ var writeSentences = []string{
 	reasonTree, reasonTreeRepo, reasonTreeTied, reasonTreeInstance, reasonTreeMount, reasonTreeUnread,
 	reasonTreeMany, reasonTreeTime, reasonLinkUnread, reasonLinkMany, reasonSettingsUnread, reasonParallelName,
 	reasonLoopNames, reasonLoopWork, reasonBraceWords,
-	reasonLineDir, reasonLineBounds, reasonUnknownName, reasonNamesUnread, reasonGateWriteEncloses,
+	reasonLineDir, reasonLineBounds, reasonLineTime, reasonUnknownName, reasonNamesUnread, reasonGateWriteEncloses,
 	reasonGateWriteInterpreter, reasonSettingsInterpreter, reasonSecretsInterpreter, reasonServersInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
 	reasonGateWriteTilde, reasonGateWriteSpace, reasonGateWriteFullPath, reasonGlobOver,
 }

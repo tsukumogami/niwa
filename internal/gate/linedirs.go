@@ -28,7 +28,9 @@ const (
 
 // lineDirsStarted, when a test sets it, is called where LineDirWrites starts
 // its work, so the test can make that work slow or make it panic.
-var lineDirsStarted func()
+// lineDirsFound is the same for where it has judged the line's writes and
+// refused one, before it asks plainAllows.
+var lineDirsStarted, lineDirsFound func()
 
 // LineDirWrites is a second reading of a classified line, made after
 // ResolveWrites has given its answer. It returns a gate-write for each
@@ -40,26 +42,44 @@ var lineDirsStarted func()
 // as good as one without a function (plainAllows).
 //
 // The operations are only ever added to the line's others, so the verdict
-// with them is never less strict than the one without. When the work isn't
-// done within limit, or panics, nothing is added and the first answer stands.
+// with them is never less strict than the one without. When the targets aren't
+// all judged within limit, one gate-write stands for them (ReasonLineTime).
+// When they are and only plainAllows isn't done, or panics, what was found
+// stands. When the judging itself panics, nothing is added.
 func LineDirWrites(text string, opts shellops.Options, res shellops.Result, ws []shellops.WriteTarget, env PathEnv, limit time.Duration) []shellops.Operation {
-	if len(ws) == 0 || limit <= 0 {
+	if !slices.ContainsFunc(ws, openTarget) {
 		return nil
 	}
+	unjudged := []shellops.Operation{{Kind: shellops.GateWrite, Reason: ReasonLineTime}}
+	if limit <= 0 {
+		return unjudged
+	}
 	done := make(chan []shellops.Operation, 1)
+	// judged is what judgeLineDirs found, once it has judged every target.
+	var judged atomic.Pointer[[]shellops.Operation]
 	var stop atomic.Bool
 	go func() {
 		var ops []shellops.Operation
 		defer func() {
-			if recover() != nil {
-				ops = nil
-			}
+			_ = recover()
 			done <- ops
 		}()
 		if lineDirsStarted != nil {
 			lineDirsStarted()
 		}
-		if ops = judgeLineDirs(res.Commands, ws, env, &stop); len(ops) > 0 && plainAllows(text, opts, env, &stop) {
+		found := judgeLineDirs(res.Commands, ws, env, &stop)
+		if stop.Load() {
+			return
+		}
+		ops = found
+		judged.Store(&found)
+		if len(found) == 0 {
+			return
+		}
+		if lineDirsFound != nil {
+			lineDirsFound()
+		}
+		if plainAllows(text, opts, env, &stop) {
 			ops = nil
 		}
 	}()
@@ -69,10 +89,24 @@ func LineDirWrites(text string, opts shellops.Options, res shellops.Result, ws [
 	case ops := <-done:
 		return ops
 	case <-timer.C:
-		// The work ends at its next judgment; what it found is dropped.
-		stop.Store(true)
-		return nil
 	}
+	// Work that ended together with the timer counts as done.
+	select {
+	case ops := <-done:
+		return ops
+	default:
+	}
+	stop.Store(true) // the work ends at its next judgment
+	if found := judged.Load(); found != nil {
+		return *found
+	}
+	return unjudged
+}
+
+// openTarget reports whether w is a relative target whose directory the line
+// reader doesn't know, the ones judgeLineDirs judges.
+func openTarget(w shellops.WriteTarget) bool {
+	return w.Dir == "" && w.Path != "" && !filepath.IsAbs(w.Path) && !strings.Contains(w.Path, shellops.NonLiteral)
 }
 
 var (
@@ -127,7 +161,7 @@ func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathE
 		if stop.Load() {
 			return nil
 		}
-		if asked[w] || w.Dir != "" || w.Path == "" || filepath.IsAbs(w.Path) || strings.Contains(w.Path, shellops.NonLiteral) {
+		if asked[w] || !openTarget(w) {
 			continue
 		}
 		asked[w] = true
@@ -143,7 +177,7 @@ func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathE
 			if l.over || l.globOver {
 				why = ReasonLineBounds
 			}
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Shown: ShownPath(w.Path, env), Reason: why})
+			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Shown: ShownPath(strings.TrimSuffix(w.Path, "/"), env), Reason: why})
 		}
 	}
 	return out

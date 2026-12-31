@@ -53,6 +53,7 @@ func TestLoopNamesLimit(t *testing.T) {
 		{"nested past it", "for d in" + loopItems("d", 17) + "; do for f in" + loopItems("f", 16) + "; do cp a out/$d/$f; done; done", 0, true},
 		// The inner loop's names count too: a few beside the 15 times 16.
 		{"nested under it", "for d in" + loopItems("d", 15) + "; do for f in" + loopItems("f", 16) + "; do cp a out/$d/$f; done; done", 15 * 16, false},
+		{"in a folder of the body, unknown where", "f() { for f in" + loopItems("f", 150) + "; do cd a; cp b out/$f; cd ..; done; }", 150, false},
 		{"after each other", "for f in" + loopItems("f", 250) + "; do cp a out/$f; done; for g in" + loopItems("g", 7) + "; do cp a out/$g; done", 250, true},
 		{"the same loop twice", strings.Repeat("for f in"+loopItems("f", 150)+"; do cp a out/$f; done; ", 2), 150, false},
 	} {
@@ -106,6 +107,65 @@ func TestWithoutStandInsShowsNoMark(t *testing.T) {
 	}
 }
 
+// What a loop writes in a folder the walker doesn't know is named from there,
+// and nothing Classify returns holds the folder's stand-in.
+func TestLoopInUnknownFolderNames(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`(cd "$d" && cp y out)`, "a/out|b/out"},
+		{`(cd s/"$d"/u && cp y out)`, "s/a/u/out|s/b/u/out"},
+		{`(cd ../../"$d" && cp y out)`, "../../a/out|../../b/out"},
+		{`(cd ../../../../../../"$d" && cp y out)`, "../../../../../../a/out|../../../../../../b/out"},
+		{`for e in s; do (cd "$e" && cp y "$d"/out); done`, "a/out|b/out|s/a/out|s/b/out"},
+		{`for e in s; do (cd "$e" && rm -f "$d"/*.out); done`, "a/*.out|b/*.out|s/a/*.out|s/b/*.out"},
+		{`(cd "$d" && cp y "$PWD"/out)`, "./out|a/out|b/out"},
+		{`(cd s && cp y "$d"/out)`, "a/out|b/out"},
+		{`(cd "$d" && cp y "/bak$PWD"/out)`, "/bak/w/a/out|/bak/w/b/out"},
+		{`(cd "$d" && rm -f "/bak$PWD"/*.out)`, "/bak/w/a/*.out|/bak/w/b/*.out"},
+		{`for e in "$PWD"/s; do cp y "$d/$e"/out; done`, "a/./s/out|b/./s/out"},
+		{`for e in "$PWD"/s; do rm -f "$d/$e"/*.out; done`, "a/./s/*.out|b/./s/*.out"},
+		{`(cd /z/"$d" && cp y out)`, ""},
+		{`(cd /z/"$d" && rm -f *.out)`, ""},
+		{`(cd "$d" && cp y /z/out)`, "/z/out"},
+		{`(cd "$d" && env -C s rm -f *.out)`, "a/s/*.out|a/*.out|b/s/*.out|b/*.out"},
+		{`(cd "$d" && rm -f /z/*.out)`, "/z/*.out"},
+		{`(cd "$d" && rm -rf /)`, ""},
+		{`(cd "$d" && parallel cp {} s/{/} ::: ../q/*)`, ""},
+	} {
+		for _, line := range []string{
+			"f() { for d in a b; do " + c.body + "; done; }; f",
+			`cd "$X"; for d in a b; do ` + c.body + "; done",
+		} {
+			r := Classify(line, Options{Cwd: "/w"})
+			if all := fmt.Sprintf("%v", r); strings.Contains(all, "\x05") {
+				t.Errorf("%s: the stand-in is in %q", line, all)
+			}
+			var got []string
+			add := func(p, dir string) {
+				if dir == "" && strings.Contains(p, "out") && strings.Contains(p, "/") && !slices.Contains(got, p) {
+					got = append(got, p)
+				}
+			}
+			for _, w := range r.Writes {
+				if w.Path == "" {
+					t.Errorf("%s: a target has no path", line)
+				}
+				add(w.Path, w.Dir)
+			}
+			for _, x := range r.Commands {
+				for _, p := range x.Patterns {
+					add(p, x.Dir)
+				}
+			}
+			slices.Sort(got)
+			want := strings.Split(c.want, "|")
+			slices.Sort(want)
+			if strings.Join(got, "|") != strings.Join(want, "|") {
+				t.Errorf("%s: names %q, want %q", line, got, want)
+			}
+		}
+	}
+}
+
 // limitsNoted are the limits on names line is refused for.
 func limitsNoted(line string) (out []string) {
 	for _, o := range Classify(line, Options{Cwd: "/w"}).Operations {
@@ -153,7 +213,8 @@ func TestLoopItemHomeAndPWD(t *testing.T) {
 		{`cd sub; for d in "$PWD"/x; do rm -f "$d"/a; done`, "/w/sub/x/a"},
 		{`PWD=/z; for d in "$PWD"/x; do rm -f "$d"/a; done`, "/z/x/a"},
 		{`read PWD; for d in "$PWD"/x; do rm -f "$d"/a; done`, ""},
-		{`cd "$X"; for d in "$PWD"/x; do rm -f "$d"/a; done`, ""},
+		{`cd "$X"; for d in "$PWD"/x; do rm -f "$d"/a; done`, "./x/a"},
+		{`. ./env; for d in "$PWD"/x; do rm -f "$d"/a; done`, ""},
 		{`PWD=$X; for d in "$PWD"/x; do rm -f "$d"/a; done`, ""},
 	} {
 		got := ""
@@ -184,6 +245,29 @@ func TestStopEndsReading(t *testing.T) {
 	}
 }
 
+// ToItem marks the cd to an item in a loop whose items and moves are all known.
+func TestLoopItemMoves(t *testing.T) {
+	for line, want := range map[string]string{
+		`for d in a b; do cd "$d"; echo "$X"; cd ..; done`:                   "cd",
+		`for d in a b; do chdir "$d"; chdir ..; done`:                        "chdir",
+		`for d in a "$X"; do cd "$d"; cd ..; done`:                           "",
+		`for d in a b; do cd "$d"; cd "$X"; done`:                            "",
+		`for d in a; do (cd "$d"); done; for e; do pushd "$e"; done`:         "cd",
+		`for d in a; do (cd "$d"); done; pushd "$X"`:                         "cd",
+		`for d in a; do for e in b; do (cd "$d"/"$e" && cp x y); done; done`: "cd",
+	} {
+		var got []string
+		for _, x := range Classify(line, Options{Cwd: "/w"}).Commands {
+			if x.ToItem {
+				got = append(got, x.Argv[0])
+			}
+		}
+		if g := strings.Join(slices.Compact(got), " "); g != want {
+			t.Errorf("%s: items %q, want %q", line, g, want)
+		}
+	}
+}
+
 // A command the line runs itself isn't taken for one of a loop's items.
 func TestLoopItemCommand(t *testing.T) {
 	item := Command{Argv: []string{"rm", NonLiteral}, Patterns: []string{"", "*.o"}, Dir: "/w/a", LoopItem: true}
@@ -196,5 +280,12 @@ func TestLoopItemCommand(t *testing.T) {
 	}
 	if out := dedupeCommands([]Command{item, item}); len(out) != 1 || !out[0].LoopItem {
 		t.Errorf("two items = %v", out)
+	}
+	read := Command{Argv: []string{"cd", NonLiteral}, ToItem: true}
+	unread := Command{Argv: read.Argv}
+	for _, xs := range [][]Command{{read, unread}, {unread, read}} {
+		if out := dedupeCommands(xs); len(out) != 1 || !MovesUnread(out[0]) {
+			t.Errorf("dedupeCommands(%v) = %v", xs, out)
+		}
 	}
 }

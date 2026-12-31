@@ -34,9 +34,10 @@ func TestGateLineDirLimit(t *testing.T) {
 	}
 }
 
-// TestGateLineDirNoTimeLeft pins that a line is routed as it is without the
-// second reading once no time is left for it, and that the watchdog running
-// out is still a refusal.
+// TestGateLineDirNoTimeLeft pins that a line with a write only the second
+// reading judges is refused for time once none is left for it, that any other
+// is routed as it is without that reading, and that the watchdog running out is
+// still a refusal.
 func TestGateLineDirNoTimeLeft(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
@@ -45,25 +46,29 @@ func TestGateLineDirNoTimeLeft(t *testing.T) {
 	watchdog := gateWatchdog
 	gateWatchdog = time.Hour
 	t.Cleanup(func() { gateWatchdog = watchdog })
-	// writes counts the gate-writes a line is routed with after spent.
-	writes := func(cmd string, spent time.Duration) (all, second int) {
+	// writes counts the gate-writes a line is routed with after spent: all, the
+	// second reading's, and those for want of time.
+	writes := func(cmd string, spent time.Duration) (all, second, timed int) {
 		g := newGateContext(inst, showSessionA)
 		g.started = time.Now().Add(-spent)
 		for _, op := range g.route("Bash", map[string]any{"command": cmd}, inst).in.Operations {
 			if op.Kind == "gate-write" {
 				all++
-				if op.Reason == gate.ReasonLineDir {
+				switch op.Reason {
+				case gate.ReasonLineDir:
 					second++
+				case gate.ReasonLineTime:
+					timed++
 				}
 			}
 		}
-		return all, second
+		return all, second, timed
 	}
-	if _, second := writes(missed, 0); second == 0 {
-		t.Errorf("%s: no write found with time to spare", missed)
+	if _, second, timed := writes(missed, 0); second == 0 || timed != 0 {
+		t.Errorf("%s: %d writes found, %d for time, with time to spare; want some, none for time", missed, second, timed)
 	}
-	if _, second := writes(missed, 2*time.Hour); second != 0 {
-		t.Errorf("%s: %d writes found with no time left", missed, second)
+	if _, second, timed := writes(missed, 2*time.Hour); second != 0 || timed != 1 {
+		t.Errorf("%s: %d writes found, %d for time, with no time left; want none, 1 for time", missed, second, timed)
 	}
 	// The line names a protected folder; one that doesn't isn't refused.
 	const reads, elsewhere = `make test && cat .niwa/a`, `make test && cat out/a`
@@ -72,15 +77,15 @@ func TestGateLineDirNoTimeLeft(t *testing.T) {
 		if spent > 0 {
 			want = 1
 		}
-		if all, _ := writes(reads, spent); all != want {
+		if all, _, _ := writes(reads, spent); all != want {
 			t.Errorf("%s: %d writes after %v, want %d", reads, all, spent, want)
 		}
-		if all, _ := writes(elsewhere, spent); all != 0 {
+		if all, _, _ := writes(elsewhere, spent); all != 0 {
 			t.Errorf("%s: %d writes after %v, want none", elsewhere, all, spent)
 		}
 	}
-	if all, second := writes(refused, 2*time.Hour); all == 0 || second != 0 {
-		t.Errorf("%s: %d writes, %d from the second reading, with no time left; want the first answer's alone", refused, all, second)
+	if all, second, timed := writes(refused, 2*time.Hour); all-timed == 0 || second != 0 {
+		t.Errorf("%s: %d writes, %d from the second reading, %d for time, with no time left; want the first answer's", refused, all, second, timed)
 	}
 
 	gateWatchdog = 100 * time.Millisecond
