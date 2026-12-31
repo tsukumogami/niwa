@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Every form of niwa sessions is a plain read, what runs before it included:
@@ -173,6 +174,76 @@ func TestSessionsLeavesAWorkspaceLeftMidRefreshAsItIs(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+// The refusal for a workspace left mid-refresh lasts until something else ends
+// it, so its text says what does: niwa list at the root puts the configuration
+// back when .niwa is missing, and names the two folders for a person when it is
+// there without its workspace.toml. The listing still answers in both states.
+func TestSessionsRefusesUntilTheRefreshIsEnded(t *testing.T) {
+	const missing, halfMade = "no configuration folder", "a configuration folder with a state file only"
+	for name, set := range map[string]func(t *testing.T, root string){
+		missing: func(t *testing.T, root string) {
+			configDir := filepath.Join(root, config.ConfigDir)
+			if err := os.Rename(configDir, configDir+config.PrevSuffix); err != nil {
+				t.Fatal(err)
+			}
+		},
+		halfMade: setConfigAside,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := plainReadHost(t)
+			watchOneSession(t, h)
+			root := workspace.CanonicalPath(h.root)
+			set(t, root)
+			wayOut := ".niwa is missing and .niwa.prev holds the configuration. If a second try says the same, run niwa list at " + root + ", which puts it back"
+			if name == halfMade {
+				wayOut = ".niwa has no workspace.toml, and .niwa.prev is beside it. Run niwa list at " + root + ", which names both folders for a person to compare; niwa moves neither"
+			}
+			refuses := func(says string, args ...string) {
+				t.Helper()
+				run := runNiwaCommand(t, h.home, root, "", args...)
+				doc := decodeRefusal(t, []byte(run.stdout))
+				if run.code != 1 || doc.Reason != clidoc.ReasonMidRefresh || !strings.Contains(doc.Detail, says) {
+					t.Errorf("niwa %s: exit %d, reason %q, detail %q\nwant 1, %q and %q", strings.Join(args, " "), run.code, doc.Reason, doc.Detail, clidoc.ReasonMidRefresh, says)
+				}
+			}
+			held := "the workspace at " + root + ", which holds this folder, was left partway through a configuration refresh: " + wayOut
+			target := []string{"sessions", modeTestSession, "--json"}
+			for range 3 {
+				refuses(held, target...)
+			}
+			refuses(held, "sessions", modeTestSession, "--last-message", "--json")
+			refuses(root+" was left partway through a configuration refresh: "+wayOut, "workspace", "check", root, "--json")
+
+			run := runNiwaCommand(t, h.home, root, "", "sessions", "--json")
+			var listing struct {
+				Workspaces []struct {
+					State string `json:"state"`
+				} `json:"workspaces"`
+			}
+			if err := json.Unmarshal([]byte(run.stdout), &listing); err != nil {
+				t.Fatalf("niwa sessions --json: exit %d, stdout %q: %v", run.code, run.stdout, err)
+			}
+			if run.code != 0 || len(listing.Workspaces) != 1 || listing.Workspaces[0].State != clidoc.RowMidRefresh {
+				t.Errorf("niwa sessions --json: exit %d, workspaces %+v; want 0 and one in state %s", run.code, listing.Workspaces, clidoc.RowMidRefresh)
+			}
+
+			list := runNiwaCommand(t, h.home, root, "", "list")
+			if name == missing {
+				if after := runNiwaCommand(t, h.home, root, "", target...); list.code != 0 || after.code != 0 {
+					t.Errorf("niwa list exits %d and the next read %d, want 0 and 0\nstderr: %s%s", list.code, after.code, list.stderr, after.stderr)
+				}
+				return
+			}
+			configDir := filepath.Join(root, config.ConfigDir)
+			if list.code == 0 || !strings.Contains(list.stderr, configDir+" has no workspace.toml, and "+configDir+config.PrevSuffix+" is beside it") {
+				t.Errorf("niwa list: exit %d, stderr %q; want a failure naming both folders", list.code, list.stderr)
+			}
+			assertStillAside(t, root)
+			refuses(held, target...)
 		})
 	}
 }

@@ -349,8 +349,9 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	switch sessionlist.ProbeWorkspaceRoot(abs) {
 	case clidoc.RowOK:
 	case clidoc.RowMidRefresh:
-		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh,
-			"%s was left partway through a configuration refresh: it holds %s%s but no %s/%s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir, config.ConfigFile)
+		if left := leftMidRefresh(abs); left != "" {
+			return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh, "%s %s", folder, left)
+		}
 	case clidoc.RowRootUnreadable:
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
 	default:
@@ -444,9 +445,9 @@ func refuseNotARoot(folder, abs string) error {
 // and returns "" when there is none. It only stats. Where Discover would
 // restore a configuration an interrupted refresh left in .niwa.prev, under the
 // snapshot lock, this refuses mid-refresh instead, so nothing is renamed or
-// locked. A refresh still running can give that refusal too, for the moment
-// between its two renames. workspace.ClassifyCwd isn't used because it calls
-// config.Discover.
+// locked, and names the command that ends that state. A refresh still running
+// can give that refusal too, for the moment between its two renames.
+// workspace.ClassifyCwd isn't used because it calls config.Discover.
 //
 // A stat that fails counts as nothing there, as it does in Discover. Inside
 // an instance it passes over every directory within it, as Discover does, so
@@ -468,8 +469,12 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 			return "", err
 		}
 		if prev, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile)); prev {
+			left := leftMidRefresh(dir)
+			if left == "" {
+				return dir, nil
+			}
 			return "", enginebase.Refuse(clidoc.ReasonMidRefresh,
-				"the workspace at %s, which holds this folder, was left partway through a configuration refresh", dir)
+				"the workspace at %s, which holds this folder, %s", dir, left)
 		}
 		// A refresh may have finished between the two looks, so .niwa is
 		// looked for again.
@@ -482,6 +487,26 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 		}
 		dir = parent
 	}
+}
+
+// leftMidRefresh says how a refresh left the workspace at root, whose
+// configuration was found in .niwa.prev and not in .niwa, and which command ends
+// that: niwa list puts a missing .niwa back, and names the two folders for a
+// person when .niwa is there without its workspace.toml. It is "" when .niwa has
+// its workspace.toml by now, since a refresh finished meanwhile. root is an
+// absolute path, for a reader who may be anywhere.
+func leftMidRefresh(root string) string {
+	const was = "was left partway through a configuration refresh: "
+	configDir := filepath.Join(root, config.ConfigDir)
+	if _, err := os.Lstat(configDir); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf(was+"%[1]s is missing and %[1]s%[2]s holds the configuration. If a second try says the same, run niwa list at %[3]s, which puts it back",
+			config.ConfigDir, config.PrevSuffix, root)
+	}
+	if present, _ := sessionlist.ProbeConfigFile(filepath.Join(configDir, config.ConfigFile)); present {
+		return ""
+	}
+	return fmt.Sprintf(was+"%[1]s has no %[2]s, and %[1]s%[3]s is beside it. Run niwa list at %[4]s, which names both folders for a person to compare; niwa moves neither",
+		config.ConfigDir, config.ConfigFile, config.PrevSuffix, root)
 }
 
 // printWorkspaceCheck prints a successful check for a person.

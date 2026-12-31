@@ -190,12 +190,17 @@ pass `--workspace`. Finding the workspace from the working directory works
 the way other niwa commands find it, so a workspace left mid-refresh has its
 configuration restored first, with a line on standard error saying so. `niwa
 sessions` only looks: it leaves such a workspace as it is and refuses with
-`mid-refresh`. A refresh that is still running can give `mid-refresh` for a
-moment, so a program can try once more. After an interrupted one there are two
-cases. With `.niwa` missing, a command such as `niwa list` run from the same
-folder puts the configuration back. With a `.niwa` that has no `workspace.toml`
-beside `.niwa.prev`, niwa moves neither, and `niwa list` run at the workspace
-root names the two folders for a person to compare.
+`mid-refresh`, because which session is meant, the staged reviews and the
+workspace's mode command are read from the folder a refresh replaces.
+
+A refresh that is still running can give `mid-refresh` for a moment, so a
+program can try once more. After an interrupted one, trying again doesn't help:
+the refusal lasts until another command, such as `niwa list`, or a person ends
+it. Its `detail` gives the workspace root's path and says which of two cases it
+is. With `.niwa` missing, `niwa list` run at the workspace root puts the
+configuration back. With a `.niwa` that has no `workspace.toml` beside
+`.niwa.prev`, niwa moves neither: `niwa list` run there names the two folders,
+and a person has to compare them and settle which one to keep.
 
 ## Versioning
 

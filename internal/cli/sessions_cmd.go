@@ -114,7 +114,9 @@ target names a session in the workspace --workspace names, or the working
 directory's, the way niwa stop takes one. A workspace left partway through a
 configuration refresh isn't restored: the working directory's is refused with
 mid-refresh. A refresh that is still running can give mid-refresh for a moment,
-so a program can try once more. Only a session niwa dispatch started or a review
+so a program can try once more. If mid-refresh stays, run niwa list at the
+workspace root: it puts the configuration back, or names the two folders a
+person has to compare first. Only a session niwa dispatch started or a review
 niwa watch staged has facts; any other is refused with not-dispatched.
 
 A target can be a staged review's handle, its session id or its short id,
