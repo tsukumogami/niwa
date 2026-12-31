@@ -1196,7 +1196,7 @@ session or instance that a program hosting Claude Code holds.
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it (a permission prompt that follows another is a dialog of its own, and one niwa can't tell from the last starts the time again), or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
-| `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
+| `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off and the workspace configures no command the watcher would ask first; where it configures one, the line is `leave` with `mode-not-asked` instead |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act, so the act's outcome is lost, and no wake is owed for it: the session was running again, or stopped after a turn that began since and ended by itself, or nothing shows that the act stopped it, which leaves a mark; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
 | `stopped-on-purpose` | `leave` | somebody stopped the session with `niwa stop`, and nobody has taken it up again since with a turn typed in it, an answer to a permission prompt, `niwa retask` or `niwa resume`; it is neither stopped nor woken, and a wake it was owed is dropped |
@@ -1524,7 +1524,9 @@ A marker written before `armed_by` existed, or by a niwa older than 0.55.0,
 which recorded no `attribution` in it, reads as unarmed. So a host armed
 before the upgrade to 0.55.0 or later stops acting until a person runs `niwa
 observe arm` again; the pass says so once in the observer's log, and until
-then every decision that would act reads `would-act`. Nothing is carried
+then every decision that would act reads `would-act`, or `leave` with
+`mode-not-asked` where the workspace configures a command the watcher would
+ask first (see [Workspace answers](#workspace-answers)). Nothing is carried
 over from the old marker: the new `arm` checks the record and asks for the
 code as any arm does.
 
