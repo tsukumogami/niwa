@@ -18,9 +18,12 @@ import (
 
 // The turns niwa retask sent to a session, with who asked for each and the
 // digest of its text. The session state's ledger says when a prompt went out;
-// this file lets a removal pass tell the turn it became from a person's. It
-// sits beside the state file and isn't part of it, so the state's schema stays
-// as it is and a niwa that doesn't know the file reads what it always did.
+// this file lets a removal pass tell the turn it became from a person's, and
+// tells any other program who sent it. It sits beside the state file and isn't
+// part of it, so the state's schema stays as it is and a niwa that doesn't know
+// the file reads what it always did. It is a published format, defined in
+// formats/retask-turns: a new member, or a new meaning for one, takes a new
+// version.
 //
 // Losing it costs nothing but time: a turn with no record holds its session as
 // a person's may.
@@ -35,8 +38,13 @@ type RetaskTurn struct {
 	TextSHA256 string `json:"text_sha256"`
 }
 
-// retaskTurns is the file.
-type retaskTurns struct {
+// RetaskTurnsSchema is the version the file states. A niwa from before it was
+// published wrote no schema member, and such a file reads as this version.
+const RetaskTurnsSchema = "niwa.retask-turns/v1"
+
+// RetaskTurns is the file.
+type RetaskTurns struct {
+	Schema    string       `json:"schema"`
 	SessionID string       `json:"session_id"`
 	Turns     []RetaskTurn `json:"turns"`
 }
@@ -87,7 +95,7 @@ func RecordRetaskTurn(ctx context.Context, root, sessionID string, turn RetaskTu
 	if drop := len(turns) - MaxRetaskTurns; drop > 0 {
 		turns = turns[drop:]
 	}
-	data, err := json.MarshalIndent(retaskTurns{SessionID: sessionID, Turns: turns}, "", "  ")
+	data, err := json.MarshalIndent(RetaskTurns{Schema: RetaskTurnsSchema, SessionID: sessionID, Turns: turns}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding the retask turns: %w", err)
 	}
@@ -140,9 +148,12 @@ func ReadRetaskTurns(root, sessionID string) ([]RetaskTurn, error) {
 	if len(data) > MaxRetaskTurnsBytes {
 		return nil, fmt.Errorf("the retask turns are larger than %d bytes", MaxRetaskTurnsBytes)
 	}
-	var file retaskTurns
+	var file RetaskTurns
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, errors.New("the retask turns do not parse")
+	}
+	if file.Schema != "" && file.Schema != RetaskTurnsSchema {
+		return nil, errors.New("the retask turns are of a version this niwa doesn't know")
 	}
 	if file.SessionID != sessionID {
 		return nil, errors.New("the retask turns name another session")

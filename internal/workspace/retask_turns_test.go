@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -188,4 +189,95 @@ func TestRetaskTurnsGoWithTheState(t *testing.T) {
 		}
 		gone(t, root)
 	})
+}
+
+// A file niwa writes states its version. One from before it did, which has no
+// schema member, reads the same, and the next record gives it one.
+func TestRetaskTurnsStateTheirVersion(t *testing.T) {
+	root := t.TempDir()
+	path := recordedTurns(t, root, retaskTurn(retaskAt))
+	stated := func() any {
+		t.Helper()
+		doc := turnsDocument(t, path)
+		return doc["schema"]
+	}
+	if got := stated(); got != "niwa.retask-turns/v1" {
+		t.Errorf("the file states %v, want niwa.retask-turns/v1", got)
+	}
+
+	doc := turnsDocument(t, path)
+	delete(doc, "schema")
+	putTurnsDocument(t, path, doc)
+	if got, err := ReadRetaskTurns(root, stateSID); err != nil || len(got) != 1 || got[0] != retaskTurn(retaskAt) {
+		t.Errorf("without a schema member: %+v, %v; want the turn it holds", got, err)
+	}
+	recordedTurns(t, root, retaskTurn(retaskAt.Add(time.Hour)))
+	if got, err := ReadRetaskTurns(root, stateSID); err != nil || len(got) != 2 {
+		t.Errorf("after the next record: %+v, %v; want both turns", got, err)
+	}
+	if got := stated(); got != "niwa.retask-turns/v1" {
+		t.Errorf("after the next record the file states %v, want niwa.retask-turns/v1", got)
+	}
+}
+
+// A file of a version niwa doesn't know isn't read, and the next record
+// replaces it.
+func TestRetaskTurnsOfAnUnknownVersion(t *testing.T) {
+	root := t.TempDir()
+	path := recordedTurns(t, root, retaskTurn(retaskAt))
+	doc := turnsDocument(t, path)
+	doc["schema"] = "niwa.retask-turns/v2"
+	putTurnsDocument(t, path, doc)
+	if got, err := ReadRetaskTurns(root, stateSID); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("read %+v, %v; want an error that says a file is there", got, err)
+	}
+	next := retaskTurn(retaskAt.Add(time.Hour))
+	recordedTurns(t, root, next)
+	if got, err := ReadRetaskTurns(root, stateSID); err != nil || len(got) != 1 || got[0] != next {
+		t.Errorf("after the next record: %+v, %v; want that one alone", got, err)
+	}
+}
+
+// A niwa from before the schema member decodes the file into this type with
+// json.Unmarshal, and still finds what it did.
+func TestAnOlderNiwaReadsTheRetaskTurns(t *testing.T) {
+	path := recordedTurns(t, t.TempDir(), retaskTurn(retaskAt))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older struct {
+		SessionID string       `json:"session_id"`
+		Turns     []RetaskTurn `json:"turns"`
+	}
+	if err := json.Unmarshal(data, &older); err != nil {
+		t.Fatal(err)
+	}
+	if older.SessionID != stateSID || len(older.Turns) != 1 || older.Turns[0] != retaskTurn(retaskAt) {
+		t.Errorf("an older niwa reads %+v, want the session and its turn", older)
+	}
+}
+
+func turnsDocument(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func putTurnsDocument(t *testing.T, path string, doc map[string]any) {
+	t.Helper()
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

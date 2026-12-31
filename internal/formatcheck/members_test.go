@@ -15,6 +15,7 @@ import (
 // written is the type niwa's writer encodes for each format.
 var written = map[string]reflect.Type{
 	lineageEntry:   reflect.TypeFor[lineage.Entry](),
+	retaskTurns:    reflect.TypeFor[workspace.RetaskTurns](),
 	sessionMapping: reflect.TypeFor[workspace.SessionMapping](),
 	sessionState:   reflect.TypeFor[workspace.SessionState](),
 }
@@ -41,13 +42,9 @@ func TestEveryMemberNiwaCanWriteIsDefined(t *testing.T) {
 			t.Errorf("%s, the newest version niwa writes: niwa's type has the members %q that neither it nor an earlier written version defines, want %q: define a member in a version niwa writes, take it out of the type, or list it in unwritten when niwa writes it in no file", last, got, unwritten[format])
 		}
 
-		outer, inner, _ := strings.Cut(closed[format], ".")
 		for _, d := range definitions {
-			if inner != "" {
-				delete(d.Properties[outer].Properties, inner)
-			} else {
-				delete(d.Properties, outer)
-			}
+			in, m := owner(d, closed[format])
+			delete(in.Properties, m)
 		}
 		if got := undefined(written[format], definitions, ""); !slices.Contains(got, closed[format]) {
 			t.Errorf("%s: with the member %s taken from the definitions, they lack only %q", format, closed[format], got)

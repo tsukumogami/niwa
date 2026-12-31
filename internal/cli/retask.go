@@ -1582,7 +1582,28 @@ func (r *retaskRun) recordWake() (retaskResult, error) {
 
 // retaskPlace places the caller of a niwa retask. A variable so a test can say
 // who it is.
-var retaskPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+var retaskPlace = retaskSender
+
+// retaskSender is who a retask's record says sent the message. It judges the
+// caller with callerplace.WhoseAct, as a dispatch does, so a person's program
+// without a terminal is the person. The record differs in two ways: a caller
+// niwa couldn't read completely is unknown, never a person, and an agent
+// session with no caller key is named by its Claude Code session record.
+func retaskSender(root string) attribution.Attribution {
+	placed := callerplace.PlaceWithSessionRecord(root)
+	if placed.Identified() {
+		return placed
+	}
+	caller := findCaller(root)
+	act := callerplace.WhoseAct(caller)
+	switch {
+	case act.Kind == attribution.Agent && placed.Kind == attribution.Agent:
+		return placed // its evidence can say why the session isn't named
+	case act.Kind == attribution.Person && caller.Unread != "":
+		act.Kind = attribution.Unknown
+	}
+	return act
+}
 
 // recordTurn keeps who asked for the wake recordWake entered and the digest of
 // prompt, the text the session is about to be sent, so a removal pass can tell

@@ -3,6 +3,8 @@ package formatcheck
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ const (
 	sessionState   = "session-state"
 	sessionMapping = "session-mapping"
 	lineageEntry   = "lineage-entry"
+	retaskTurns    = "retask-turns"
 )
 
 // scenario has niwa's writer leave one file in w, whose path it returns. No
@@ -36,7 +39,7 @@ func produce(t *testing.T, w *fixturews.Workspace, table []scenario) []file {
 	t.Helper()
 	var files []file
 	for _, s := range table {
-		for _, path := range []string{fixturews.MappingPath(w.Stopped), fixturews.LineagePath(w.Stopped), fixturews.SessionStatePath(w.Stopped)} {
+		for _, path := range []string{fixturews.MappingPath(w.Stopped), fixturews.LineagePath(w.Stopped), fixturews.SessionStatePath(w.Stopped), turnsPath(t, w.Stopped)} {
 			if err := os.RemoveAll(path); err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +57,7 @@ func produce(t *testing.T, w *fixturews.Workspace, table []scenario) []file {
 // definition's next version has it. It has no list of its other closed sets:
 // a value added to one of those needs a scenario of its own.
 func scenarios() []scenario {
-	return append(append(mappings(), entries()...), states()...)
+	return slices.Concat(mappings(), entries(), states(), turns())
 }
 
 func mappings() []scenario {
@@ -218,30 +221,63 @@ func states() []scenario {
 	}
 }
 
+// turns are the files niwa retask leaves, with each kind of caller.
+func turns() []scenario {
+	sentBy := func(name string, by ...attribution.Attribution) scenario {
+		return scenario{retaskTurns, name, func(t *testing.T, w *fixturews.Workspace) string {
+			s := w.Stopped
+			for i, by := range by {
+				turn := workspace.RetaskTurn{At: fixturews.Created.Add(time.Duration(i) * time.Minute), By: by, TextSHA256: strings.Repeat("ab", 32)}
+				must(t, workspace.RecordRetaskTurn(t.Context(), s.Root, s.ID, turn))
+			}
+			return turnsPath(t, s)
+		}}
+	}
+	return []scenario{
+		sentBy("from a person", attribution.Attribution{Kind: attribution.Person, Evidence: "a controlling terminal"}),
+		sentBy("from an agent session, then one niwa couldn't name",
+			attribution.Attribution{Kind: attribution.Agent, Session: "0a0a0a0a-1111-4111-8111-0a0a0a0a0a0a", Evidence: "a caller key"},
+			attribution.Attribution{Kind: attribution.Agent, Evidence: "an agent variable"}),
+		sentBy("from a caller niwa couldn't read", attribution.Attribution{Kind: attribution.Unknown, Evidence: "a process it couldn't read"}),
+	}
+}
+
+func turnsPath(t *testing.T, s fixturews.Session) string {
+	t.Helper()
+	path, err := workspace.RetaskTurnsPath(s.Root, s.ID)
+	must(t, err)
+	return path
+}
+
 // readers are the readers niwa's commands use. Each finds a file by the id in
 // it, so the file is put where that id says before it is read.
 func readers(w *fixturews.Workspace) map[string]reader {
 	root := w.Root
-	in := func(dir, id string, read func(id string) (any, error)) reader {
+	in := func(dir, id, suffix string, read func(id string) (any, error)) reader {
 		return func(t *testing.T, data []byte) (any, error) {
 			t.Helper()
 			named, _ := decode(t, data).(map[string]any)[id].(string)
-			path := filepath.Join(dir, named+".json")
+			path := filepath.Join(dir, named+suffix)
 			must(t, os.RemoveAll(path))
 			must(t, os.WriteFile(path, data, 0o600))
 			return read(named)
 		}
 	}
 	return map[string]reader{
-		sessionMapping: in(workspace.SessionsDir(root), "session_id", func(id string) (any, error) {
+		sessionMapping: in(workspace.SessionsDir(root), "session_id", ".json", func(id string) (any, error) {
 			return workspace.ReadSessionMapping(root, id)
 		}),
-		lineageEntry: in(workspace.LineageDir(root), "dispatch_id", func(id string) (any, error) {
+		lineageEntry: in(workspace.LineageDir(root), "dispatch_id", ".json", func(id string) (any, error) {
 			e, _, err := workspace.ReadLineageEntry(root, id)
 			return e.Parsed.Entry, err
 		}),
-		sessionState: in(workspace.SessionStateDir(root), "session_id", func(id string) (any, error) {
+		sessionState: in(workspace.SessionStateDir(root), "session_id", ".json", func(id string) (any, error) {
 			return workspace.ReadSessionState(root, id)
+		}),
+		// The reader gives the turns alone, of a file it took for this version.
+		retaskTurns: in(workspace.SessionStateDir(root), "session_id", ".retask-turns", func(id string) (any, error) {
+			turns, err := workspace.ReadRetaskTurns(root, id)
+			return workspace.RetaskTurns{Schema: workspace.RetaskTurnsSchema, SessionID: id, Turns: turns}, err
 		}),
 	}
 }

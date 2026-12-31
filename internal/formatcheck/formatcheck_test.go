@@ -193,7 +193,7 @@ func later(e *formatdef.Entry) string {
 	return regexp.MustCompile(`[0-9]+$`).ReplaceAllString(states, fmt.Sprint(e.Version+1))
 }
 
-var formats = []string{lineageEntry, sessionMapping, sessionState}
+var formats = []string{lineageEntry, retaskTurns, sessionMapping, sessionState}
 
 // produced is a fixture workspace and the files niwa's writers produce in it.
 func produced(t *testing.T) (*fixturews.Workspace, []file) {
@@ -225,12 +225,13 @@ func TestWhatNoFileHoldsFails(t *testing.T) {
 
 // closed is a member of each format whose values are a closed set. These tests
 // need it in every version niwa writes. That is a limit of theirs, not a rule
-// for the formats: when a version drops the member, name another here.
-var closed = map[string]string{lineageEntry: "principal.trust", sessionMapping: "dispatch_mode", sessionState: "mode.set_by"}
+// for the formats: when a version drops the member, name another here. A
+// member of an array's items is named as in turns[].by.
+var closed = map[string]string{lineageEntry: "principal.trust", retaskTurns: "turns[].by.kind", sessionMapping: "dispatch_mode", sessionState: "mode.set_by"}
 
 // required is a member of each format that every file of every version holds.
 // It is a limit of these tests in the same way.
-var required = map[string]string{lineageEntry: "instance", sessionMapping: "instance_name", sessionState: "session_id"}
+var required = map[string]string{lineageEntry: "instance", retaskTurns: "session_id", sessionMapping: "instance_name", sessionState: "session_id"}
 
 // defined is the member at path in e's definition. The path is from table,
 // closed or required, which has one for all versions of a format.
@@ -240,13 +241,27 @@ func defined(t *testing.T, e *formatdef.Entry, path, table string) *formatdef.De
 	if table == "required" {
 		needs = "that every file of every version holds"
 	}
-	d := e.Definition
-	for _, m := range strings.Split(path, ".") {
-		if d = d.Properties[m]; d == nil {
-			t.Fatalf("%s: its definition has no member %s, which these tests change. That is a limit of the tests, not of the format: in the table %s in formatcheck_test.go, name another member of %s %s", name(e), path, table, e.Format, needs)
+	in, m := owner(e.Definition, path)
+	if in == nil || in.Properties[m] == nil {
+		t.Fatalf("%s: its definition has no member %s, which these tests change. That is a limit of the tests, not of the format: in the table %s in formatcheck_test.go, name another member of %s %s", name(e), path, table, e.Format, needs)
+	}
+	return in.Properties[m]
+}
+
+// owner is the definition of the object the member at path is in, nil when d
+// has none, and the member's name.
+func owner(d *formatdef.Definition, path string) (*formatdef.Definition, string) {
+	names := strings.Split(path, ".")
+	for _, m := range names[:len(names)-1] {
+		if d == nil {
+			break
+		}
+		m, array := strings.CutSuffix(m, "[]")
+		if d = d.Properties[m]; array && d != nil {
+			d = d.Items
 		}
 	}
-	return d
+	return d, names[len(names)-1]
 }
 
 func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
@@ -255,7 +270,8 @@ func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 		member := required[e.Format]
 		defined(t, e, member, "required")
 		defined(t, e, closed[e.Format], "closed")
-		object, inner, nested := strings.Cut(closed[e.Format], ".")
+		// The error names the item of an array, and the files' first is changed.
+		value := strings.ReplaceAll(closed[e.Format], "[]", "[0]")
 		type alteration struct {
 			alter func(doc map[string]any)
 			want  string
@@ -265,19 +281,19 @@ func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 			"an added member":              {func(doc map[string]any) { doc["added"] = "x" }, "added"},
 			"a missing member":             {func(doc map[string]any) { delete(doc, member) }, member},
 			"a changed type":               {func(doc map[string]any) { doc[member] = 1 }, member},
-			"a value outside a closed set": {func(doc map[string]any) { set(doc, object, inner, "outside") }, closed[e.Format]},
+			"a value outside a closed set": {func(doc map[string]any) { in, m := holder(doc, closed[e.Format]); in[m] = "outside" }, value},
 		}
-		if nested {
-			changes["a missing nested member"] = alteration{func(doc map[string]any) { delete(asObject(doc[object]), inner) }, closed[e.Format]}
+		if strings.Contains(value, ".") {
+			changes["a missing nested member"] = alteration{func(doc map[string]any) { in, m := holder(doc, closed[e.Format]); delete(in, m) }, value}
 		}
 		for change, c := range changes {
 			b := newBench(t, w, files)
 			// The altered file has to hold the closed member.
 			i := slices.IndexFunc(b.files, func(f file) bool {
-				return f.format == e.Format && name(b.entry(t, f)) == name(e) && holds(decode(t, f.data), object)
+				return f.format == e.Format && name(b.entry(t, f)) == name(e) && holds(decode(t, f.data), closed[e.Format])
 			})
 			if i < 0 {
-				t.Fatalf("niwa's writers produced no file of %s that holds the member %s", name(e), object)
+				t.Fatalf("niwa's writers produced no file of %s that holds the member %s", name(e), closed[e.Format])
 			}
 			b.files[i] = altered(t, b.files[i], c.alter)
 			b.fails(t, change, "an incompatible change to a published version: "+name(e)+": the member "+c.want+" ")
@@ -285,15 +301,26 @@ func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 	}
 }
 
-func holds(doc any, member string) bool { _, ok := asObject(doc)[member]; return ok }
+func holds(doc any, path string) bool { in, m := holder(doc, path); _, ok := in[m]; return ok }
 
-// set gives the member of doc, or inner within it, the value v.
-func set(doc map[string]any, member, inner string, v any) {
-	if inner == "" {
-		doc[member] = v
-		return
+// holder is the object in doc the member at path is in, the first item of an
+// array on the way, and the member's name. It is nil when doc has none.
+func holder(doc any, path string) (map[string]any, string) {
+	names := strings.Split(path, ".")
+	in := asObject(doc)
+	for _, m := range names[:len(names)-1] {
+		m, array := strings.CutSuffix(m, "[]")
+		next := in[m]
+		if array {
+			items := asArray(next)
+			if len(items) == 0 {
+				return nil, names[len(names)-1]
+			}
+			next = items[0]
+		}
+		in = asObject(next)
 	}
-	doc[member].(map[string]any)[inner] = v
+	return in, names[len(names)-1]
 }
 
 func TestAnUnpublishedVersionFails(t *testing.T) {
