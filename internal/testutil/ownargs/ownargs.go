@@ -27,6 +27,9 @@ const limit = 30 * time.Second
 // Wait returns once the process cmd started shows cmd's own command line, and
 // fails the test when it doesn't within 30 seconds. Elsewhere than on Linux it
 // returns at once: only Linux has been seen to need the wait.
+//
+// cmd has to run a program itself. A script shows its interpreter's command
+// line, which is never cmd's, so the wait for one runs into the limit.
 func Wait(t testing.TB, cmd *exec.Cmd) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
