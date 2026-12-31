@@ -2938,11 +2938,11 @@ has no `schema` member and reads as version 1. Its turns follow the older niwa's
 rules, so don't take `person` in such a file for a person. When niwa adds a turn
 to it, it writes the older `person` turns as `unknown` and states the version, so
 in a file with `schema`, `person` always means what it says above. In both kinds
-of file, an older `unknown` can also be a person's program with no terminal, and
-an older `agent` a caller whose agent variable was set but empty. An older niwa
-ignores the `schema` member, and leaves it out when it next writes the file. niwa
-doesn't read a file that states a version it doesn't know, and the next retask
-replaces it.
+of file, an older `unknown` can also be a person's program with no terminal, or
+an agent session niwa now recognises, and an older `agent` a caller whose agent
+variable was set but empty. An older niwa ignores the `schema` member, and leaves
+it out when it next writes the file. niwa doesn't read a file that states a
+version it doesn't know, and the next retask replaces it.
 
 **Writing.** Only niwa writes the file, by temp file and rename, so a reader
 takes no lock and never sees part of it. It is removed with the session-state

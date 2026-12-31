@@ -28,6 +28,15 @@ var (
 // /dev/tty opens.
 func Terminal() bool { return terminal() }
 
+// StubTerminal makes Terminal, and Place with it, answer has until the returned
+// function restores the real reading. A test binary has no terminal of its own
+// to count on.
+func StubTerminal(has bool) (restore func()) {
+	prev := terminal
+	terminal = func() bool { return has }
+	return func() { terminal = prev }
+}
+
 // Place composes the caller key, the ancestor walk and the terminal check
 // into an attribution for niwa's caller.
 //
@@ -45,7 +54,9 @@ func Terminal() bool { return terminal() }
 //
 // niwa dispatch, niwa authority change, niwa watch --once and niwa watch
 // discard ask Find and WhoseAct instead, whose default is the person. niwa stop
-// and niwa cleanup ask them about a caller Place leaves unknown.
+// and niwa cleanup ask them about a caller Place leaves unknown. niwa retask
+// asks them for its sender, and records unknown for a caller niwa couldn't read
+// completely.
 func Place(root string) attribution.Attribution {
 	if a, ok := agentVariable(sessionOfKey(root), lookupEnv); ok {
 		return a

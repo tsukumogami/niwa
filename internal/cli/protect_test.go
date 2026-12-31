@@ -382,6 +382,43 @@ func TestUnprotect_PlacesItsCaller(t *testing.T) {
 	}
 }
 
+// A caller above whom a process ended while niwa read it can't be placed: its
+// entry has an unknown owner, and it takes no entry off. A person niwa read
+// completely takes that one off.
+func TestUnprotect_AnEntryWithAnUnknownOwner(t *testing.T) {
+	_, root := protectFixture(t)
+	withoutAgentVariables(t)
+	t.Cleanup(callerplace.StubTerminal(true))
+	place := func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	walk := callerplace.AncestryVerdict{Verdict: callerplace.AncestryUnknown, Detail: "process 4211's environment couldn't be read"}
+	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict { return walk }))
+
+	if out, err := protectPlacedBy(t, place, "protect", "ws+a", "--reason", "only copy"); err != nil {
+		t.Fatalf("%v, %q", err, out)
+	}
+	if l := workspace.ReadProtected(root).Entries; len(l) != 1 || l[0].By.Kind != attribution.Unknown || l[0].By.Evidence != walk.Detail {
+		t.Fatalf("entries = %+v, want one with an unknown owner", l)
+	}
+	_, err := protectPlacedBy(t, place, "unprotect", "ws+a", "--reason", "done")
+	if err == nil {
+		t.Fatal("taken off by a caller niwa couldn't place")
+	}
+	if got, _ := refusalReasonAndDetail(err); got != clidoc.ReasonWord(clidoc.ReasonCallerUnplaced) {
+		t.Errorf("reason %q, want %q: %v", got, clidoc.ReasonCallerUnplaced, err)
+	}
+	if left := protectedNames(root); len(left) != 1 {
+		t.Errorf("left %v, want the entry", left)
+	}
+
+	walk = callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
+	if out, err := protectPlacedBy(t, place, "unprotect", "ws+a", "--reason", "done"); err != nil {
+		t.Errorf("a person: %v, %q", err, out)
+	}
+	if left := protectedNames(root); len(left) != 0 {
+		t.Errorf("left %v, want none", left)
+	}
+}
+
 func TestUnprotect_ARenamedInstanceByEitherName(t *testing.T) {
 	for _, name := range []string{"ws+a", "ws+renamed"} {
 		_, root := protectFixture(t)

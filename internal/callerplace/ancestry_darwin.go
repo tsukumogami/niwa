@@ -24,9 +24,9 @@ const nodev = -1
 //
 // kern.procargs2 fails for another user's process, whose names are then
 // absent. For this user's own process a failure marks it EnvUnreadable. An
-// answer that ends early counts as not read too. (The OS returns a signed
-// system binary's arguments without its environment, with no error; that
-// process reads as one that started with nothing set.)
+// answer that ends before its arguments do counts as not read too. (The OS
+// returns a signed system binary's arguments without its environment, with no
+// error; that process reads as one that started with nothing set.)
 //
 // The error matches ErrNoProcess when no process has the id.
 func ReadProc(pid int) (ProcInfo, error) {
@@ -47,7 +47,7 @@ func ReadProc(pid int) (ProcInfo, error) {
 	info.Exe = info.Comm
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
-		if withheldFromSameUser(kp) {
+		if withheldFromSameUser(kp, os.Geteuid()) {
 			info.Withheld = true
 		} else {
 			info.EnvUnreadable = true
@@ -64,10 +64,10 @@ func ReadProc(pid int) (ProcInfo, error) {
 }
 
 // withheldFromSameUser reports whether the OS withholds kp's arguments and
-// environment from this user's processes: another user's process. The walk
-// skips it, after its command name is checked.
-func withheldFromSameUser(kp *unix.KinfoProc) bool {
-	return kp.Eproc.Ucred.Uid != uint32(os.Geteuid())
+// environment from the processes of user euid: another user's process. The walk
+// skips it, after its command name is checked. Root reads every user's.
+func withheldFromSameUser(kp *unix.KinfoProc, euid int) bool {
+	return euid != 0 && kp.Eproc.Ucred.Uid != uint32(euid)
 }
 
 // parseProcArgs2 reads a kern.procargs2 buffer: argc, the executable path,

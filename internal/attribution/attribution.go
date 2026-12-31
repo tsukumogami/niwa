@@ -19,13 +19,14 @@ const (
 	// Person: every ancestor was read, none is an agent, and the process has
 	// a controlling terminal. For a launch or a grant change, whose default
 	// is the person, no agent was detected, and Evidence says what was missing.
+	// For the sender of a niwa retask, a terminal isn't needed.
 	Person Kind = "person"
 	// Agent: the caller runs in an agent session. Session names it when its
 	// caller key identified it.
 	Agent Kind = "agent"
 	// Unknown: nothing marks an agent, but niwa couldn't place the caller as
 	// a person either (an ancestor it couldn't read, no controlling
-	// terminal).
+	// terminal). For the sender of a niwa retask, only the first counts.
 	Unknown Kind = "unknown"
 )
 

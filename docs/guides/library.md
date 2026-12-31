@@ -1236,7 +1236,7 @@ Read `schema` before anything else: a file may be of a version later than the
 ones you know. A session mapping has no `schema` member, and that means
 version 1. Look for the member all the same, because every later version carries
 it. A retask-turns file an older niwa wrote has none either, and that means
-version 1 too.
+version 1 too, except that `person` in it isn't to be taken for a person.
 
 Take care with an older niwa beside a newer one: when it rewrites a mapping of a
 later version, the members it doesn't know are lost.

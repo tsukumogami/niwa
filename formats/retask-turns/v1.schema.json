@@ -34,7 +34,7 @@
                   "agent",
                   "unknown"
                 ],
-                "description": "person: niwa read every process above the caller and none was an agent. agent: niwa found an agent session behind the caller. unknown: niwa couldn't read everything, so it can't say; never take it for a person."
+                "description": "person: niwa read every process above the caller and none was an agent. Of another user's process, and on macOS of a system program, it reads the names only. agent: niwa found an agent session behind the caller. unknown: niwa couldn't read everything, so it can't say; never take it for a person."
               },
               "session": {
                 "type": "string",

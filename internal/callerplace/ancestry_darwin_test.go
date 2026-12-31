@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"reflect"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseProcArgs2(t *testing.T) {
@@ -52,6 +54,29 @@ func TestParseProcArgs2_Whole(t *testing.T) {
 				t.Errorf("whole = %v, names %q; want %v and no names", whole, names, tc.whole)
 			}
 		})
+	}
+}
+
+// TestWithheldFromSameUser: the OS withholds another user's process, and none
+// from root.
+func TestWithheldFromSameUser(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		owner uint32
+		euid  int
+		want  bool
+	}{
+		{"its own", 501, 501, false},
+		{"another user's", 502, 501, true},
+		{"root's", 0, 501, true},
+		{"root reads another user's", 501, 0, false},
+		{"root reads its own", 0, 0, false},
+	} {
+		var kp unix.KinfoProc
+		kp.Eproc.Ucred.Uid = tc.owner
+		if got := withheldFromSameUser(&kp, tc.euid); got != tc.want {
+			t.Errorf("%s: withheld = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
