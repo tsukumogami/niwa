@@ -445,8 +445,8 @@ func refuseNotARoot(folder, abs string) error {
 // and returns "" when there is none. It only stats. Where Discover would
 // restore a configuration an interrupted refresh left in .niwa.prev, under the
 // snapshot lock, this refuses mid-refresh instead, so nothing is renamed or
-// locked, and names the command that ends that state. A refresh still running
-// can give that refusal too, for the moment between its two renames.
+// locked, and names what to run. A refresh still running can give that refusal
+// too, for the moment between its two renames.
 // workspace.ClassifyCwd isn't used because it calls config.Discover.
 //
 // A stat that fails counts as nothing there, as it does in Discover. Inside
@@ -490,10 +490,10 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 }
 
 // leftMidRefresh says how a refresh left the workspace at root, whose
-// configuration was found in .niwa.prev and not in .niwa, and which command ends
-// that: niwa list puts a missing .niwa back, and names the two folders for a
-// person when .niwa is there without its workspace.toml. It is "" when .niwa has
-// its workspace.toml by now, since a refresh finished meanwhile. root is an
+// configuration was found in .niwa.prev and not in .niwa, and what to run:
+// niwa list puts a missing .niwa back, and names the two folders for a person
+// to settle when .niwa is there without its workspace.toml. It is "" when .niwa
+// has its workspace.toml by now, since a refresh finished meanwhile. root is an
 // absolute path, for a reader who may be anywhere.
 func leftMidRefresh(root string) string {
 	const was = "was left partway through a configuration refresh: "

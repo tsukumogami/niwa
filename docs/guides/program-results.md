@@ -1133,10 +1133,9 @@ or replace it.
 
 To tell whether the installed niwa has this, look for the words `It starts no
 session watcher` in the output of `niwa sessions --help`, where they stand on one
-line. Asking for the help starts nothing on any version. niwa 0.76.1 and earlier
-don't have the words, and make the check before `niwa sessions` too. A program
-that polls `niwa sessions` and wants the watcher kept up runs `niwa observe
-ensure`.
+line. Asking for the help starts nothing on any version. An older niwa doesn't
+have the words, and makes the check before `niwa sessions` too. A program that
+polls `niwa sessions` and wants the watcher kept up runs `niwa observe ensure`.
 
 Each `workspaces` entry:
 

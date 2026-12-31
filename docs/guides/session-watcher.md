@@ -52,9 +52,9 @@ its own work. The start of a watcher for the session `niwa dispatch` or
 `niwa resume` just launched prints nothing.
 
 `niwa sessions` is a plain read, so it leaves the watcher as it finds it: a
-missing one stays missing, and one from an older niwa keeps running. niwa 0.76.1
-and earlier make the check there too. A program that polls `niwa sessions` and
-wants the watcher kept up runs `niwa observe ensure` as well. Where such a
+missing one stays missing, and one from an older niwa keeps running. An older
+niwa makes the check there too. A program that polls `niwa sessions` and wants
+the watcher kept up runs `niwa observe ensure` as well. Where such a
 program is all that runs niwa, a watcher that died otherwise stays down until
 someone runs another niwa command, a scheduled `niwa watch` pass runs or the
 [login item](#starting-at-login) does. With an [alert
