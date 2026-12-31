@@ -2909,7 +2909,8 @@ file. A program inside the session finds its own as
 - `agent`: niwa found an agent session behind the caller, by the signs in [Who is
   calling](authority-grants.md#who-is-calling).
 - `unknown`: niwa found no agent session, but couldn't read every process above
-  the caller. Never take it for a person.
+  the caller. A process that ends while niwa reads it counts as not read. Never
+  take `unknown` for a person.
 
 A job an agent session started and detached can be recorded as a person's, and a
 message sent through a person's program counts as the person's, also when an

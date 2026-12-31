@@ -23,9 +23,10 @@ const nodev = -1
 // variable names are kept: a value is never kept, logged or returned.
 //
 // kern.procargs2 fails for another user's process, whose names are then
-// absent. For this user's own process a failure marks it EnvUnreadable. (The
-// OS returns a signed system binary's arguments without its environment,
-// with no error; that process reads as one that started with nothing set.)
+// absent. For this user's own process a failure marks it EnvUnreadable. An
+// answer that ends early counts as not read too. (The OS returns a signed
+// system binary's arguments without its environment, with no error; that
+// process reads as one that started with nothing set.)
 //
 // The error matches ErrNoProcess when no process has the id.
 func ReadProc(pid int) (ProcInfo, error) {
@@ -53,7 +54,8 @@ func ReadProc(pid int) (ProcInfo, error) {
 		}
 		return info, nil
 	}
-	exe, argv0, names := parseProcArgs2(raw)
+	exe, argv0, names, whole := parseProcArgs2(raw)
+	info.EnvUnreadable = !whole
 	if exe != "" {
 		info.Exe = exe
 	}
@@ -70,17 +72,19 @@ func withheldFromSameUser(kp *unix.KinfoProc) bool {
 
 // parseProcArgs2 reads a kern.procargs2 buffer: argc, the executable path,
 // NUL padding, argc arguments, then the environment. It returns the
-// executable path, argv[0] and the environment's names only.
-func parseProcArgs2(raw []byte) (exe, argv0 string, envNames []string) {
+// executable path, argv[0] and the environment's names only. whole is false
+// when the buffer ends before its arguments do. A buffer that ends with them
+// is whole, and holds no environment.
+func parseProcArgs2(raw []byte) (exe, argv0 string, envNames []string, whole bool) {
 	if len(raw) < 4 {
-		return "", "", nil
+		return "", "", nil, false
 	}
 	argc := int(binary.LittleEndian.Uint32(raw[:4]))
 	rest := raw[4:]
 	// The executable path, then the padding.
 	i := bytes.IndexByte(rest, 0)
-	if i < 0 {
-		return "", "", nil
+	if i <= 0 {
+		return "", "", nil, false
 	}
 	exe = string(rest[:i])
 	rest = rest[i:]
@@ -90,7 +94,7 @@ func parseProcArgs2(raw []byte) (exe, argv0 string, envNames []string) {
 	for n := 0; n < argc; n++ {
 		j := bytes.IndexByte(rest, 0)
 		if j < 0 {
-			return exe, argv0, nil
+			return exe, argv0, nil, false
 		}
 		if n == 0 {
 			argv0 = string(rest[:j])
@@ -100,7 +104,7 @@ func parseProcArgs2(raw []byte) (exe, argv0 string, envNames []string) {
 	if j := bytes.Index(rest, []byte{0, 0}); j >= 0 {
 		rest = rest[:j]
 	}
-	return exe, argv0, envNamesOf(rest)
+	return exe, argv0, envNamesOf(rest), true
 }
 
 // readTerminal reports whether this process has a controlling terminal: its
