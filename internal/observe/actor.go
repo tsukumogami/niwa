@@ -102,7 +102,8 @@ type UnstickResult struct {
 	SecondStop *SecondStop
 	// Question, Command and Detail name the workspace answer that refused
 	// the act, and Answers every answer word the act's hooks consulted, as
-	// question=word pairs; the act's decision line carries them.
+	// question=word pairs; the act's decision line carries them. For a refusal
+	// over a turn in doubt Detail is its Doubt, with no question or command.
 	Question string
 	Command  string
 	Detail   string
@@ -492,6 +493,7 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 		line.Decision, line.Reason = DecisionCantTell, WhyAttemptsUnreadable
 	}
 	line.showMode(mode)
+	line.showDoubt(in.Facts)
 	return []DecisionLine{line}, false
 }
 
