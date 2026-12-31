@@ -240,9 +240,9 @@ func TestLauncherWithAnotherVerbStaysUnresolved(t *testing.T) {
 	}
 }
 
-// awk reading its program from a file (-f, --file) is like a script whose
-// body isn't read: its operands are checked as a script's arguments are, so
-// a protected operand is a gate-write. An inline program's operands are
+// awk reading its program from a file (-f, --file, -E, --exec) is like a script
+// whose body isn't read: its operands are checked as a script's arguments are,
+// so a protected operand is a gate-write. An inline program's operands are
 // files it reads and stay unchecked, and an ordinary operand is nothing.
 func TestInterpreterAwkProgramFileOperands(t *testing.T) {
 	env, inst := protectFixture(t)
@@ -253,8 +253,10 @@ func TestInterpreterAwkProgramFileOperands(t *testing.T) {
 		"awk --file prog.awk .claude/settings.json",
 		"awk --file=prog.awk .claude/settings.json",
 		"gawk -f lib.awk -e 'END{print NR}' .claude/settings.json",
+		"gawk -E prog.awk .claude/settings.json",
 	}, inst, env)
 	wantNoGateWrite(t, []string{
+		"awk -vname=blue -F: '{print $1}' .claude/settings.json",
 		"awk -f prog.awk data.txt",
 		"awk '{print $1}' .claude/settings.json",
 		"awk -F: -f prog.awk /etc/passwd",

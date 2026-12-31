@@ -250,23 +250,16 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		codeGiven = true
 		operands = operands[1:]
 	}
+	if family == "awk" {
+		// Last, so what the reading above finds is recorded first.
+		defer c.awkOwn(rest, code, argvW, sc, via)
+	}
 	if inPlace {
 		start := 0
 		if !codeGiven && len(operands) > 0 && family != "awk" {
 			start = 1
 		}
-		for _, o := range operands[start:] {
-			if o.literal {
-				c.addContentWrite(o.val, sc, via)
-			} else {
-				c.addEditGlob(o, sc, via)
-			}
-		}
-		// A glob in the program's or script's place may expand to it and
-		// files after it.
-		for _, o := range append(append([]arg{}, code...), operands[:start]...) {
-			c.addEditGlob(o, sc, via)
-		}
+		c.editedInPlace(operands[start:], append(append([]arg{}, code...), operands[:start]...), sc, via)
 	}
 	if codeGiven {
 		switch {
@@ -305,6 +298,22 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		if in.known != "" {
 			c.readCode(family, []arg{{val: in.known, literal: true}}, argvW, sc, via)
 		}
+	}
+}
+
+// editedInPlace records the files an interpreter edits in place. program is
+// what stands in the program's or script's place: a glob there may expand to
+// it and files after it.
+func (c *classifier) editedInPlace(files, program []arg, sc *scope, via string) {
+	for _, o := range files {
+		if o.literal {
+			c.addContentWrite(o.val, sc, via)
+		} else {
+			c.addEditGlob(o, sc, via)
+		}
+	}
+	for _, o := range program {
+		c.addEditGlob(o, sc, via)
 	}
 }
 

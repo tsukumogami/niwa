@@ -2627,10 +2627,14 @@ script or `python -m` module are. awk is the exception for arguments: its
 operands are files it reads, so only its program is checked (`print >`,
 `getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
 .git/config` gets no verdict. When awk reads its program from a file (`-f`,
-`--file`, `-fprog.awk`, `--file=prog.awk`), the file's body isn't read, so
-its operands are checked as a script's arguments are: `awk -f prog.awk
-.claude/settings.json` is a `gate-write`. Code run through a launcher that
-starts an interpreter is read the same way: `uv run`, `poetry run`,
+`--file`, `-fprog.awk`, `--file=prog.awk`, gawk's `-E` and `--exec`), the
+file's body isn't read, so its operands are checked as a script's arguments
+are: `awk -f prog.awk .claude/settings.json` is a `gate-write`. To find the
+files awk may write or edit, the gate reads awk's options by awk's rules,
+whether a value is attached or the next word. Awks differ in how they read some
+options, so awk's words are also read the way the other interpreters' are, and
+what either reading finds is checked. Code run through a launcher that starts
+an interpreter is read the same way: `uv run`, `poetry run`,
 `pipx run`, `conda run`, `mamba run`, `micromamba run` and `bundle exec`,
 after their own options, as well as the package runners (`npx`, `npm exec`
 and the others). Each launcher's options are read from its reference, with

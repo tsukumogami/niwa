@@ -4,25 +4,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// decideClassifiedLine decides a Bash line run in the instance as the hook
-// does: decideHookLine's reading, through ClassifyLine, which expands the
-// line's pattern words and reads it again with their matches.
+// decideClassifiedLine is decideTakes for a Bash line run in the instance.
 func decideClassifiedLine(cmd, shell string, env PathEnv, b Binding) Verdict {
-	o := Floor().ShellopsOptions()
-	o.Cwd = env.Instance
-	o.Shell = shell
-	o.Home = env.Home
-	o.HomeOf = LookupHome
-	r := ClassifyLine(cmd, o)
-	ops := append([]shellops.Operation{}, r.Operations...)
-	ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
-	ops = append(ops, ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, env)...)
-	ops = append(ops, ResolveRefs(r.Refs)...)
-	return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
+	return decideTakes(cmd, shell, env.Instance, env, b)
 }
 
 // twinVerdicts checks that each line, read as the hook reads it from the

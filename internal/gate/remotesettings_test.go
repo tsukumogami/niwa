@@ -26,7 +26,7 @@ func TestRemoteSettings(t *testing.T) {
 			{"rm " + conf + "/remote-set*", VerdictDeny},
 			{"cp work/x " + conf + "/remote-settings.json", VerdictDeny},
 			{"sed -i s/a/b/ " + conf + "/remote-s*.json", VerdictDeny},
-			{"cat " + conf + "/remote-settings.json", VerdictNone},
+			{"cat " + conf + "/remote-settings.json", VerdictDeny},
 			{"echo x > " + conf + "/remote-notes.json", VerdictNone},
 			{"echo x > work/remote-settings.json", VerdictNone},
 		} {
