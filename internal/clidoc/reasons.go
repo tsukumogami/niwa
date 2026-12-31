@@ -166,6 +166,7 @@ const (
 	ReasonInstanceGone   = "instance-gone"
 	ReasonSessionRunning = "session-running"
 	ReasonStateUnknown   = "state-unknown"
+	ReasonProtected      = "protected"
 )
 
 // The reasons only niwa retire gives. It gives session-running, concurrency,
@@ -275,6 +276,7 @@ var reasons = []Reason{
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
 	{ReasonHeldByProgram, "A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with niwa hold end."},
+	{ReasonProtected, "The workspace's list of protected instances names the instance, or niwa can't tell whether it does: the list can't be read, or an older one that seems to be this workspace's hasn't been taken over. Nothing is asked or removed. No flag waives it, for a person either."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go."},
 	{ReasonCheckFailed, "No item is held, but a check couldn't run, so the instance was kept; the refusal's removal_answer is could-not-check and its checks lists each check that couldn't run. Run the command again."},

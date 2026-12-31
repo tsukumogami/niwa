@@ -592,6 +592,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	if release != nil {
 		defer release()
 	}
+	// Asked for an instance whose directory is gone too: what is recorded about
+	// a protected instance stays with it.
+	if err := protectWorkerRefusal(verbCleanup, target, c.WorkspaceRoot, c.InstancePath, ""); err != nil {
+		return early("the instance is protected, or that can't be told", err)
+	}
 	// A held session keeps its instance, its records and its agent's entry, and
 	// nothing an earlier run left is finished either.
 	if err := refuseWorkerHold(verbCleanup, target, c.WorkspaceRoot, c.InstancePath, c.SessionID, ""); err != nil {

@@ -108,6 +108,9 @@ const (
 	// KindWatchDiscard is what niwa watch discard --json did with each
 	// review it was given.
 	KindWatchDiscard = "niwa.watch.discard/v1"
+	// KindProtected is the workspace's list of protected instances, as niwa
+	// list --protected --json prints it.
+	KindProtected = "niwa.protected/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -148,6 +151,7 @@ func Kinds() []string {
 		KindWatchDraft,
 		KindWatchReview,
 		KindWatchDiscard,
+		KindProtected,
 	}
 }
 

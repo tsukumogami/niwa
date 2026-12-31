@@ -705,6 +705,9 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		}
 		defer release()
 	}
+	if why := stagedProtected(d.root, rec); why.Reason != "" {
+		return why
+	}
 	if hold := programHoldFunc(d.root, rec.InstancePath, rec.SessionID); hold.Reason != "" {
 		return removalpass.KeepWhy{Reason: programHoldText(hold), Answer: hold.Answer}
 	}

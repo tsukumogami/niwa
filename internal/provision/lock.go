@@ -26,9 +26,26 @@ var (
 // names its holder). Any error but a held lock returns at once. It is the
 // command's to call, never a helper's, for the reason package instancelock gives.
 func TakeLock(instancePath, command string) (func(), error) {
+	return waitForLock(func() (func(), error) { return instancelock.Take(instancePath, command) })
+}
+
+// TakeRealLock is TakeLock for a command that promises something only a lock
+// can keep: where the filesystem has no file locks it fails, and TakeLock goes on
+// without one.
+func TakeRealLock(instancePath, command string) (func(), error) {
+	return waitForLock(func() (func(), error) {
+		release, err := instancelock.TryFunc(instancePath, instancelock.Holder(command))
+		if err == nil && release == nil {
+			release = func() {}
+		}
+		return release, err
+	})
+}
+
+func waitForLock(try func() (func(), error)) (func(), error) {
 	deadline := time.Now().Add(LockWait)
 	for {
-		release, err := instancelock.Take(instancePath, command)
+		release, err := try()
 		if err == nil {
 			return release, nil
 		}

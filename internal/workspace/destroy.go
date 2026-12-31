@@ -230,14 +230,17 @@ type DestroyPlan struct {
 
 // PrepareDestroy checks dir as DestroyInstance does (a real directory,
 // never a symlink, directly under the resolved workspaceRoot, holding an
-// instance and not a workspace root) and resolves the trust keys its
-// withdrawal needs. It changes nothing.
+// instance and not a workspace root), refuses one that is protected (CheckProtected)
+// and resolves the trust keys its withdrawal needs. It changes nothing.
 func PrepareDestroy(workspaceRoot, dir string, opts ...DestroyOption) (*DestroyPlan, error) {
 	info, err := checkInstancePlace(workspaceRoot, dir)
 	if err != nil {
 		return nil, err
 	}
 	if err := ValidateInstanceDir(dir); err != nil {
+		return nil, err
+	}
+	if err := CheckProtected(workspaceRoot, dir); err != nil {
 		return nil, err
 	}
 	var o destroyOptions
@@ -275,8 +278,8 @@ func (p *DestroyPlan) Root() string { return p.root }
 // at: the instance's own path, which is the only path the pass passes now.
 // at must be a real directory directly under the workspace root, still holding an
 // instance, and the same directory the plan checked (the same device and
-// inode), with nothing mounted in it; anything else is refused and nothing is
-// deleted.
+// inode), with nothing mounted in it and not protected; anything else is refused
+// and nothing is deleted.
 func (p *DestroyPlan) Remove(at string) error {
 	if filepath.Clean(at) != filepath.Clean(p.dir) {
 		if err := realDirIn(p.root, at); err != nil {
@@ -297,6 +300,11 @@ func (p *DestroyPlan) Remove(at string) error {
 		return err
 	}
 	if err := refuseMounted(at); err != nil {
+		return err
+	}
+	// Read again, whatever the caller found before: this is the last look before
+	// the first deletion.
+	if err := CheckProtected(p.root, at); err != nil {
 		return err
 	}
 
@@ -339,13 +347,8 @@ func removeLeftover(dir string) error {
 // missing instance. It runs only after the directory's removal succeeded,
 // never before, so a removal that stops part way never loses a live wake; a
 // stop between the two leaves a record for a missing instance, which the
-// wake pass spends as lost if it was claimed. The reap, destroy, cleanup
-// and reset reach here holding the instance's lock, which a wake record's
-// write takes. The rollbacks after a failed dispatch or resume and a
-// discarded watch review don't hold it; they remove an instance no wake can
-// be under way in (no launch succeeded there, and the wake pass skips
-// reviews), and a wake that raced one would only leave a record for a
-// missing instance, the same state a stop above leaves. The mappings live
+// wake pass spends as lost if it was claimed. Every caller holds the
+// instance's lock, which a wake record's write takes. The mappings live
 // under the workspace root, so they are read after the directory is gone,
 // and a path's canonical form is the same after it is deleted. A failure is
 // reported and never fails the destroy.

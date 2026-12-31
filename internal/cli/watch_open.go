@@ -420,6 +420,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	defer release()
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+		if why := stagedProtected(root, rec); why.Reason != "" {
+			return fmt.Errorf("watch open: the session of %s is gone; nothing to open. It was kept (handle %s): %s", stagedLabel(rec), handle, why.Reason)
+		}
 		// The hold is asked before the first thing that changes anything, and
 		// before the next pass is said to remove the review, which it won't.
 		if why := stagedOpenHold(root, rec, defaultJobsDir(), false); why.Reason != "" {

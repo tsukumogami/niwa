@@ -136,6 +136,8 @@ func TestMain(m *testing.M) {
 	destroyPlace = func(string) attribution.Attribution { return suitePerson }
 	// niwa reset places its caller the same way, and so do its tests.
 	resetPlace = func(string) attribution.Attribution { return suitePerson }
+	// And niwa protect and niwa unprotect.
+	protectPlace = func(string) attribution.Attribution { return suitePerson }
 	// So does niwa retask, which keeps who asked for each wake; a test about
 	// that sets retaskPlace itself.
 	retaskPlace = func(string) attribution.Attribution { return suitePerson }

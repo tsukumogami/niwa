@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // maxLaunchSettings caps what a check reads of a settings file.
@@ -118,7 +119,8 @@ const launchTempAge = time.Hour
 // and temporary files a stopped write left. A stage writes its file only once
 // its instance's directory is there, and the files are listed before the
 // directories are looked for, so the file of a stage running now stays. An
-// instance that can't be looked up counts as there. It goes on after a file
+// instance that can't be looked up counts as there, and one the workspace's list
+// of protected instances keeps, or may, keeps its file. It goes on after a file
 // it can't remove; the error names each one.
 func SweepLaunchSettings(home, root string, now time.Time) error {
 	dir := hostdir.WatchSettingsDir(home, root)
@@ -142,6 +144,9 @@ func SweepLaunchSettings(home, root string, now time.Time) error {
 		}
 		instance, ok := strings.CutSuffix(e.Name(), ".json")
 		if _, err := os.Lstat(filepath.Join(root, instance)); !ok || !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if workspace.CheckProtected(root, filepath.Join(root, instance)) != nil {
 			continue
 		}
 		if err := hostdir.RemoveWatchSettings(home, root, instance); err != nil {

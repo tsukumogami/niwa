@@ -268,7 +268,8 @@ marked unverified.
 | `niwa.worktree.destroy/v1` | `niwa worktree destroy --json`, destroying one worktree |
 | `niwa.authority.change/v1` | `niwa authority change --json` |
 | `niwa.kept.clear/v1` | `niwa kept clear --json` |
-| `niwa.refusal/v1` | Every command above but `niwa gate record`, `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
+| `niwa.protected/v1` | `niwa list --protected --json` |
+| `niwa.refusal/v1` | Every command above but `niwa gate record`, `niwa list --protected`, `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
 
@@ -2259,6 +2260,20 @@ place (`caller-unplaced`), no terminal (`no-terminal`) and a code that doesn't
 match (`not-confirmed`). A lock another command holds past the wait is
 `concurrency`. None of these refusals removes anything.
 
+### niwa.protected/v1
+
+The workspace's list of protected instances, the ones no niwa command removes
+(see [protected-instances.md](protected-instances.md)).
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.protected/v1` |
+| `file` | The list's path, whether or not the file is there |
+| `state` | `none` (there is no list), `empty`, `readable`, `unreadable` or `moved` (a list from before the workspace's folder was moved names instances here and hasn't been taken over). In the last two niwa removes nothing in the workspace |
+| `detail` | Human text: why niwa can't tell which instances are protected. Left out when it can |
+| `older_files` | The path of each list `moved` is about. Never `null` |
+| `entries` | Each entry, in the order made: `entry` (the instance's name when it was protected), `instance` (the folder of the instance it matches now, `null` when it matches none), `reason`, `at` (RFC 3339) and `attribution`, who made it (see [Attribution](#attribution)). Never `null`; empty when the list can't be read, which doesn't mean that nothing is protected |
+
 ### niwa.refusal/v1
 
 | Field | Value |
@@ -2884,6 +2899,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-shared` | cleanup, retire | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `held-by-program` | retask, resume, stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
+| `protected` | cleanup, retire, destroy, reset | The workspace's list of protected instances names the instance, or niwa can't tell whether it does: the list can't be read, or an older one that seems to be this workspace's hasn't been taken over. Nothing is asked or removed. No flag waives it, for a person either. |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `session-unrecorded` | cleanup | The workspace sets `confirm_session` and koto has no record of the session on this computer. A person at a terminal removes it anyway with `niwa cleanup --confirm <target>` |
@@ -3004,6 +3020,7 @@ A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1]
 | `removal-record-unwritten` | `could-not-check` |
 | `state-unknown` | `held` or `could-not-check` |
 | `held-by-program` | `held` or `could-not-check` |
+| `protected` | `held` or `could-not-check` |
 | `removal-gate` | `held` or `could-not-check` |
 
 ## Row states

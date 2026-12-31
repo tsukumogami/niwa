@@ -149,6 +149,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 		return provision.BusyError(instanceDir, lockErr)
 	}
 	defer releaseInstance()
+	if err := protectRefusal(workspaceRoot, instanceDir, "nothing was reset"); err != nil {
+		return err
+	}
 	if err := refuseProgramHold(workspaceRoot, instanceDir, "nothing was reset"); err != nil {
 		return err
 	}

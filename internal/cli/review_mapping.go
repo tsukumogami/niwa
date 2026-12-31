@@ -203,6 +203,11 @@ func syncReviewMappings(out io.Writer, root, jobsDir string) {
 		if _, err := os.Lstat(m.InstancePath); !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		if why := removalpass.ProtectedWhy(root, m.InstancePath); why.Reason != "" {
+			fmt.Fprintf(out, "niwa watch: kept the session record of %s: %s\n",
+				removal.ScrubEvidence(filepath.Base(m.InstancePath), 80), why.Reason)
+			continue
+		}
 		if why := removalpass.OpenHold(removalpass.OpenQuestion{Root: root, Instance: m.InstancePath, JobsDir: jobsDir, Now: time.Now()}); why.Reason != "" {
 			fmt.Fprintf(out, "niwa watch: kept the session record of %s: %s\n",
 				removal.ScrubEvidence(filepath.Base(m.InstancePath), 80), removal.ScrubEvidence(programHoldText(why), 600))

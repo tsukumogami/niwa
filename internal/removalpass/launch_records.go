@@ -34,7 +34,8 @@ var findTranscriptFunc = sessiontranscript.Find
 // at its next tool call. Nothing is swept when niwa can't tell which sessions
 // those are: a launch record can't be read or names no valid session, a file
 // beside them has a name that is no dispatch's, the holder records can't be
-// listed, or one that can't be read has no session id in its file name.
+// listed, or one that can't be read has no session id in its file name. The
+// record of a session mapped to a protected instance stays too.
 func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEntry, w io.Writer, now time.Time) {
 	owned := map[string]bool{}
 	for _, e := range entries {
@@ -59,6 +60,17 @@ func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEnt
 	for _, h := range holders {
 		if keepsInstance(h, now) {
 			owned[h.SessionID] = true
+		}
+	}
+	if workspace.HasProtected(workspaceRoot) {
+		mappings, err := workspace.ListSessionMappings(workspaceRoot)
+		if err != nil {
+			return
+		}
+		for _, m := range mappings {
+			if m.InstancePath != "" && ProtectedWhy(workspaceRoot, m.InstancePath).Reason != "" {
+				owned[m.SessionID] = true
+			}
 		}
 	}
 	if err := workspace.SweepRunningModes(workspaceRoot, owned, now); err != nil {
@@ -136,7 +148,7 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 		if now.Sub(rec.WrittenAt) < LaunchRecordGrace {
 			continue
 		}
-		if launchRecordHeld(workspaceRoot, rec, now) {
+		if launchRecordHeld(workspaceRoot, rec, now) || launchRecordProtected(workspaceRoot, rec) {
 			continue
 		}
 		// Only a session with no file at all loses its record. One niwa can't
@@ -162,19 +174,25 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 	return removed
 }
 
+// launchRecordProtected reports whether the workspace's list keeps the instance
+// rec names, or may.
+func launchRecordProtected(root string, rec workspace.LaunchRecord) bool {
+	return ProtectedWhy(root, filepath.Join(root, rec.InstanceName)).Reason != ""
+}
+
 // dropLaunchRecord removes a launch record the sweep chose, and reports whether
 // it did. Registering a session takes the instance's lock, so in a workspace
 // with holder records whether the session is held is asked again under it, last
 // before the removal. Without the lock the record is left for a later pass
 // (lockUntaken). A workspace without holder records takes no lock.
 func dropLaunchRecord(root string, rec workspace.LaunchRecord, now time.Time) (bool, error) {
-	if anyHolder(root) {
+	if anyHolder(root) || workspace.HasProtected(root) {
 		release, err := instancelock.Take(filepath.Join(root, rec.InstanceName), "reap")
 		if err != nil {
 			return false, lockUntaken(err)
 		}
 		defer release()
-		if launchRecordHeld(root, rec, now) {
+		if launchRecordHeld(root, rec, now) || launchRecordProtected(root, rec) {
 			return false, nil
 		}
 	}

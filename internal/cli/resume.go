@@ -625,9 +625,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// and a launch whose launcher exited with an error, which starts no
 	// worker. No session has worked there, so nothing in it is unique. A call
 	// added after a successful launch would break that and has to go through
-	// keptByRule first.
+	// keptByRule first. The list of protected instances is asked all the same,
+	// under the lock held above: an entry can name an instance that was gone.
 	rollback := func() {
-		if restored {
+		if restored && !protectedStays(stderr, root, instancePath) {
 			_ = destroyInstanceFunc(instancePath)
 		}
 	}
@@ -752,10 +753,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// the caller key it was dispatched with, and the mapping keeps its hash.
 	mapping.CallerKeySHA256 = recordedCallerKeyHash(rec.Settings)
 	// unmap undoes the mapping write when the launch doesn't happen: the
-	// mapping that was there before goes back, or none.
+	// mapping that was there before goes back, or none. A restored instance
+	// that stays because the workspace protects it keeps the new one, so it
+	// is still mapped and the next resume finds it.
 	unmap := func() {
 		if prevErr == nil {
 			_ = workspace.WriteSessionMapping(root, prev)
+			return
+		}
+		if restored && workspace.CheckProtected(root, instancePath) != nil {
 			return
 		}
 		_ = workspace.DeleteSessionMapping(root, rec.SessionID)
