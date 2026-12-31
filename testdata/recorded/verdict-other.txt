@@ -18,6 +18,7 @@ exit 0
       "checks": [
         {
           "check": "liveness",
+          "reason": "stopped-unmarked",
           "paths": [],
           "evidence": "its session is stopped and it carries no retire mark",
           "answer": "held",

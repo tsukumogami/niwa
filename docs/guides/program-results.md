@@ -1627,7 +1627,7 @@ to a person; never parse it. A field niwa doesn't know is left out.
 | `mark_voided` | Why the unit's mark was voided |
 | `mark_note` | Why a mark in the unit doesn't count |
 | `verdict` | The removal rule's last verdict, `keep` or `reap`; left out when the rule didn't judge the unit |
-| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. Never `null` |
+| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. For a unit whose session is stopped with no retire mark, it can list the processes inside the instance, or a process list niwa couldn't read, beside that check. An entry has no `reason`. Never `null` |
 | `kept_reason` | An acting step's refusal after the rule let the unit go. Its class decides `removal_answer`: `could-not-check` for a before_remove command that never answered, `held` for any other refusal and for a record written before the class was stored |
 | `disagreement` | A refusal recorded against a valid mark: `step`, `message` and `at` |
 | `held` | Left out unless the unit's keep record (`.niwa/keep.json`) held it at the last pass. Otherwise `owner` and `reason`, the record's own text, scrubbed again on read; `review_due`, the record's review day (`YYYY-MM-DD`), left out when the record has none; and `due`, `true` once that day has started (UTC), worked out when the listing is read. A due hold still keeps |
