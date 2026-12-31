@@ -58,7 +58,7 @@ func TestGateWriteReasonsFitWithTheLongestPath(t *testing.T) {
 		reasonGateWrite, reasonSettingsWrite, reasonSecretsWrite, reasonSettingsInterpreter, reasonSecretsInterpreter, reasonLinkUnread, reasonParallelUnplaced, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite, reasonParallelConfig,
 		reasonParallelName, reasonLineDir, reasonLineBounds, reasonUnknownName, reasonGateWriteEncloses,
 		reasonGateWriteInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval, reasonGateWriteTilde, reasonGateWriteSpace,
-		reasonSettingsUnread, reasonGateWriteFullPath, reasonGateWriteLiftable, reasonGlobOver, reasonGlobOverLiftable, reasonParallelLiftable,
+		reasonLinkMany, reasonSettingsUnread, reasonGateWriteFullPath, reasonGateWriteLiftable, reasonGlobOver, reasonGlobOverLiftable, reasonParallelLiftable,
 		niwaLift.stopBefore + stop + niwaLift.stopAfter, parallelLift.stopBefore + stop + parallelLift.stopAfter,
 		findWordReason(shellops.Operation{FindWord: 99, FindChar: '('}),
 		findWordReason(shellops.Operation{FindWord: 99}),
@@ -79,8 +79,10 @@ func TestGateWriteReasonsFitWithTheLongestPath(t *testing.T) {
 			t.Errorf("%d bytes, over %d: %s", len(got), MaxReason, got)
 		}
 	}
-	if len(reasonNamesUnread) > MaxReason || strings.Contains(reasonNamesUnread, pathMark) {
-		t.Errorf("the reason with no path: %s", reasonNamesUnread)
+	for _, why := range []string{reasonNamesUnread, reasonLoopNames, reasonLoopWork, reasonBraceWords} {
+		if len(why) > MaxReason || strings.Contains(why, pathMark) {
+			t.Errorf("a reason with no path: %s", why)
+		}
 	}
 }
 

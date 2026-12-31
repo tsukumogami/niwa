@@ -3,6 +3,7 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -64,7 +65,13 @@ var lineDirectoryPlaces = []string{
 // strict than the first, or changes the rule or reason of a refusal, so every
 // line these tests decide checks that too.
 func decideLineDirs(t *testing.T, cmd, shell, dir string, env PathEnv, b Binding) (first, both Verdict) {
-	t.Helper()
+	without, with := readLineDirs(cmd, shell, dir, env)
+	return decideReadDirs(t, shell, without, with, b)
+}
+
+// readLineDirs reads cmd, run in dir, without LineDirWrites and with it. What
+// it finds is the same for each session.
+func readLineDirs(cmd, shell, dir string, env PathEnv) (without, with Input) {
 	o := Floor().ShellopsOptions()
 	o.Cwd, o.Shell, o.Home, o.HomeOf = dir, shell, env.Home, LookupHome
 	r := shellops.Classify(cmd, o)
@@ -73,11 +80,18 @@ func decideLineDirs(t *testing.T, cmd, shell, dir string, env PathEnv, b Binding
 	ops := append([]shellops.Operation{}, r.Operations...)
 	ops = append(ops, ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, env)...)
 	ops = append(ops, ResolveRefs(r.Refs)...)
-	decide := func(ops []shellops.Operation) Verdict {
-		return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
-	}
-	first = decide(ops)
-	both = decide(append(ops, LineDirWrites(cmd, o, r, ws, env, time.Minute)...))
+	without = Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}
+	with = without
+	with.Operations = slices.Concat(ops, LineDirWrites(cmd, o, r, ws, env, time.Minute))
+	return without, with
+}
+
+// decideReadDirs decides the two readings readLineDirs made, with
+// decideLineDirs' checks.
+func decideReadDirs(t *testing.T, shell string, without, with Input, b Binding) (first, both Verdict) {
+	t.Helper()
+	cmd := without.Text
+	first, both = decideFor(without, b), decideFor(with, b)
 	rank := map[string]int{VerdictNone: 0, VerdictAsk: 1, VerdictDeny: 2}
 	if rank[both.Verdict] < rank[first.Verdict] {
 		t.Errorf("%s: %q is less strict after the second reading: %q, was %q", shell, cmd, both.Verdict, first.Verdict)
@@ -93,12 +107,14 @@ func decideLineDirs(t *testing.T, cmd, shell, dir string, env PathEnv, b Binding
 // keeps the rule it had.
 func sameAsPlain(t *testing.T, cmd, plain, shell, dir string, env PathEnv) {
 	t.Helper()
+	like := readHookLine(plain, shell, dir, env)
+	without, with := readLineDirs(cmd, shell, dir, env)
 	for _, s := range sedWriteSessions() {
-		want := decideHookLine(plain, shell, dir, env, s.b)
+		want := decideFor(like, s.b)
 		if want.Verdict != VerdictDeny {
 			t.Fatalf("%s, %s: %q gives %q, want a refusal to compare with", shell, s.name, plain, want.Verdict)
 		}
-		first, got := decideLineDirs(t, cmd, shell, dir, env, s.b)
+		first, got := decideReadDirs(t, shell, without, with, s.b)
 		if got.Verdict != want.Verdict || got.Rule != want.Rule && first.Verdict != VerdictDeny {
 			t.Errorf("%s, %s: a relative path gets another answer where the directory isn't known: %q gives %q (%s), and %q gives %q (%s)", shell, s.name, cmd, got.Verdict, got.Rule, plain, want.Verdict, want.Rule)
 		}
@@ -445,6 +461,15 @@ func TestLineDirectoryMoveThroughLink(t *testing.T) {
 			`cd "$X"; cd docs/link; rm -f ../set*`,
 		} {
 			sameAsPlain(t, cmd, `rm -f .claude/set*`, shell, inst, env)
+			// Read anew after a line that asks for the session, since a reading mustn't depend on the one decided before.
+			for _, s := range sedWriteSessions() {
+				if v := decideHookLine(`gh pr merge 1`, shell, inst, env, s.b); v.Check == nil {
+					t.Fatalf("%s, %s: the line before doesn't ask for the session", shell, s.name)
+				}
+				if _, got := decideLineDirs(t, cmd, shell, inst, env, s.b); got.Verdict != VerdictDeny {
+					t.Errorf("%s, %s: %q gives %q when read anew, want a refusal", shell, s.name, cmd, got.Verdict)
+				}
+			}
 		}
 	}
 }

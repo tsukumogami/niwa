@@ -316,6 +316,35 @@ func TestGateHookEditTools(t *testing.T) {
 	}
 }
 
+// TestGateLinkedFileWithTooManyToCompare: with more files under ~/.niwa than
+// the gate compares, an edit tool's write to a file with another name is
+// denied, and niwa gate explain shows link-many; a file with one name runs.
+func TestGateLinkedFileWithTooManyToCompare(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for i := range 2001 {
+		writeShowFile(t, filepath.Join(home, ".niwa", "many", strconv.Itoa(i)), "", 0o600)
+	}
+	pair, single := filepath.Join(inst, "pair"), filepath.Join(inst, "single")
+	writeShowFile(t, pair, "x\n", 0o600)
+	writeShowFile(t, single, "x\n", 0o600)
+	if err := os.Link(pair, pair+".2"); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	for _, tool := range []string{"Write", "Edit"} {
+		edit := func(path string) gate.HookDoc {
+			return hookDoc(t, inst, gatePayloadJSON(t, showSessionA, tool, map[string]any{"file_path": path, "content": "x"}, "default", inst))
+		}
+		wantVerdict(t, tool+", another name", edit(pair), gate.VerdictDeny, "too many to compare")
+		wantVerdict(t, tool+", one name", edit(single), gate.VerdictNone)
+		r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst,
+			"--tool", tool, "--input", `{"file_path":`+strconv.Quote(pair)+`,"content":"x"}`)
+		if !strings.Contains(r.stdout, `"`+gate.ReasonLinkMany+`"`) {
+			t.Errorf("%s: explain doesn't show %s: %s%s", tool, gate.ReasonLinkMany, r.stdout, r.stderr)
+		}
+	}
+}
+
 // TestGateHookWakeFiles: an edit tool's write to the wake pass's switch, a
 // wake record or the needed stamp is denied with the reason naming the wake
 // pass's files; another write under ~/.niwa keeps the general reason.

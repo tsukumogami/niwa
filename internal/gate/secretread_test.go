@@ -31,10 +31,14 @@ func stubSecretFile(w shellops.ReadWord, _ string, _ PathEnv) secretKind {
 	return notSecret
 }
 
+// secretReadEnv is a session whose folders don't exist. Its home isn't below
+// /home, where macOS asks its automounter about each name.
+func secretReadEnv() PathEnv { return PathEnv{Home: "/nohome/u", Cwd: "/w"} }
+
 // readVerdict decides the reads of a line for a session with the highest
 // level.
 func readVerdict(line string) Verdict {
-	env := PathEnv{Home: "/home/u", Cwd: "/w"}
+	env := secretReadEnv()
 	res := ClassifyLine(line, shellops.Options{Home: env.Home, HomeOf: LookupHome, Cwd: env.Cwd})
 	in := Input{Operations: secretReads(res, env, stubSecretFile), Text: line}
 	return Decide(in, Floor(), binder(bound(authority.Autonomous, authority.PermissionModeNone, authority.MergePR)), "default")
@@ -131,7 +135,7 @@ func TestSecretReadRefusesTheReadingCommands(t *testing.T) {
 }
 
 func TestSecretFileReadRefusesTheTool(t *testing.T) {
-	env := PathEnv{Home: "/home/u", Cwd: "/w"}
+	env := secretReadEnv()
 	for p, want := range map[string]string{
 		"/w/.claude/set.json": ReasonReadSettings, "~/.claude/set.json": ReasonReadSettings,
 		"/w/srv.json": ReasonReadServers, "/w/other.json": "",

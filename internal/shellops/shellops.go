@@ -198,6 +198,20 @@ const (
 	ReasonUnmodelled = "unmodelled"
 )
 
+// Reasons of a gate-write for a line that writes or reads more names than the
+// walker gives its caller (lineLimits).
+const (
+	// ReasonLoopNames marks a line whose loops use more paths through their
+	// variables than MaxLoopNames, and write through one.
+	ReasonLoopNames = "loop-names"
+	// ReasonLoopWork marks one whose loops take more work to fill in than
+	// loopWork allows.
+	ReasonLoopWork = "loop-work"
+	// ReasonBraceWords marks a brace list or range that makes more than
+	// MaxBraceWords words, or is over MaxBraceBytes.
+	ReasonBraceWords = "brace-words"
+)
+
 // ParallelReason reports whether reason is one a GNU parallel line is
 // unresolved for.
 func ParallelReason(reason string) bool {
@@ -565,6 +579,10 @@ type Options struct {
 	// assignments somewhere on the line. Classify sets it to false, and
 	// every sub-call shares it; nil says nobody looked.
 	emptyCall *bool
+	// limits notes the limits on names the line is past. Classify sets it, and
+	// every sub-call shares it; nil, as for a command that runs on another
+	// host, notes nothing.
+	limits *lineLimits
 	// fillUnknown: the line is read with UnknownPart in place of what is
 	// known only at run time (ClassifyUnknown).
 	fillUnknown bool
@@ -635,9 +653,17 @@ const (
 	// MaxLoopNames caps the targets a line's for loops are filled in for
 	// (forItemPaths): a loop's items times the targets its body names
 	// through the variable, loops inside loops multiplied. A loop past it
-	// keeps its variable as a word known only at run time.
+	// keeps its variable as a word known only at run time, and a line that
+	// also writes through the variable gets a gate-write (ReasonLoopNames).
+	// forItemPaths says what counts for a loop that writes only the whole
+	// variable.
 	MaxLoopNames = 256
-	MaxExpansion = 16 * MaxInput
+	// MaxBraceWords caps the words one word's brace expansion makes, and
+	// MaxBraceBytes the length of a word it is read in: each word it makes
+	// copies the word, and together they stay under MaxValue.
+	MaxBraceWords = 64
+	MaxBraceBytes = MaxValue / MaxBraceWords
+	MaxExpansion  = 16 * MaxInput
 )
 
 // onPanic, when set (by the fuzz target), hears a panic Classify recovered
@@ -677,6 +703,7 @@ func Classify(cmd string, opts Options) (res Result) {
 	}
 	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
 	opts.emptyCall = new(bool)
+	opts.limits = &lineLimits{noted: map[string]bool{}}
 	facts := &lineFacts{}
 	c := run(opts, nil, func(c *classifier) {
 		sc := newScope(opts.Cwd)
@@ -708,6 +735,7 @@ func Classify(cmd string, opts Options) (res Result) {
 			res.Operations[i].Run = nil
 		}
 	}
+	res.Operations = append(res.Operations, opts.limits.operations()...)
 	return res
 }
 

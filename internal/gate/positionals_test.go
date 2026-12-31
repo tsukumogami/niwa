@@ -10,10 +10,10 @@ func positionalTwins(t *testing.T, env PathEnv, harmless bool, pairs []struct{ l
 	t.Helper()
 	refused := map[string]bool{}
 	for _, shell := range sedWriteShells {
-		for _, s := range sedWriteSessions() {
-			for _, p := range pairs {
-				got := decideHookLine(p.line, shell, env.Instance, env, s.b)
-				want := decideHookLine(p.like, shell, env.Instance, env, s.b)
+		for _, p := range pairs {
+			line, like := readHookLine(p.line, shell, env.Instance, env), readHookLine(p.like, shell, env.Instance, env)
+			for _, s := range sedWriteSessions() {
+				got, want := decideFor(line, s.b), decideFor(like, s.b)
 				if want.Verdict != VerdictNone {
 					refused[p.like] = true
 				}

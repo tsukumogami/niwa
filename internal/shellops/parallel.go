@@ -1316,8 +1316,9 @@ const (
 	dirMatch  = findMatch + "-dir"
 )
 
-// standIns finds the names above, and a loop item's mark, in a path.
-var standIns = regexp.MustCompile(findMatch + "(-item[0-9]+-|-name|-dir)?(" + nameStem + ")?|" + nameMatch + "(" + nameStem + ")?")
+// standIns finds the names above, and the mark of a loop's item or range
+// (forItemPaths), in a path.
+var standIns = regexp.MustCompile(findMatch + "(-(item|range-)[0-9]+-|-name|-dir)?(" + nameStem + ")?|" + nameMatch + "(" + nameStem + ")?")
 
 // WithoutStandIns returns p, a write target's path, as a person can read it:
 // UnknownPart in place of each name the classifier made up for one known only

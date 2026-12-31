@@ -1683,14 +1683,20 @@ compared with it. An existing file with more than one link is also compared by d
 inode against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
-directory, up to 2,000 files; and, on a budget of their own (100,000
+directory, while those trees hold fewer than 2,000 files and folders, GNU
+parallel's counted on their own; and, on a budget of their own (100,000
 entries each), the launch record copies under `.niwa-lineage-authority/`
-and the lineage entries under `.niwa-lineage/` that
-have more than one link, so a workspace with many of them doesn't push the
-home trees past the bound. Past that budget niwa can't tell which copy a
-file shares its inode with, so any existing file with more than one link
-counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
-write.
+and the lineage entries under `.niwa-lineage/` that have more than one link, so
+a workspace with many of them doesn't push the home trees past the bound. Past
+either bound niwa can't tell whether a file with more than one link is one of
+them, so a write to any such file is refused, with the reason `link-many` for
+the protected files and `link-unread` for the copies. Past the bound of 2,000
+files and folders, a file that belongs to another user and that you can't write
+to, such as a program in `/usr/bin`, isn't refused for this. To write to one
+that isn't protected, copy it to a new file with `cp`, remove it with `rm` (by a
+path without `..`), `mv` the new file there and run the write again, each as its
+own command. This separates the two names, so the other name keeps the old
+content. A non-literal target (`> "$F"`) isn't treated as a gate write.
 
 A folder removed as a whole is judged by all it holds. For `rm` with `-r`, and
 for a `find` that deletes all it finds (`-delete`, or `-exec rm -r`), the gate
@@ -2167,13 +2173,13 @@ A write in a `.niwa` directory whose name holds a part the gate can't know in
 advance is refused, whatever the part turns out to be: a variable the line
 never sets or sets to something the gate can't read (`cp x .niwa/$N`), a
 command's output (`echo x > .niwa/$(date +%F)`), a word `read` or `xargs`
-takes from its input, or a loop's variable when an item is one of these or the
-loop is past its limit of 256 paths. It counts from inside the directory too
-(`cd .niwa && rm "$N"`). In a `.claude` directory only a name directly in it
-counts, and only one that may be a settings file: `cp x .claude/$N` is refused, while
-`.claude/$N.md`, `.claude/rules/$N` and `.claude/skills/$N/SKILL.md` aren't.
-The rule is `gate-write`, no role lifts it, and the reason says what to do:
-write each file name in full.
+takes from its input, or a loop's variable when an item is one of these. It
+counts from inside the directory too (`cd .niwa && rm "$N"`). In a `.claude`
+directory only a name directly in it counts, and only one that may be a
+settings file: `cp x .claude/$N` is refused, while `.claude/$N.md`,
+`.claude/rules/$N` and `.claude/skills/$N/SKILL.md` aren't. The rule is
+`gate-write`, no role lifts it, and the reason says what to do: write each file
+name in full.
 
 Two directories of a `.niwa` directory are left out, `worktrees` and
 `dispatch-briefs`: a write to a checkout's own file (`cp x
@@ -2404,9 +2410,8 @@ the path (`for f in a b; do cp x out/$f; done` writes `out/a` and `out/b`)
 or names the directory the body works in (`for d in out; do cd "$d" && rm
 x; done`), in loops inside loops too. The gate fills in up to 256 such paths
 for a line, a loop's items times the paths its body writes through the
-variable, with loops inside loops multiplied. For a loop past that the
-variable in a path is a word known only at run time, so `cp x .niwa/$f` is
-refused there, whatever the items are. An item passed to a function (`for f in a
+variable, with loops inside loops multiplied. A line past that is refused, as
+the next paragraph says. An item passed to a function (`for f in a
 b; do g $f; done`) isn't filled in for the function's own writes. A loop with no `in` list writes each positional parameter
 a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
 Every literal word after the text is bound, past `$9` too (`${10}`), and
@@ -2433,6 +2438,42 @@ whose count isn't a literal number, one under a condition or in an `&&` or
 `shift` anywhere, in a subshell or another shell's text included, before or
 after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
 nothing binds `$@`, a loop with no `in` list writes the match.
+
+A command that holds too many names or files to check is refused, and the
+reason says so. This is a `gate-write` for every session, whatever the names
+are, no role lifts it, and the reason says what to do. `niwa gate explain`
+shows one of these reasons, or `link-many` for a file with another name:
+
+- `loop-names`: the loops on the line use more than 256 paths through their
+  variables, and write to one that is only partly the variable (`cp x out/$f`,
+  or `cd "$f" && rm x`) or to an item that holds `$HOME` or `$PWD`. A pattern
+  the body only reads (`ls "$f"/*.txt`) counts too. Split the loop into smaller
+  ones, each as its own command, with at most 64 words in a brace list or
+  range, or name the files. Where the body writes only the whole variable
+  (`rm "$f"`), each item is judged by itself, and only the items that hold
+  `$HOME` or `$PWD` count for the write. In a body that also writes another
+  path through it (`rm "$f"; cp x "$f.b"`), both count for every item.
+- `loop-work`: the loops together are too much work to check, for the length
+  of their paths or the depth of loops inside loops. Run the line as several
+  commands, each with fewer names per loop or fewer loops inside loops.
+- `brace-words`: the line uses a word with a brace list or range that makes more
+  than 64 words, or is over 16 KB. With a list (`{a,b,c}`) that is any command
+  that gets the word and does more than print it, a redirect, `set`, a loop
+  over it, or zsh's `argv=(...)`. With a range (`{1..100}`) it is a command
+  whose files the gate checks, such as `rm`, `cp`, `cat` or `head`, an alias or
+  a function on the line, a redirect, `set`, zsh's `argv=(...)` or the words
+  after the text of `sh -c`. It is also `git clean` with `-x` or `-X` and `git
+  stash` with `--all`, where the range is among the command's words, names the
+  folder it runs in, or was given to a `cd` before it. Such a command is refused
+  where the range is only a number or a message to it too (`for i in {1..100};
+  do head -n $i x; done`). Split it into lists of up to 64 words
+  (`rm f{1..64} f{65..100}`), or name the files.
+
+A list or range given straight to the shell's own `echo`, `printf` or `test`
+isn't refused for this. Nor is a loop refused for any of these three when its
+body holds only such commands, called by their plain names, sets no variable
+and redirects nothing to or from a file, a here-document or here-string
+included (`for i in {1..100}; do echo $i; done`).
 
 A `shift` or `set` in a loop or a pipeline leaves the parameters without a
 known place after it, as the loop may not run, and so does one with a
@@ -2899,8 +2940,9 @@ the line itself gives it (`N=notes`), and a command's output never does.
 A reason says that a path is protected, or what a folder holds, only where the
 gate found it, but for a few refusals while a `.claude` folder can't be listed.
 Where it couldn't finish looking (a pattern with too many matches, a folder known
-only at run time, a hard link among too many record copies, a settings folder it
-can't list), it says what it couldn't tell and that the path may be protected.
+only at run time, a hard link among too many protected files or record copies,
+a settings folder it can't list), it says what it couldn't tell and that the
+path may be protected.
 
 A character that doesn't print or shows as nothing, and a double quote, is
 shown as `?`. A path over 72 bytes keeps its first 20 and about its last 49,

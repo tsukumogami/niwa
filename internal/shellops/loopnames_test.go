@@ -17,48 +17,48 @@ func loopItems(prefix string, n int) string {
 	return b.String()
 }
 
-// loopTargets counts the files below out/ line names in full.
-func loopTargets(t *testing.T, line string) int {
+// loopTargets counts the files below out/ line names in full, and reports
+// whether the line is one that writes more than MaxLoopNames.
+func loopTargets(t *testing.T, line string) (n int, over bool) {
 	t.Helper()
 	r := Classify(line, Options{Cwd: "/w"})
 	for _, o := range r.Operations {
 		if o.Kind == Unresolved {
 			t.Errorf("%.60q is unresolved (%s)", line, o.Reason)
 		}
+		over = over || o.Kind == GateWrite && o.Reason == ReasonLoopNames
 	}
-	n := 0
 	for _, w := range r.Writes {
 		if strings.HasPrefix(w.Path, "out/") && !strings.Contains(w.Path, NonLiteral) {
 			n++
 		}
 	}
-	return n
+	return n, over
 }
 
 // A line's loops are filled in for up to MaxLoopNames targets, loops inside
 // loops multiplied and loops after each other added, the same loop again
 // counting once; past that the loop's variable stays unknown, and the line
-// itself is judged as ever.
+// is one with too many names.
 func TestLoopNamesLimit(t *testing.T) {
 	for _, c := range []struct {
 		name, line string
 		want       int
+		over       bool
 	}{
-		{"one loop at the limit", "for f in" + loopItems("f", MaxLoopNames) + "; do cp a out/$f; done", MaxLoopNames},
-		{"one loop past it", "for f in" + loopItems("f", MaxLoopNames+1) + "; do cp a out/$f; done", 0},
-		{"two writes at the limit", "for f in" + loopItems("f", MaxLoopNames/2) + "; do cp a out/$f; cp a out/$f.b; done", MaxLoopNames},
-		{"two writes past it", "for f in" + loopItems("f", MaxLoopNames/2+1) + "; do cp a out/$f; cp a out/$f.b; done", 0},
-		{"nested past it", "for d in" + loopItems("d", 17) + "; do for f in" + loopItems("f", 16) + "; do cp a out/$d/$f; done; done", 0},
-		{"after each other", "for f in" + loopItems("f", 250) + "; do cp a out/$f; done; for g in" + loopItems("g", 7) + "; do cp a out/$g; done", 250},
-		{"the same loop twice", strings.Repeat("for f in"+loopItems("f", 150)+"; do cp a out/$f; done; ", 2), 150},
+		{"one loop at the limit", "for f in" + loopItems("f", MaxLoopNames) + "; do cp a out/$f; done", MaxLoopNames, false},
+		{"one loop past it", "for f in" + loopItems("f", MaxLoopNames+1) + "; do cp a out/$f; done", 0, true},
+		{"two writes at the limit", "for f in" + loopItems("f", MaxLoopNames/2) + "; do cp a out/$f; cp a out/$f.b; done", MaxLoopNames, false},
+		{"two writes past it", "for f in" + loopItems("f", MaxLoopNames/2+1) + "; do cp a out/$f; cp a out/$f.b; done", 0, true},
+		{"nested past it", "for d in" + loopItems("d", 17) + "; do for f in" + loopItems("f", 16) + "; do cp a out/$d/$f; done; done", 0, true},
+		// The inner loop's names count too: a few beside the 15 times 16.
+		{"nested under it", "for d in" + loopItems("d", 15) + "; do for f in" + loopItems("f", 16) + "; do cp a out/$d/$f; done; done", 15 * 16, false},
+		{"after each other", "for f in" + loopItems("f", 250) + "; do cp a out/$f; done; for g in" + loopItems("g", 7) + "; do cp a out/$g; done", 250, true},
+		{"the same loop twice", strings.Repeat("for f in"+loopItems("f", 150)+"; do cp a out/$f; done; ", 2), 150, false},
 	} {
-		if got := loopTargets(t, c.line); got != c.want {
-			t.Errorf("%s: %d targets named, want %d", c.name, got, c.want)
+		if got, over := loopTargets(t, c.line); got != c.want || over != c.over {
+			t.Errorf("%s: %d targets named, over %t, want %d, %t", c.name, got, over, c.want, c.over)
 		}
-	}
-	// The inner loop's names count too: a few beside the 15 times 16.
-	if got := loopTargets(t, "for d in"+loopItems("d", 15)+"; do for f in"+loopItems("f", 16)+"; do cp a out/$d/$f; done; done"); got != 15*16 {
-		t.Errorf("nested under the limit: %d targets named, want %d", got, 15*16)
 	}
 }
 
@@ -93,6 +93,46 @@ func TestLoopNamesLarge(t *testing.T) {
 		}
 		if took := time.Since(at); took > 30*time.Second {
 			t.Errorf("%s took %s", name, took)
+		}
+	}
+}
+
+// A path shown to a person has no mark of the classifier's in it.
+func TestWithoutStandInsShowsNoMark(t *testing.T) {
+	for _, mark := range []string{findMatch, findMatch + "-item1-", rangeMark + "12-", bareMatch, dirMatch, nameMatch} {
+		if got, want := WithoutStandIns("out/"+mark+".b"), "out/"+UnknownPart+".b"; got != want {
+			t.Errorf("%s: shown as %s, want %s", mark, got, want)
+		}
+	}
+}
+
+// limitsNoted are the limits on names line is refused for.
+func limitsNoted(line string) (out []string) {
+	for _, o := range Classify(line, Options{Cwd: "/w"}).Operations {
+		if o.Kind == GateWrite && slices.Contains([]string{ReasonLoopNames, ReasonLoopWork, ReasonBraceWords}, o.Reason) {
+			out = append(out, o.Reason)
+		}
+	}
+	return out
+}
+
+// A line is refused only for the limit it is past: a short list after loops
+// that take too much work isn't one with too many words.
+func TestLimitNotedIsTheOnePassed(t *testing.T) {
+	work := "for a in" + loopItems("a", 200) + "; do cp x out/$a/" + strings.Repeat("a", 22000) + "; done"
+	many := "rm -f {b" + strings.ReplaceAll(loopItems("a", MaxBraceWords), " ", ",") + "}"
+	for _, c := range []struct {
+		name, line string
+		want       []string
+	}{
+		{"too much work", work, []string{ReasonLoopWork}},
+		{"a short list after it", work + "; rm -f {b,c}", []string{ReasonLoopWork}},
+		{"a short list in a loop after it", work + "; for a in a; do echo x > out/$a/" + strings.Repeat("a", 60000) + " > out/{b,c}; done", []string{ReasonLoopWork}},
+		{"a long list after it", work + "; " + many, []string{ReasonLoopWork, ReasonBraceWords}},
+		{"a long list", many, []string{ReasonBraceWords}},
+	} {
+		if got := limitsNoted(c.line); !slices.Equal(got, c.want) {
+			t.Errorf("%s: noted %v, want %v", c.name, got, c.want)
 		}
 	}
 }

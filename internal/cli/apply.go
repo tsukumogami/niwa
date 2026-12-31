@@ -182,7 +182,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	}
 
 	configDir := filepath.Dir(configPath)
-	result, err := config.Load(configPath)
+	result, err := loadConfigExplainingAside(configPath)
 	if err != nil {
 		return err
 	}
@@ -514,6 +514,31 @@ func rootOnlySkipLine(n int) string {
 		return "niwa: refreshed the workspace root only; 1 instance was not re-converged (pass --cascade to re-converge it)"
 	}
 	return fmt.Sprintf("niwa: refreshed the workspace root only; %d instances were not re-converged (pass --cascade to re-converge them)", n)
+}
+
+// loadConfigExplainingAside gives apply and create the same two-folder diagnostic
+// as discovery when they read a path straight from the registry.
+func loadConfigExplainingAside(path string) (*config.ParseResult, error) {
+	result, err := config.Load(path)
+	if !errors.Is(err, fs.ErrNotExist) || filepath.Base(path) != config.ConfigFile {
+		return result, err
+	}
+
+	// Only take the snapshot lock when there is a previous config to check.
+	// A refresh can pass through this layout while swapping the folders.
+	dir := filepath.Dir(path)
+	if _, statErr := os.Stat(filepath.Join(dir+config.PrevSuffix, config.ConfigFile)); statErr != nil {
+		return nil, err
+	}
+	release, lockErr := config.AcquireSnapshotLock(dir)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer release()
+	if aside := config.ConfigAsideError(dir); aside != nil {
+		return nil, aside
+	}
+	return nil, err
 }
 
 // resolveRegistryScope looks up a workspace name in the global registry and

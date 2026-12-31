@@ -14,10 +14,10 @@ func samePWDVerdict(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
 	env, inst := protectFixture(t)
 	for _, shell := range sedWriteShells {
-		for _, s := range inPlaceSessions() {
-			for _, p := range pairs {
-				want := decideHookLine(p.like, shell, inst, env, s.b)
-				got := decideHookLine(p.line, shell, inst, env, s.b)
+		for _, p := range pairs {
+			like, line := readHookLine(p.like, shell, inst, env), readHookLine(p.line, shell, inst, env)
+			for _, s := range inPlaceSessions() {
+				want, got := decideFor(like, s.b), decideFor(line, s.b)
 				if got.Verdict != want.Verdict || got.Rule != want.Rule {
 					t.Errorf("%s, %s: %s: %s/%s %q, want %s/%s as %s", shell, s.name, p.line, got.Verdict, got.Rule, got.Reason, want.Verdict, want.Rule, p.like)
 				}

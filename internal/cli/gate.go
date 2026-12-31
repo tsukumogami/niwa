@@ -1180,8 +1180,8 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				op.Reason = gate.ClaudeSessionWrite(expanded, env)
 			}
 			if known && op.Reason == "" && op.LiftStop == "" && op.LiftPaths == nil && op.LiftFull == nil {
-				if op.Reason = gate.SecretFileWrite(expanded, env); op.Reason == "" && gate.LinkUnread(expanded, env) {
-					op.Reason = gate.ReasonLinkUnread
+				if op.Reason = gate.SecretFileWrite(expanded, env); op.Reason == "" {
+					op.Reason = gate.LinkUnread(expanded, env)
 				}
 			}
 			in.Operations = []shellops.Operation{op}

@@ -304,6 +304,7 @@ func (c *classifier) readRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, dep
 	}
 	add := func() {
 		for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
+			c.noteWords([]arg{a}, sc.dirOrEmpty())
 			argv := []arg{{val: ReadRedirect, literal: true}, a}
 			cmd := Command{Argv: words(argv), Patterns: patterns(argv), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)}
 			if cmd.Argv[1] == NonLiteral && cmd.Patterns == nil {

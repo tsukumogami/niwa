@@ -200,8 +200,8 @@ func TestGhGlobMayBeAFlag(t *testing.T) {
 		{name: "a question mark beside the tag", cmd: "gh release edit v1 ?-draft=false", want: "?release-create"},
 		{name: "a glob before the tag", cmd: "gh release edit *draft=false v1", want: "?release-create"},
 		{name: "a glob beside an alias", cmd: "gh alias set x 'pr view' ?-shell", want: ghAll},
-		{name: "a long brace word beside repo sync", cmd: "gh repo sync {--force" + strings.Repeat(",", 70) + "}", want: "?force-push"},
-		{name: "a long brace word beside the tag", cmd: "gh release edit v1 {--draft=false" + strings.Repeat(",", 70) + "}", want: "?release-create"},
+		{name: "a long brace word beside repo sync", cmd: "gh repo sync {--force" + strings.Repeat(",", 70) + "}", want: "gate-write ?force-push"},
+		{name: "a long brace word beside the tag", cmd: "gh release edit v1 {--draft=false" + strings.Repeat(",", 70) + "}", want: "gate-write ?release-create"},
 
 		{name: "a glob whose start is written out, repo sync", cmd: "gh repo sync o/r-*", want: ""},
 		{name: "a glob whose start is written out, release edit", cmd: "gh release edit v* -n x", want: ""},

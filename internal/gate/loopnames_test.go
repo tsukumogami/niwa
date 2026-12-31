@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
 // A for loop's literal item reads as the name written out, wherever in a
@@ -138,7 +139,7 @@ func TestLoopNameBudget(t *testing.T) {
 }
 
 // A loop that goes into each of its folders is judged by what it writes there,
-// however many folders it lists.
+// for up to MaxLoopNames paths; one that writes more is refused.
 func TestLoopDirectoriesMany(t *testing.T) {
 	env, _ := protectFixture(t)
 	for _, n := range []int{1, 10, 40, 64, 256, 300} {
@@ -150,16 +151,20 @@ func TestLoopDirectoriesMany(t *testing.T) {
 			}
 		}
 		list := strings.Join(dirs, " ")
-		for _, body := range []string{
-			`(cd $d && rm -rf *.o)`,
-			`(cd "$d" && rm -f a.o *.tmp)`,
-			`cd $d && rm -rf *.o && cd -`,
-			`pushd $d && rm -rf *.o; popd`,
+		for body, writes := range map[string]int{
+			`(cd $d && rm -rf *.o)`:        1,
+			`(cd "$d" && rm -f a.o *.tmp)`: 2,
+			`cd $d && rm -rf *.o && cd -`:  1,
+			`pushd $d && rm -rf *.o; popd`: 1,
 		} {
+			want, why := VerdictNone, ""
+			if n*writes > shellops.MaxLoopNames {
+				want, why = VerdictDeny, reasonLoopNames
+			}
 			for _, shell := range sedWriteShells {
 				_, v := decideLineDirs(t, `for d in `+list+`; do `+body+`; done`, shell, env.Instance, env, bound(authority.Autonomous, authority.PermissionModeNone))
-				if v.Verdict != VerdictNone {
-					t.Errorf("%s: %q in %d folders: %s (%s), want none", shell, body, n, v.Verdict, v.Reason)
+				if v.Verdict != want || v.Reason != why {
+					t.Errorf("%s: %q in %d folders: %s (%s), want %s", shell, body, n, v.Verdict, v.Reason, want)
 				}
 			}
 		}

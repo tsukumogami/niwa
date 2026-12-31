@@ -323,13 +323,21 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 		out.Steps = recordSteps(items, reading{})
 		return out
 	}
-	var items []*item
+	// A line past a limit keeps the reason it has for anything else, so the
+	// limits' items come last.
+	var items, limits []*item
 	for i := range in.Operations {
-		items = append(items, opItem(&in.Operations[i], p, in.Instance))
+		it := opItem(&in.Operations[i], p, in.Instance)
+		if limitReasons[it.op.Reason] != "" {
+			limits = append(limits, it)
+			continue
+		}
+		items = append(items, it)
 	}
 	for i := range in.Commands {
 		items = append(items, commandItems(&in.Commands[i], in.Commands, in.Text, p, in.DefaultHarness, in.NiwaFlags)...)
 	}
+	items = append(items, limits...)
 
 	needBind := false
 	for _, it := range items {
@@ -592,8 +600,12 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonTakesMany
 		case treeReasons[op.Reason] != "":
 			it.why = treeReasons[op.Reason]
+		case limitReasons[op.Reason] != "":
+			it.why = limitReasons[op.Reason]
 		case op.Reason == ReasonLinkUnread:
 			it.why = reasonLinkUnread
+		case op.Reason == ReasonLinkMany:
+			it.why = reasonLinkMany
 		case op.Reason == ReasonSettingsUnread:
 			it.why = reasonSettingsUnread
 		case op.Reason == ReasonPathSpace:

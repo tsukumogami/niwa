@@ -152,14 +152,12 @@ func (c *classifier) takesMove(inv *gitInvocation, to arg) {
 	}
 }
 
-// gitTakes records what the git command name takes away, in ClassifyTakes'
-// reading only.
+// gitTakes records what the git command name takes away (addTakes).
 func (c *classifier) gitTakes(name string, args []arg, inv *gitInvocation, via string) {
-	switch {
-	case c.opts.takes == nil:
-	case name == "clean":
+	switch name {
+	case "clean":
 		c.gitClean(args, inv, via)
-	case name == "stash":
+	case "stash":
 		c.gitStash(args, inv, via)
 	}
 }
@@ -282,8 +280,14 @@ func longOption(v, name string, least int) bool {
 
 // addTakes records paths, or the whole folder where there are none, as what
 // a git command run in inv's directory takes away. A path the shell expands
-// is kept as a pattern in the folder before its first special character.
+// is kept as a pattern in the folder before its first special character. The
+// line's limits count the command in every reading; what it takes is recorded
+// in ClassifyTakes' only.
 func (c *classifier) addTakes(paths []arg, t Take, inv *gitInvocation, via string) {
+	c.opts.limits.noteTakes()
+	if c.opts.takes == nil {
+		return
+	}
 	c.opts.takes.seen = true
 	t.Rel, t.Lost, t.Via = inv.takes.rel, inv.takes.lost, via
 	var specs []string

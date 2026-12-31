@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"unicode"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
@@ -71,14 +73,16 @@ type PathEnv struct {
 // with more than one link is compared. A variable so a test can lower it.
 var maxRecordCopies = 100000
 
+// maxAnchorFiles bounds the files and folders read for the hard-link check
+// (treeFiles). A variable so a test can lower it.
+var maxAnchorFiles = 2000
+
 // Work bounds, counted so a verdict doesn't depend on the host's speed.
 const (
 	// MaxGlobMatches and MaxGlobEntries bound a literal glob's expansion;
 	// past either the write is a gate-write for every session.
 	MaxGlobMatches = 1000
 	MaxGlobEntries = 10000
-	// maxAnchorFiles bounds the files collected for the hard-link check.
-	maxAnchorFiles = 2000
 	// maxLinkHops bounds symlink resolution, as the kernel's ELOOP does.
 	maxLinkHops = 40
 )
@@ -211,9 +215,10 @@ func joinRaw(dir, p string) string {
 
 // ParallelConfigWrite reports whether p is a path ProtectedWrite protects
 // only because it is, holds or is a hard link to GNU parallel's
-// configuration. One protected for another reason too isn't.
+// configuration. One protected for another reason too isn't, nor is one that
+// only may be such a link (LinkUnread).
 func ParallelConfigWrite(p string, env PathEnv) bool {
-	if !ProtectedWrite(p, env) {
+	if !ProtectedWrite(p, env) || LinkUnread(p, env) != "" {
 		return false
 	}
 	env.noParallel = true
@@ -578,8 +583,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			noLift := stop == "" && lifts == nil && full == nil
 			if op.Reason == "" && !encloses && !globOver && (noLift || shellops.IsInterpreterVia(w.Via)) {
 				// Of a glob, target is the one match the reason shows.
-				if op.Reason = SecretFileWrite(target, e); op.Reason == "" && noLift && LinkUnread(target, e) {
-					op.Reason = ReasonLinkUnread
+				if op.Reason = SecretFileWrite(target, e); op.Reason == "" && noLift {
+					op.Reason = LinkUnread(target, e)
 				}
 			}
 			if encloses || hasGlob(w.Path) && !globOver && enclosesProtected(target, e) {
@@ -818,7 +823,9 @@ func (a *anchors) holdsBelow(q string) bool {
 
 // globWriters are the write-capable commands whose operands GlobWrites
 // reads; lastOnly marks the ones that write only their last operand: the last
-// word, or Command.Dest where options follow it.
+// word, or Command.Dest where options follow it. writesWord in
+// internal/shellops has the same programs and the same rule
+// (TestGlobWritersAreTheClassifiersWriters).
 var globWriters = map[string]bool{
 	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
 	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
@@ -1613,7 +1620,8 @@ func protectedIn(dir string) string {
 
 // sameFile reports whether the existing file at p is one of the concrete
 // protected files under another name (a hard link), or may be one that niwa
-// can't list.
+// can't list or that is past what concreteFiles lists. The last leaves out
+// another user's file that the gate's user can't write to (othersReadOnly).
 func (a *anchors) sameFile(p string) bool {
 	info, err := os.Stat(p)
 	if err != nil || !info.Mode().IsRegular() {
@@ -1624,50 +1632,59 @@ func (a *anchors) sameFile(p string) bool {
 	if n, ok := linkCount(info); ok && n < 2 {
 		return false
 	}
-	files, unread := a.concreteFiles()
+	files, unread, over := a.concreteFiles()
 	for _, f := range files {
 		if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
 			return true
 		}
 	}
 	linked, _ := a.linkedCopy(info)
-	return linked || unread
+	return linked || unread || over && !othersReadOnly(p, info)
 }
 
-// LinkUnread reports whether a write to p, a path ProtectedWrite protects, is
-// refused only because p has another name and niwa can't tell whether it is
-// one of the launch record copies, of which there are too many, or a settings
-// file, in a folder it can't list. It decides only the reason's wording, which
-// then doesn't say p is protected.
-func LinkUnread(p string, env PathEnv) bool {
+// LinkUnread returns a reason when a write to p, a path ProtectedWrite
+// protects, is refused only because p has another name and niwa can't tell
+// whose, and "" otherwise. ReasonLinkUnread says it may be one of the launch
+// record copies, of which there are too many, or a settings file, in a folder
+// niwa can't list; ReasonLinkMany that either set of protected trees holds
+// maxAnchorFiles files and folders or more. It decides only the reason's
+// wording, which then doesn't say p is protected.
+func LinkUnread(p string, env PathEnv) string {
 	written, resolved, ok := pathReadings(p, env.Cwd)
 	if !ok {
-		return false
+		return ""
 	}
 	a := newAnchors(env)
-	unread := false
+	unread, many := false, false
 	for i, r := range append([]string{written}, resolved...) {
 		if patternProtected(splitFold(r)) || a.covers(r) || i > 0 && holdsProtected(r) {
-			return false
+			return ""
 		}
 		info, err := os.Stat(r)
 		if i == 0 || err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		files, unlisted := a.concreteFiles()
+		files, unlisted, over := a.concreteFiles()
 		for _, f := range files {
 			if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
-				return false
+				return ""
 			}
 		}
 		linked, sure := a.linkedCopy(info)
 		if linked && sure {
-			return false
+			return ""
 		}
 		n, ok := linkCount(info)
 		unread = unread || linked || unlisted && (!ok || n > 1)
+		many = many || over && (!ok || n > 1) && !othersReadOnly(r, info)
 	}
-	return unread
+	switch {
+	case unread:
+		return ReasonLinkUnread
+	case many:
+		return ReasonLinkMany
+	}
+	return ""
 }
 
 // linkedCopy reports whether info is one of the launch record copies under
@@ -1711,8 +1728,10 @@ func (a *anchors) linkedCopy(info os.FileInfo) (linked, sure bool) {
 // maxAnchorFiles: the file anchors, the instance's and workspace root's
 // settings and authority record, the niwa binaries on PATH, and the files
 // in the protected trees and the instance's .claude directory. unread is set
-// when one of the folders with settings files can't be listed.
-func (a *anchors) concreteFiles() (out []string, unread bool) {
+// when one of the folders with settings files can't be listed, and over when
+// either set of protected trees (trees and parallelTrees) holds
+// maxAnchorFiles files and folders or more.
+func (a *anchors) concreteFiles() (out []string, unread, over bool) {
 	out = append(out, a.files...)
 	// Both Claude Code config directories are listed, CLAUDE_CONFIG_DIR's
 	// and home's .claude, for the reason given where the trees are added.
@@ -1733,21 +1752,22 @@ func (a *anchors) concreteFiles() (out []string, unread bool) {
 	for _, d := range a.pathDirs {
 		out = append(out, filepath.Join(d, "niwa"))
 	}
-	out = append(out, treeFiles(a.trees, nil)...)
+	files, over := treeFiles(a.trees, nil)
+	out = append(out, files...)
 	work := func(tree, dir string) bool { return a.inParallelWork(splitFold(dir), splitFold(tree)) }
-	for _, f := range treeFiles(a.parallelTrees, work) {
+	files, more := treeFiles(a.parallelTrees, work)
+	for _, f := range files {
 		if splitFold(filepath.Base(f))[0] != fWillCite {
 			out = append(out, f)
 		}
 	}
-	return out, unread
+	return out, unread, over || more
 }
 
 // treeFiles lists the regular files under trees, in order, stopping after
-// maxAnchorFiles entries in all. A directory skip reports true for, given
-// the tree and the directory, isn't read; nil skips none.
-func treeFiles(trees []string, skip func(tree, dir string) bool) []string {
-	var out []string
+// maxAnchorFiles entries in all, which over reports. A directory skip reports
+// true for, given the tree and the directory, isn't read; nil skips none.
+func treeFiles(trees []string, skip func(tree, dir string) bool) (out []string, over bool) {
 	budget := maxAnchorFiles
 	for _, tr := range trees {
 		_ = filepath.WalkDir(tr, func(p string, d os.DirEntry, err error) error {
@@ -1767,10 +1787,10 @@ func treeFiles(trees []string, skip func(tree, dir string) bool) []string {
 			return nil
 		})
 		if budget <= 0 {
-			break
+			return out, true
 		}
 	}
-	return out
+	return out, false
 }
 
 func joinIf(base string, parts ...string) string {
@@ -2211,6 +2231,39 @@ func globstar(cur []string, g *globReader, last, follow bool) (next []string, ov
 // (the Nlink field of syscall.Stat_t on every unix), read by name so this
 // file needs no build tags. ok is false where the record has none.
 func linkCount(info os.FileInfo) (uint64, bool) {
+	return statNumber(info, "Nlink")
+}
+
+// fileOwner returns the user id a file belongs to, read as linkCount reads
+// its count. A variable, since a test can't make another user's file.
+var fileOwner = func(info os.FileInfo) (uint64, bool) {
+	return statNumber(info, "Uid")
+}
+
+// writeAccess returns the system's answer to whether the gate's user may write
+// to the file p leads to, every link followed, and nil for yes. A variable,
+// since a test doesn't make a read-only volume.
+var writeAccess = func(p string) error {
+	return unix.Faccessat(unix.AT_FDCWD, p, unix.W_OK, unix.AT_EACCESS)
+}
+
+// othersReadOnly reports whether the file p leads to, which info describes,
+// belongs to another user than the gate's and the gate's user can't write to
+// it: its mode or the system forbids that, as for a program in /usr/bin, or
+// its volume is read-only. An owner that can't be read or any other error from
+// writeAccess is no, and so is every file when the gate runs as root.
+func othersReadOnly(p string, info os.FileInfo) bool {
+	uid := os.Geteuid()
+	owner, ok := fileOwner(info)
+	if uid <= 0 || !ok || owner == uint64(uid) {
+		return false
+	}
+	err := writeAccess(p)
+	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EROFS)
+}
+
+// statNumber returns the named number of a file's platform stat record.
+func statNumber(info os.FileInfo, name string) (uint64, bool) {
 	v := reflect.ValueOf(info.Sys())
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
@@ -2221,7 +2274,7 @@ func linkCount(info os.FileInfo) (uint64, bool) {
 	if v.Kind() != reflect.Struct {
 		return 0, false
 	}
-	f := v.FieldByName("Nlink")
+	f := v.FieldByName(name)
 	if !f.IsValid() {
 		return 0, false
 	}

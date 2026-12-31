@@ -149,7 +149,8 @@ func TestUnknownNameElsewhere(t *testing.T) {
 	)
 }
 
-// Past the limit on the paths a loop fills in, its variable is such a name.
+// A loop that writes more paths than the gate fills in is refused, wherever
+// they are.
 func TestUnknownNamePastLoopLimit(t *testing.T) {
 	env, _ := protectFixture(t)
 	loop := func(n int, body string) string {
@@ -161,9 +162,9 @@ func TestUnknownNamePastLoopLimit(t *testing.T) {
 	}
 	unknownNameCases(t, env, env.Instance, false,
 		loop(shellops.MaxLoopNames, `cp x .claude/$n`),
-		loop(shellops.MaxLoopNames+1, `cp x out/$n`),
 	)
 	unknownNameCases(t, env, env.Instance, true,
+		loop(shellops.MaxLoopNames+1, `cp x out/$n`),
 		loop(shellops.MaxLoopNames+1, `cp x .claude/$n`),
 	)
 }
