@@ -33,7 +33,9 @@ var sourceCmd = &cobra.Command{
 
 Subcommands:
   inspect    Read-only probe of a source slug — reports rank, resolved subpath,
-             and ambiguity/no-marker errors without writing anything to disk.`,
+             and ambiguity/no-marker errors, and writes nothing to disk itself.
+
+` + watcherCheckHelp,
 }
 
 var sourceInspectCmd = &cobra.Command{
@@ -50,10 +52,12 @@ For example:
     niwa source inspect dangazineu/foo
     niwa source inspect github.com/dangazineu/foo:.niwa@main
 
-The command is read-only: it fetches the source tarball, inspects only the
-header-level entries to find marker files (.niwa/workspace.toml for rank-1
+The command itself is read-only: it fetches the source tarball, inspects only
+the header-level entries to find marker files (.niwa/workspace.toml for rank-1
 or workspace.toml at the repo root for rank-2), and emits either a
 human-readable summary or a JSON object describing what it found.
+
+` + watcherCheckHelp + `
 
 Exit codes:
   0    successful probe (rank resolved unambiguously)

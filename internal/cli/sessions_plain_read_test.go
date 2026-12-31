@@ -187,7 +187,11 @@ func TestSessionsHelpSaysItStartsNoWatcher(t *testing.T) {
 // in its help.
 func TestHelpOfReadsAfterTheWatcherCheckSaysSo(t *testing.T) {
 	const says = "Before it runs, niwa checks that the session watcher is up, and may start or replace it."
-	for _, cmd := range []*cobra.Command{observeAtLoginStatusCmd, observeFoldersCmd, watchDraftCmd, newInstanceStatePathCmd()} {
+	for _, cmd := range []*cobra.Command{
+		observeAtLoginStatusCmd, observeFoldersCmd, watchDraftCmd, newInstanceStatePathCmd(),
+		sourceCmd, sourceInspectCmd, newWorkspaceCmd(), newWorkspaceListCmd(), newWorkspaceCheckCmd(),
+		watchScheduleInstallCmd, // its --dry-run
+	} {
 		if help := strings.Join(strings.Fields(cmd.Long), " "); !strings.Contains(help, says) {
 			t.Errorf("the help of %s doesn't say %q", cmd.CommandPath(), says)
 		}

@@ -45,8 +45,9 @@ func newWorkspaceCmd() *cobra.Command {
 
 niwa workspace list prints every workspace in the registry with what its root
 holds. niwa workspace check <folder> says whether a folder is a workspace root
-with a configuration niwa can use. Neither writes, takes a lock or repairs
-anything, and neither makes a network call.
+with a configuration niwa can use. Neither command itself writes, takes a lock
+or repairs anything, and neither makes a network call.
+` + watcherCheckHelp + `
 
 niwa workspace make makes a workspace in a folder from a list of
 repositories, registers it and creates its first instance. niwa workspace
@@ -65,8 +66,11 @@ its root. A stale entry, whose root is gone or no longer holds a workspace, is
 listed with that state. For a root that holds a workspace the row also counts
 its instances and the distinct repositories their last apply recorded.
 
-The listing reads the registry and the disk only. A root registered under two
-names, or reached through a symlink, is read once and listed under each name.
+The listing itself reads the registry and the disk only. A root registered
+under two names, or reached through a symlink, is read once and listed under
+each name.
+
+` + watcherCheckHelp + `
 
 --json prints one niwa.workspace.list/v1 document, or a niwa.refusal/v1
 document on a refusal.`,
@@ -91,8 +95,11 @@ when there is one); its configuration can't be read; the configuration isn't
 valid TOML; or it fails niwa's checks.
 
 The configuration is validated in memory. Secret references aren't resolved,
-so the check runs no provider and makes no network call. Nothing is written,
-no lock is taken and an interrupted refresh is reported, not repaired.
+so the check runs no provider and makes no network call. The command itself
+writes nothing and takes no lock, and an interrupted refresh is reported, not
+repaired.
+
+` + watcherCheckHelp + `
 
 --json prints one niwa.workspace.check/v1 document, or a niwa.refusal/v1
 document on a refusal.`,

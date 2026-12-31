@@ -57,7 +57,10 @@ and earlier make the check there too. A program that polls `niwa sessions` and
 wants the watcher kept up runs `niwa observe ensure` as well. Where such a
 program is all that runs niwa, a watcher that died otherwise stays down until
 someone runs another niwa command, a scheduled `niwa watch` pass runs or the
-[login item](#starting-at-login) does.
+[login item](#starting-at-login) does. With an [alert
+route](#alerting-a-person) set, a watcher that is down sends no alerts, armed or
+not, so where nothing but `niwa sessions` runs regularly, turn on the login item
+or run `niwa observe ensure` regularly.
 
 When the observer starts, once it holds the lock and before its first pass,
 it fills in the sessions dispatched before it was running. It reads the
@@ -272,9 +275,9 @@ running, and `niwa observe at-login on` over a record it can't read.
 ### Starting at login
 
 A restart of the host ends the watcher, and it comes back with the next niwa
-command that makes the check. On a host with a `niwa watch schedule` that is the first
-scheduled pass after the restart, so such a host already gets its watcher
-back. On any other host, `niwa observe at-login on` installs a login item
+command that makes the check, which `niwa sessions` doesn't. On a host with a
+`niwa watch schedule` that is the first scheduled pass after the restart, so
+such a host already gets its watcher back. On any other host, `niwa observe at-login on` installs a login item
 that does it. It is off until a person turns it on.
 
 ```

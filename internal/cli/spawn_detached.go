@@ -229,7 +229,7 @@ const observerRestartedLine = "niwa: started the session watcher again"
 // goes on: the watcher is never a reason for a command to fail.
 const observerRestartFailedLine = "niwa: the session watcher isn't running and couldn't be restarted: "
 
-// watcherCheckHelp ends the help of a command that only reads or changes
+// watcherCheckHelp is in the help of a command that only reads or changes
 // nothing itself, but that niwa makes the watcher check before. Programs and
 // people take "changes nothing" for the whole run, so the help says what the run
 // may do.
