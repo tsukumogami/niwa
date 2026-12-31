@@ -33,12 +33,19 @@ func markerUnreadableError(dir string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return removalpass.WithAnswer(fmt.Errorf("nothing was removed: instance %s was kept: its marker can't be read: %v; %s",
-			name, removal.ScrubEvidence(removalpass.ErrText(err), 200), way), clidoc.AnswerCouldNotCheck)
+		return markerUnread(dir, err)
 	}
 	if _, err := workspace.LoadState(dir); err != nil {
-		return removalpass.WithAnswer(fmt.Errorf("nothing was removed: instance %s was kept: its marker can't be read: %v; %s",
-			name, removal.ScrubEvidence(err.Error(), 200), way), clidoc.AnswerCouldNotCheck)
+		return markerUnread(dir, err)
 	}
 	return nil
+}
+
+// markerUnread is the refusal for a directory whose marker couldn't be loaded, for
+// the reason err. It gives the file's path itself, so err goes without it, and only
+// err is shortened.
+func markerUnread(dir string, err error) error {
+	name := removal.ScrubEvidence(filepath.Base(dir), 80)
+	return removalpass.WithAnswer(fmt.Errorf("nothing was removed: instance %s was kept: its marker, %s, can't be read: %v; repair that and run the same command again, or %s",
+		name, removal.ScrubEvidence(filepath.Join(dir, workspace.StateDir, workspace.StateFile), 4096), removal.ScrubEvidence(removalpass.ErrText(err), 200), moveOut([]string{name})), clidoc.AnswerCouldNotCheck)
 }

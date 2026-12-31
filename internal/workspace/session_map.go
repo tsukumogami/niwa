@@ -175,6 +175,9 @@ type SessionMapping struct {
 	// placeUnder gave it another spelling, and placedPath is that spelling.
 	// WriteSessionMapping uses them to put the record's own back.
 	recordedPath, placedPath string
+	// pathlessFile is the name of the record's file when it gives no
+	// InstancePath, for Pathless.
+	pathlessFile string
 }
 
 // MayName reports whether m's path couldn't be resolved and m might still
@@ -509,10 +512,47 @@ func ListSessionMappingsLocked(workspaceRoot string) ([]SessionMapping, error) {
 
 // UnreadRecordError is why one session record couldn't be read or parsed. File
 // is the record's file name, which niwa makes from the session's id.
+// InstancePath and InstanceName are what the record says of its instance, each
+// read by itself, and empty when it doesn't or that can't be read either. So is
+// Created, when the record was written.
 type UnreadRecordError struct {
-	File  string
-	doing string
-	Err   error
+	File                       string
+	InstancePath, InstanceName string
+	Created                    time.Time
+	doing                      string
+	Err                        error
+}
+
+// SessionID is the session the file is named for, or "" when it isn't named
+// for one.
+func (e *UnreadRecordError) SessionID() string {
+	id := strings.TrimSuffix(e.File, ".json")
+	if !ValidSessionID(id) {
+		return ""
+	}
+	return id
+}
+
+// Pathless is m as a damaged record when it names no instance path, and nil
+// otherwise. It is known only of a mapping ReadSessionStore gave.
+func (m SessionMapping) Pathless() *UnreadRecordError {
+	if m.pathlessFile == "" {
+		return nil
+	}
+	return &UnreadRecordError{File: m.pathlessFile, InstanceName: m.InstanceName, Created: m.Created, doing: "reading", Err: errors.New("it gives no instance_path")}
+}
+
+// readInstance fills in what data, a record that doesn't parse as a whole,
+// says of its instance.
+func (e *UnreadRecordError) readInstance(data []byte) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return
+	}
+	// A field of another type leaves the string empty, which says nothing.
+	_ = json.Unmarshal(fields["instance_path"], &e.InstancePath)
+	_ = json.Unmarshal(fields["instance_name"], &e.InstanceName)
+	_ = json.Unmarshal(fields["created"], &e.Created)
 }
 
 func (e *UnreadRecordError) Error() string {
@@ -523,9 +563,10 @@ func (e *UnreadRecordError) Unwrap() error { return e.Err }
 
 // ReadSessionStore is ListSessionMappings that also returns, in unread, why
 // each record it skipped couldn't be read or parsed, each an
-// *UnreadRecordError.
-// Which instance such a record names can't be told, so it may be any. A record
-// deleted between the listing and its read is in neither result.
+// *UnreadRecordError. Which instance such a record is of is
+// removalpass.UnreadMayName's to say. A record without an instance_path is among
+// the mappings, and no better (Pathless). A record deleted between the listing
+// and its read is in neither result, and neither is a folder.
 //
 // All records are read from one .niwa, also while a refresh replaces it. No
 // store in a .niwa that is there means no records. A .niwa that is missing, or
@@ -606,6 +647,9 @@ func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionM
 	for _, s := range stored {
 		switch {
 		case s.Unread == nil:
+			if s.Mapping.InstancePath == "" {
+				s.Mapping.pathlessFile = s.File
+			}
 			mappings = append(mappings, s.Mapping)
 		case config.StoreUnread(s.Unread.Err):
 			return nil, nil, &fs.PathError{Op: "open", Path: filepath.Join(sessionsDir(workspaceRoot), s.File), Err: s.Unread.Err}
@@ -652,6 +696,7 @@ func readStoredSessions(dir *os.Root, workspaceRoot string) ([]StoredSession, er
 			s.Unread = &UnreadRecordError{File: s.File, doing: "reading", Err: err}
 		} else if err := json.Unmarshal(data, &s.Mapping); err != nil {
 			s.Mapping, s.Unread = SessionMapping{}, &UnreadRecordError{File: s.File, doing: "parsing", Err: err}
+			s.Unread.readInstance(data)
 		}
 		stored = append(stored, s)
 	}

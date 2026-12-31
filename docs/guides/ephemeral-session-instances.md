@@ -233,59 +233,164 @@ and any friendly slug is cosmetic metadata in `label`.
 
 ### When a session record is damaged
 
-A record that can't be read (its permissions, say) or parsed (cut short, or
-edited by hand into something that isn't valid JSON) doesn't say which instance
-it names, so it may name any instance. While the workspace holds one, niwa
-judges an instance that a readable record names as it always does. An instance no readable record names is kept, and the answer is
-could-not-check. An instance made by `niwa create` has no session record, so
-it's one of these. The message names the file and what to do:
+A record is damaged when it can't be read (its permissions, say), when it can't
+be parsed (cut short, edited by hand into something that isn't valid JSON, or
+with a field of the wrong type), or when it holds no `instance_path`. Its session
+may still use an instance, so niwa works out which one before it removes
+anything. It reads, in this order:
+
+1. what can still be read of `instance_path` and `instance_name` in the file;
+2. the launch record of the session the file is named for, in `.niwa-launch/` at
+   the workspace root;
+3. that session's staged review record, when `niwa watch` started it.
+
+What follows depends on the answer:
+
+- **It names this instance.** The instance is kept, even when another record that
+  can be read names it too and that one's session is gone. Two sessions can use one
+  instance, and the readable record says nothing about the other session.
+- **It names another instance that is there.** That one is kept, and so is an
+  instance no readable record names: when somebody renamed it, the damaged record
+  can be its own. The removal of an instance a readable record names goes on.
+- **niwa can't tell.** Nothing names an instance, the sources disagree, one of
+  them can't be read, or the path leads to no instance. It can't tell either
+  unless the instance the record names is known to be at least as old as the
+  record: a younger one can have been given the name of an instance somebody
+  renamed. The message then says that the record is older than its instance, that
+  its age can't be told, or that its instance is undated. The record may name
+  any instance, so every instance is kept. An automatic pass removes nothing in
+  the workspace until the file is repaired or moved out, and says so in a line of
+  its own.
+
+The message names the file and what to do, and ends with what is wrong with it:
 
 ```
-a damaged record may name it; repair the file, or remove it from the root's .niwa/sessions once no live or stopped session needs it: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
+session record 11111111-2222-4333-8444-555555555555.json is damaged and may name this instance; repair it in .niwa/sessions as niwa's guide ephemeral-session-instances.md says. Or, if its session's work is over and niwa owes it no wake (leave it when unsure), a person stops and removes it in Claude Code's agent view, then moves the file out: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
 ```
 
-| Command | What it does with such an instance |
+| Command | What it does with an instance a damaged record names or may name |
 |---------|------------------------------------|
-| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and for one whose record is damaged after the reap has read its session under the instance's lock. It prints nothing for any other. `--verdict-only` answers `could-not-check` for each, or `held` where another check holds it. |
-| `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
-| `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
+| `niwa reap` | Keeps it, and doesn't ask `[session.over]` or `[session.before_remove]` about it. For a record that names the instance it prints a `could not check` line. For one niwa can't place it prints one line about the file, which says that every automatic removal in the workspace stops. `--verdict-only` answers `could-not-check`, or `held` where another check holds the instance. |
+| `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. |
+| `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. The workspace's own `[session.before_remove]` command isn't asked then, since niwa can't give it every session of the instance; the warning says so. |
 | `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
 | `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
-| `niwa watch discard` | Keeps the review when no readable record names its instance: the damaged one may be the review's own. |
+| `niwa watch discard` | Keeps the review. |
 
-`niwa watch` itself doesn't ask this question when it removes a finished
-review's instance: it goes by its own staged record, which names the instance.
+A `niwa watch` pass keeps a finished review's instance too, though its own staged
+record names it.
 
-Repair the file if you can: restore its permissions, or fill in the fields in
-the table above, taking `session_id` from the file's name. For a session
-`niwa dispatch` started, set `"origin": "dispatch"` too, or niwa won't read what
-keeps that session's instance, and for a Codex session `"agent": "codex"`: a
-record without one reads as Claude's.
+A session record that is missing altogether can hide a session too. When a launch
+record names the instance and Claude Code still lists its session, `niwa reap`,
+`retire`, `cleanup`, `destroy` and `reset` keep the instance and name that session.
+`niwa destroy --force` removes it and prints that as a warning. Once the session's
+work is over and niwa owes it no wake, a person stops and removes it in Claude
+Code's agent view; see [Sessions another program has open](held-sessions.md) for what
+to look at first. A session that Claude Code continued under a new id isn't the one
+the launch record names. niwa sees it only while it runs in the instance. Look in
+Claude Code's agent view before you remove the instance.
+Where the instance's authority record gives its dispatch, only that dispatch's
+session counts, and a launch record that can't be read says nothing here. The
+workspace's own commands can still be asked about such an instance; they aren't
+told of the session without a record.
 
-Remove the file, which is in `.niwa/sessions` at the workspace root, only once
-you've checked that no session still needs the instance it might have named. A
-stopped session needs it too while it's to be woken or resumed. With the file
-gone, that instance reads as one no session owns, and the next command removes it
-if nothing else keeps it. For a session the start hook serves, removing the file
-isn't enough to get a new instance: while the session's folder is still in the
-workspace root, the hook makes nothing. Look at what's in the folder and move it
-out of the root first.
+`niwa retire` names the session that holds the instance: its target when that one
+is working. When another one's job is in the instance and no session record of the
+instance names it, `retire` names that one only if Claude Code's own list gives its
+full session id. Otherwise it names nobody and says so; the session is then the one
+whose folder is in the instance. When the list doesn't have that session at all, the
+agent view may not show it either, so `retire` names its job entry instead. [Before you
+clear a job entry](held-sessions.md#before-you-clear-a-job-entry) says when that one may
+go and how to move it out; run `niwa retire` again after that.
 
-An instance can have several records. When a readable one names it and that
-session is gone, niwa removes the instance even if a damaged record belongs to
-another session of it that is still alive, unless another check finds that
-session: one running in the instance's directory is still seen. niwa can't tell
-that case from a damaged record of some other instance, and keeping every
-instance until the file is repaired would let one damaged file stop every
-removal in the workspace.
+#### Repairing the file
+
+The file is named for its session: `<session_id>.json`. If its name isn't a
+session id, niwa didn't write it under that name. Look at what's in it: a record
+that names its session is repaired under that session's name, and a file that
+isn't a session record is moved out of `.niwa/sessions`. Leave it there when you
+can't tell.
+
+Restore the file's permissions, or write these fields again:
+
+| Field | Where the value is |
+|-------|--------------------|
+| `session_id` | The file's name, without `.json`. |
+| `instance_name` | The session's launch record: the file in `.niwa-launch/` whose `session_id` is this session's has an `instance_name`. A session the start hook made an instance for has no launch record: its instance is named `<config>-<first 8 characters of the session id>`, where `<config>` is the workspace's name. |
+| `instance_path` | The workspace root followed by that name. |
+| `ephemeral` | `true` for an instance niwa made for the session. Without it no pass ever removes the instance. |
+| `handle` | For a Claude Code session, its short id: the name of its folder in Claude Code's `jobs` folder. Without it `niwa retask` refuses the session. |
+| `dispatch_id` | For a session `niwa dispatch` started, the launch record's `dispatch_id`. It's the reap key the on-reap command gets. |
+
+A field the message complains about is corrected, or taken out when it isn't in
+the table; `created` can be left out.
+
+For a session `niwa dispatch` started, set `"origin": "dispatch"` too, or niwa
+won't read what keeps that session's instance, and for a Codex session `"agent":
+"codex"`: a record without one reads as Claude's. For a review `niwa watch` started,
+its staged record in `.niwa/watch/` gives `instance_path`; set `"origin": "watch"`
+and leave `ephemeral` out.
+
+When the message says that the record is older than its instance, or that one of
+the two can't be dated, look first whether somebody renamed the instance its session
+works in. The launch record still has the old name then, and another instance can
+have that name by now. Write the name the session's own instance has today, in
+`instance_name` and in `instance_path`.
+
+When the session's instance is gone too, repair the record the same way, with the
+name the instance had. Once the session is gone, the next automatic pass runs the
+workspace's `[session.on_reap]` command for it and then deletes the record.
+
+Don't guess a value. A record with the wrong `instance_path` names another
+instance, and the one its session does use reads as free: the next command
+removes it if nothing else keeps it. When you can't find the right values, leave
+the file as it is, or go on as below.
+
+#### Moving the file out
+
+This is for a session nobody needs any more. In this order:
+
+1. Make sure that its work is over and that niwa owes it no
+   [wake](#a-wake-niwa-still-owes). A stopped session still needs its instance
+   while it's to be woken or resumed. Leave everything as it is when you're
+   unsure.
+2. Stop the session and remove it in Claude Code's agent view. If it isn't there
+   any more, go on with the next step.
+3. Move the file out of `.niwa/sessions`, to a directory outside the workspace.
+
+With the file gone, the workspace's `[session.on_reap]` command never runs for that
+session. When the command has something to close for it, repair the file instead.
+
+Moving the file first is the mistake to avoid: with the file gone, the instance
+reads as one that session doesn't use, and the next command removes it if nothing
+else keeps it. For a session the start hook serves, moving the file isn't enough to
+get a new instance: while the session's folder is still in the workspace root, the
+hook makes nothing. Look at what's in the folder and move it out of the root
+first.
 
 A record that is a link, damaged or not, is lost the next time niwa replaces
 the workspace's config with a newer copy, whichever command does it: only
 regular files are carried over. niwa writes no record as a link.
 
-A record that parses but holds no `instance_path` isn't damaged in this sense.
-It names no instance, and keeps none. The start hook still makes nothing over
-the session's folder when that's there.
+### When two sessions use one instance
+
+An instance can have several records: a worker continued in the same instance has
+one beside the session it continued, for example. A session counts until Claude
+Code has it no more. A stopped one can still be woken or resumed.
+
+| Command | When the other session is running | When it is stopped |
+|---------|-----------------------------------|--------------------|
+| `niwa retire`, `niwa cleanup` | Refuse with `instance-shared` and name it. | Refuse with `instance-shared` and name it. |
+| `niwa destroy` | Refuses and names it, when Claude Code lists it. | Removes the instance and the sessions Claude Code still lists for it. It first names each of them. |
+| `niwa reap` | Keeps the instance. | Keeps the instance, unless the whole unit is over. |
+
+`retire` and `cleanup` end one session, so they leave an instance another session
+uses. Stop the other one with `niwa stop <session-id>` if it's running. Once
+neither is needed, a person runs `niwa destroy <name>`. `retire` can't always tell
+which session the other one is, when no session record names it. It then says so and
+gives no id. While niwa owes a session of the instance a wake, or can't tell, `retire`
+says that too: leave the other session's job entry as it is, and see [how the work goes
+on](held-sessions.md#when-niwa-retire-says-that-a-sessions-work-has-to-go-on-first).
 
 ## Teardown
 
@@ -3490,10 +3595,13 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   - Every other step leaves it empty, and so does a path no session is mapped
     to, whatever made the mapping (dispatch or the SessionStart hook).
 
-  When a fact can't be read, the value is empty. For the four commands that
-  includes any session record in the workspace niwa can't read or parse, since
-  it may name any instance: repair or remove the file the refusal names. If
-  the command then refuses, niwa adds why it wasn't told the sessions ended to
+  When a fact can't be read, the value is empty, and for a removal somebody asked
+  for by name it's empty while any session record in the workspace is damaged.
+  While a damaged session record
+  may name the instance, niwa doesn't ask the command at all, since it can't give
+  it every session (see [When a session record is
+  damaged](#when-a-session-record-is-damaged)). If a command that heard an empty
+  value refuses, niwa adds why it wasn't told the sessions ended to
   the command's reason. niwa sets the value before any name from `env`, so the
   same name in niwa's own environment never reaches the command, and `env`
   can't list it. A command that reads it should treat anything other than

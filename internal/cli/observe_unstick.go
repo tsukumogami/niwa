@@ -259,6 +259,8 @@ func unstickResult(res retaskResult, err error) observe.UnstickResult {
 		out.State, out.Reason, out.Stale = hr.Reason, hr.Reason, hr.Stale
 		if hr.Answer {
 			out.Question, out.Command, out.Detail = hr.Question, hr.Command, hr.Detail
+		} else if hr.Doubt != "" {
+			out.Detail = string(hr.Doubt)
 		}
 	default:
 		// A hold refusal carries its reason word: blocking-need when the
@@ -299,7 +301,7 @@ func refusalWord(err error) string {
 // decided on refuses case-changed, and a blocking need refuses blocking-need.
 func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.Time, dialog *actDialog) error {
 	refuse := func(why observe.DecisionReason) error {
-		return &retaskHookRefusal{Reason: string(why), Detail: "the observer read the session's facts again"}
+		return &retaskHookRefusal{Reason: string(why), Detail: "the observer read the session's facts again", Doubt: f.DoubtFor(why)}
 	}
 	switch {
 	case !f.Mode.OK:

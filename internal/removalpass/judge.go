@@ -211,6 +211,7 @@ func (a *PassActor) askQuestion(t PassUnit, unit removal.Unit) removal.Verdict {
 		Out:       a.gateWarnings,
 		Grace:     a.Grace,
 		ctx:       a.Ctx,
+		Calls:     a.claude,
 	}
 	if d, ok := a.Ctx.Deadline(); ok {
 		run.deadline = d

@@ -806,7 +806,7 @@ func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
 	}
 	inst := filepath.Join(root, "ws+a")
 	refusal := errors.New("nothing was reset")
-	if got := resetRefused(root, inst, refusal).Error(); !strings.Contains(got, "--force") {
+	if got := resetRefused(context.Background(), root, inst, refusal).Error(); !strings.Contains(got, "--force") {
 		t.Fatalf("with every record readable the refusal doesn't name --force: %s", got)
 	}
 
@@ -817,7 +817,7 @@ func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
 	if err := forcedResetRecords(root, inst); err == nil {
 		t.Fatal("a forced reset went on with the session records unread")
 	}
-	if got := resetRefused(root, inst, refusal).Error(); strings.Contains(got, "--force") {
+	if got := resetRefused(context.Background(), root, inst, refusal).Error(); strings.Contains(got, "--force") {
 		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
 	}
 }
@@ -840,21 +840,21 @@ func TestResetRefused_NoForceLineWhileARecordCantBePlaced(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := resetRefused(root, inst, errors.New("nothing was reset")).Error(); strings.Contains(got, "--force") {
+	if got := resetRefused(context.Background(), root, inst, errors.New("nothing was reset")).Error(); strings.Contains(got, "--force") {
 		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
 	}
 }
 
-// The workspace's command can hold an instance a damaged record may name. The
-// refusal then gives both reasons and offers no forced reset, which would
-// refuse too; with every record readable it names --force once.
+// A refusal for the workspace's command names --force once. With a damaged record
+// that may name the instance the refusal is for that record, and it offers no
+// forced reset, which would refuse too.
 func TestReset_HeldByTheCommandOffersForceOnlyWhereItWorks(t *testing.T) {
 	root := resetPair(t)
 	mapNamedSession(t, root, ownerSID, filepath.Join(root, "held"), "one")
 	installListingFake(t, &listingFake{})
 	declareLoggingGate(t, root, "held")
 
-	refuse := func() string {
+	refuse := func(why string) string {
 		t.Helper()
 		err, stderr := runResetCheckNamed(t, "held")
 		if err == nil || errors.Is(err, errResetSeam) {
@@ -862,12 +862,12 @@ func TestReset_HeldByTheCommandOffersForceOnlyWhereItWorks(t *testing.T) {
 		}
 		assertInstancesExist(t, root, "held")
 		out := err.Error() + "\n" + stderr
-		if !strings.Contains(out, "kept by test") {
-			t.Errorf("the refusal doesn't give the command's reason:\n%s", out)
+		if !strings.Contains(out, why) {
+			t.Errorf("the refusal doesn't say %q:\n%s", why, out)
 		}
 		return out
 	}
-	if out := refuse(); strings.Count(out, "niwa reset --force held") != 1 || strings.Contains(out, "or use --force") {
+	if out := refuse("kept by test"); strings.Count(out, "niwa reset --force held") != 1 || strings.Contains(out, "or use --force") {
 		t.Errorf("the refusal doesn't name --force once:\n%s", out)
 	}
 
@@ -875,8 +875,11 @@ func TestReset_HeldByTheCommandOffersForceOnlyWhereItWorks(t *testing.T) {
 	if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := refuse()
-	assertNamesDamage(t, "the refusal", out, ownerSID)
+	// The command isn't asked about an instance whose sessions niwa can't tell.
+	out := refuse(ownerSID + ".json is damaged")
+	if strings.Contains(out, "kept by test") {
+		t.Errorf("the command was asked:\n%s", out)
+	}
 	if strings.Contains(out, "--force") {
 		t.Errorf("the refusal offers a forced reset that would refuse too:\n%s", out)
 	}

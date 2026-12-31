@@ -55,8 +55,9 @@ func TestKeptLines_AJobPathWithNoEvidencePrintsThePath(t *testing.T) {
 	}
 }
 
-// The whole way through retire, with the work in a second session's directory.
-func TestRetire_WorkInTheSecondSessionsJobDirectoryNamesTheSession(t *testing.T) {
+// Work in a second session's directory: retire refuses for that session, and
+// touches neither.
+func TestRetire_WorkInTheSecondSessionsJobDirectoryStays(t *testing.T) {
 	f := newRetireFixture(t, true)
 	deletingClaudeRm(t, f.jobsDir)
 	f.appendConfig(t, "\n[session.removal]\njob_scratch = \"unique\"\n")
@@ -65,11 +66,8 @@ func TestRetire_WorkInTheSecondSessionsJobDirectoryNamesTheSession(t *testing.T)
 
 	// Two sessions match the instance's name, so the target is a session id.
 	out, _, err := f.run(t, passSessionID)
-	if err != nil {
-		t.Fatalf("retire: %v", err)
-	}
-	if !strings.Contains(out, "kept by outside: session "+secondSessionID[:8]+"'s job directory ") || !strings.Contains(out, "job:notes.txt") {
-		t.Fatalf("output %q; want the second session and the file named", out)
+	if err == nil || !strings.Contains(err.Error(), "session "+secondSessionID+" also uses this instance") {
+		t.Fatalf("retire: %v, output %q; want it refused for the second session", err, out)
 	}
 	if !exists(notes) || len(f.fake.removed) != 0 {
 		t.Fatalf("%s there: %v, claude rm %v; want everything kept", notes, exists(notes), f.fake.removed)

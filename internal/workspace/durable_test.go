@@ -280,6 +280,15 @@ func TestDurable_PushedThenRemoteBranchDeletedBlocks(t *testing.T) {
 	}
 }
 
+func TestDurable_DivergedUpstreamStillNamesRelease(t *testing.T) {
+	f := newDurableFixture(t)
+	f.commit(f.repo, "local.txt", "local\n", "local work")
+	f.commit(f.other, "other.txt", "remote\n", "remote work")
+	gitRun(t, f.other, "push", "-q", "origin", "main")
+	requireBranchLoss(t, f.scan(), "main", LossUnpushedCommits,
+		"origin/main has diverged", "niwa release add")
+}
+
 // The coordinator's tightening: a live remote branch vouched for by the forge
 // only covers the commits it actually holds. Local commits beyond its tip are
 // unpushed.
@@ -293,8 +302,11 @@ func TestDurable_LocalCommitsBeyondLiveRemoteBranchBlock(t *testing.T) {
 	f.commit(f.repo, "h.txt", "three\n", "f3")
 
 	forge := &fakeForge{prs: map[string]HeadPR{"feat": {State: HeadPROpen, Number: 3}}}
-	requireBranchLoss(t, f.scan(WithForge(forge)), "feat", LossUnpushedCommits,
-		"3 commits not on origin/main", "2 commits beyond origin/feat not pushed")
+	loss := requireBranchLoss(t, f.scan(WithForge(forge)), "feat", LossUnpushedCommits,
+		"3 commits not on origin/main", "2 commits beyond origin/feat not pushed", "push the branch")
+	if strings.Contains(loss.Detail, "pushed but not matched") || strings.Contains(loss.Detail, "niwa release add") {
+		t.Fatalf("suggested releasing unpushed commits: %s", loss.Detail)
+	}
 }
 
 // --- the forge can't vouch: conservative, and says so ---

@@ -224,11 +224,6 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	for _, a := range answers {
 		viaPrefix = viaPrefix || a.pr.viaPrefix
 	}
-	// Every unheld ref is named as before, a branch with no upstream marked
-	// as never pushed. A branch with an upstream was pushed once and its
-	// commits are in no proof remote's history now: the usual shape of a
-	// branch a squash merge landed after later commits rewrote the same
-	// lines. It is named again with the release route, as cleanup names it.
 	if len(out.errs) > 0 {
 		// A read that failed leaves these refs unproven, not shown to be
 		// unpushed: a remote that couldn't be reached or a fetch or merge
@@ -248,6 +243,8 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		label := refLabel(rf.Name)
 		b, isBranch := strings.CutPrefix(rf.Name, "refs/heads/")
 		switch {
+		case isBranch && rf.Upstream != "" && e.aheadOfUpstream(ctx, t, o, rf, ps, answers):
+			label += " (ahead of its upstream, push the branch to keep these commits)"
 		case isBranch && rf.Upstream != "":
 			pushed = append(pushed, labelledRef{rf, label})
 		case isBranch:
@@ -274,6 +271,30 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		out.keep(unheldTagsWhat, unheldTags, "")
 	}
 	return out
+}
+
+// aheadOfUpstream chooses the advice for a branch already known to keep
+// the instance. Compare with the live tip, not the clone's possibly stale
+// remote-tracking ref. A deleted or diverged upstream may have held a
+// squash-merged branch, so keep the release advice for those cases.
+func (e *Env) aheadOfUpstream(ctx context.Context, t repoTarget, o callOpts, rf ref, ps proofSet, answers []proofAnswer) bool {
+	remote := trackingRemote(ps, rf.Upstream)
+	if remote == "" {
+		return false
+	}
+	head := "refs/heads/" + strings.TrimPrefix(rf.Upstream, trackingRefRoot+remote+"/")
+	for _, a := range answers {
+		if a.pr.url != ps.names[remote] {
+			continue
+		}
+		for _, live := range a.refs {
+			if live.Name == head {
+				cmd, err := e.gitCommand(ctx, t.Dirs, o, "merge-base", "--is-ancestor", live.OID, rf.OID)
+				return err == nil && cmd.Run() == nil
+			}
+		}
+	}
+	return false
 }
 
 // releasedOf splits pending into the refs still unheld and the releases

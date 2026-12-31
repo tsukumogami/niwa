@@ -140,7 +140,8 @@ type DecisionLine struct {
 	// (answers.go), and Detail quotes why: a command's reason, the last line
 	// of a failure's stderr, or what couldn't be read. Answers lists every
 	// answer word the decision consulted, as question=word pairs. A line no
-	// command took part in carries none of them.
+	// command took part in carries none of them, but for a Detail that names a
+	// turn in doubt (Doubt), which comes first where there is both.
 	Question string   `json:"question,omitempty"`
 	Command  string   `json:"command,omitempty"`
 	Detail   string   `json:"detail,omitempty"`

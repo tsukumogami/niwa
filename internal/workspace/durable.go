@@ -824,7 +824,11 @@ func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*rem
 						}
 						return LossUnverified, fmt.Sprintf("couldn't compare with %s/%s: %s", r.name, n, why), true
 					}
-					return LossUnpushedCommits, fmt.Sprintf("%s; %s beyond %s/%s not pushed", base, commits(ahead), r.name, n) + pushedNotMatched(branch, upstream), false
+					detail := fmt.Sprintf("%s; %s beyond %s/%s not pushed", base, commits(ahead), r.name, n)
+					if branch != "" && upstream != "" {
+						detail += ". To keep these commits, push the branch"
+					}
+					return LossUnpushedCommits, detail, false
 				}
 				if !hasCommit(cfg, dir, sha) {
 					why := "it has newer history this clone hasn't fetched, so what it holds couldn't be checked"

@@ -264,6 +264,50 @@ type SessionFacts struct {
 	// TurnInDoubt says why LastUnattributedActivity isn't OK: a wake is owed,
 	// or may be, and niwa can't tell whether the last such turn was a person's.
 	TurnInDoubt bool
+	// PersonDoubt and UnattributedDoubt say that LastPersonActivity or
+	// LastUnattributedActivity isn't OK because of a turn in doubt. DoubtFor
+	// gives a decision line's.
+	PersonDoubt       Doubt
+	UnattributedDoubt Doubt
+}
+
+// Doubt is what a decision line's detail says about a session left alone
+// because niwa can't tell whether a turn there was its own or a person's. The
+// zero value is no such turn.
+type Doubt string
+
+const (
+	// DoubtTurn is a turn in the transcript of the id the session runs under.
+	DoubtTurn Doubt = "a turn in doubt"
+	// DoubtOldID is a turn in the transcript of the id the session had before,
+	// whatever is in the current one's: nothing done later ends that doubt. It
+	// begins with DoubtTurn, so a reader finds both by the one.
+	DoubtOldID Doubt = "a turn in doubt from before the session changed its id"
+)
+
+// DoubtFor is the turn in doubt behind a decision with reason on f, "" when
+// something else is. Each of the reason words is about one of f's facts, so it
+// says which one the table went by.
+func (f SessionFacts) DoubtFor(reason DecisionReason) Doubt {
+	switch {
+	case reason == WhyActivityUnreadable && !f.LastPersonActivity.OK:
+		return f.PersonDoubt
+	case (reason == WhyUnattributedUnreadable || reason == WhyTurnInDoubt) && !f.LastUnattributedActivity.OK:
+		return f.UnattributedDoubt
+	}
+	return ""
+}
+
+// showDoubt puts the turn in doubt behind l's reason, if there is one, on l's
+// detail, before what a command said there.
+func (l *DecisionLine) showDoubt(f SessionFacts) {
+	switch d := string(f.DoubtFor(l.Reason)); {
+	case d == "":
+	case l.Detail == "":
+		l.Detail = d
+	default:
+		l.Detail = d + "; " + l.Detail
+	}
 }
 
 // UnattributedUnknown is the reason word for a LastUnattributedActivity that

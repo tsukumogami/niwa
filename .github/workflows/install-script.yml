@@ -1,0 +1,70 @@
+name: Install script
+
+# Runs the branch's install.sh the way the README does, against the real
+# GitHub. The README's command fetches the script from main, so a fault in it
+# reaches everyone who installs niwa from the moment it lands there, and the
+# tests in internal/installscript use a stand-in curl. Nothing here is tried
+# again: when GitHub can't be reached, the job fails and its log says why.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'install.sh'
+      - '.github/workflows/install-script.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'install.sh'
+      - '.github/workflows/install-script.yml'
+  workflow_dispatch:
+
+# The script needs no token, and no step hands it one.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  install:
+    name: Install script (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      # bash here means -e and pipefail, so a script that fails ends the step
+      # although its output goes through tee.
+      - name: Install niwa in an empty home folder and ask it for its version
+        shell: bash
+        run: |
+          home=$(mktemp -d "$RUNNER_TEMP/home.XXXXXX")
+          log="$RUNNER_TEMP/install.log"
+          niwa="$home/.niwa/bin/niwa"
+
+          cat install.sh | env -u INSTALL_DIR HOME="$home" sh | tee "$log"
+
+          tag=$(awk -v end=" installed to $niwa" '
+            /^niwa v/ && substr($0, length($0) - length(end) + 1) == end { print $2 }' "$log")
+          answer=$(HOME="$home" "$niwa" --version)
+          echo "The script says it installed: $tag"
+          echo "The installed niwa says: $answer"
+
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the script named no released version"
+            exit 1
+          fi
+          # A release's own version is its tag without the v.
+          if [ "$answer" != "niwa version ${tag#v}" ]; then
+            echo "::error::the installed niwa isn't the version the script named"
+            exit 1
+          fi
