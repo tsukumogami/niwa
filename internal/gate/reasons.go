@@ -107,6 +107,9 @@ const (
 	// theirs, or a folder of settings files that can't be listed
 	// (LinkUnread), so its reason doesn't say it is protected.
 	ReasonLinkUnread = "link-unread"
+	// ReasonLinkMany marks one whose target has another name, where the
+	// protected folders hold more files than the gate compares it with.
+	ReasonLinkMany = "link-many"
 	// ReasonSettingsUnread marks a gate-write that counts only for its
 	// settings file's name, while a .claude folder can't be listed
 	// (anchors.settingsUnread).
@@ -167,6 +170,15 @@ const (
 	reasonParallelUnplaced = "gate-write: {path} may be GNU parallel's configuration, which shapes later parallel runs: the gate can't tell its folder; nothing lifts that for a session; if it's another file, write its full path; if not, ask a person to change it"
 	// reasonLinkUnread is for a file with another name (ReasonLinkUnread).
 	reasonLinkUnread = "gate-write: {path} has another name (a hard link), and niwa can't tell whether it is one of the launch record copies or a settings file; no role lifts that; write to a new file instead"
+	// reasonLinkMany is for one with too many files to compare it with
+	// (ReasonLinkMany).
+	reasonLinkMany = "gate-write: {path} has another name (a hard link) and may be one of the files the gate protects, too many to compare; no role lifts that; cp it to a new file, rm it (no .. in the path), mv the copy back, run this again, each alone"
+	// reasonLoopNames, reasonLoopWork and reasonBraceWords are for a line that
+	// holds more names than the gate checks (limitReasons).
+	// TestLimitsInWords holds their numbers to the limits.
+	reasonLoopNames  = "gate-write: the loops on this line use more than 256 paths through their variables, more than the gate checks; no role lifts that; split it into smaller loops, each as its own command, with at most 64 words in a brace list or range, or name the files"
+	reasonLoopWork   = "gate-write: the loops on this line are too much work together for the gate to check; no role lifts that; run it as several commands, each with fewer names per loop or fewer loops inside loops"
+	reasonBraceWords = "gate-write: this line uses a brace list or range that makes more than 64 words or is over 16 KB, more than the gate checks; no role lifts that; split it into lists of up to 64 words, or name the files"
 	// reasonSettingsUnread is for a file with a settings file's name
 	// (ReasonSettingsUnread).
 	reasonSettingsUnread = "gate-write: {path} has the name of a settings file, and niwa can't list a .claude folder to see whether a link there leads to it; no role lifts that; ask a person to make that folder readable"
@@ -463,6 +475,14 @@ func grantReason(possible string, held []authority.Authority, why string) string
 		r += "; " + why
 	}
 	return r
+}
+
+// limitReasons are the texts of the reasons the classifier gives a line that
+// holds more names than the gate checks.
+var limitReasons = map[string]string{
+	shellops.ReasonLoopNames:  reasonLoopNames,
+	shellops.ReasonLoopWork:   reasonLoopWork,
+	shellops.ReasonBraceWords: reasonBraceWords,
 }
 
 // couldBeText lists the kinds, or says "any gated operation" for the whole

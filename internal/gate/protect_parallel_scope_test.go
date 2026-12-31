@@ -28,6 +28,9 @@ func TestParallelDirDoesNotCrowdOutHardLinks(t *testing.T) {
 	if !ProtectedWrite(linked, env) {
 		t.Errorf("ProtectedWrite(hard link to a CLAUDE_CONFIG_DIR hook) = false with a full ~/.parallel, want true")
 	}
+	if why := LinkUnread(linked, env); why != "" {
+		t.Errorf("the hook's other name is refused only as one niwa can't place (%s)", why)
+	}
 }
 
 // A hard link to a parallel config file is protected, as one to any other

@@ -2026,6 +2026,9 @@ func (c *classifier) walkRedirects(s *syntax.Stmt, sc *scope, depth int, via str
 				// > f (pwdRelWord).
 				c.asRelative(c.pwdRelWord(r.Word, sc, depth, via), func() {
 					v, info := c.wordValue(r.Word, sc)
+					if info.rangeOver {
+						c.opts.limits.note(ReasonBraceWords)
+					}
 					if info.tilde {
 						c.tildeUnresolved(sc, pickVia(via, info.via))
 					} else if info.literal && v != "" {
@@ -2047,6 +2050,9 @@ func (c *classifier) walkRedirects(s *syntax.Stmt, sc *scope, depth int, via str
 			if r.Word != nil {
 				c.asRelative(c.pwdRelWord(r.Word, sc, depth, via), func() {
 					v, info := c.wordValue(r.Word, sc)
+					if info.rangeOver {
+						c.opts.limits.note(ReasonBraceWords)
+					}
 					if info.tilde {
 						c.tildeUnresolved(sc, pickVia(via, info.via))
 					} else if info.literal && v != "" && v != "-" && !isDigits(v) {
@@ -2412,6 +2418,9 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	if len(items) == 0 && !lost {
 		return bound // a list of no words runs no body
 	}
+	if holdsList(items) && !c.bodyOnlyPrints(cmd, sc) {
+		c.opts.limits.note(ReasonBraceWords)
+	}
 	name := wi.Name.Value
 	sub := c.probeMatch(func(sub *classifier) {
 		bsc := sub.copy(sc)
@@ -2461,9 +2470,10 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 // in (MaxLoopNames), and steps and expanded bytes of its own, under
 // MaxSteps and MaxExpansion. They aren't the line's, so a line reaches its
 // own limits where it would without the filling in; past these the loops left
-// keep their variables as words known only at run time. counted holds what the
-// names were counted for: a line is walked more than once, and the same loop
-// writing the same targets counts once.
+// keep their variables as words known only at run time, and the line is
+// refused (ReasonLoopWork) when one of them had to be filled in and does more
+// than print. counted holds what the names were counted for: a line is walked
+// more than once, and the same loop writing the same targets counts once.
 type loopWork struct {
 	steps, expanded, names int
 	counted                map[string]bool
@@ -2502,8 +2512,12 @@ func (c *classifier) onLoopWork() (done func()) {
 // own, so that an outer loop's variable or a parameter in the same path isn't
 // taken for this one. A target that still holds a part known only at run time
 // is left out, unless a probe around this one fills it in. A loop past
-// MaxLoopNames, or past loopWork's limits, records nothing here. It reports
-// whether no target was left out.
+// MaxLoopNames, or past loopWork's limits, records nothing here. lineLimits
+// notes ReasonLoopNames when the loop writes such a target, or a whole item
+// filled in here for its $HOME or $PWD; ReasonLoopWork unless the body only
+// prints; and ReasonBraceWords for a range with too many words, when the body
+// writes or reads files through the variable. It reports whether no target was
+// left out.
 func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name string, items []arg, sc *scope, depth int, via string) (all bool) {
 	holds := func(w WriteTarget, mark string) bool {
 		return strings.Contains(w.Path, mark) || strings.Contains(w.Dir, mark) || strings.Contains(w.NameIn, mark)
@@ -2516,8 +2530,18 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	if c.tripped {
 		return false
 	}
-	defer c.onLoopWork()()
+	limits, home, over := c.opts.limits, namesVar("HOME", cmd) || namesVar("PWD", cmd), holdsRange(items, "")
 	filled := map[string]bool{}
+	part := func(mark string) func(WriteTarget) bool {
+		return func(w WriteTarget) bool { return holds(w, mark) && !whole(w, mark) }
+	}
+	done := c.onLoopWork()
+	defer func() {
+		if c.tripped && !c.bodyOnlyPrints(cmd, sc) {
+			limits.note(ReasonLoopWork)
+		}
+		done()
+	}()
 	read := c.readItems(cmd, items, sc, depth, via)
 	var known []arg
 	for i, a := range items {
@@ -2530,14 +2554,16 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 		}
 	}
 	items = known
-	part := func(w WriteTarget) bool { return holds(w, findMatch) && (len(filled) > 0 || !whole(w, findMatch)) }
-	if c.tripped || len(items) == 0 || !namesVar("HOME", cmd) && !namesVar("PWD", cmd) && !slices.ContainsFunc(first.writes, part) &&
-		!slices.ContainsFunc(first.redirectGlobs, part) && !slices.ContainsFunc(first.cmds, globsMatch) &&
-		!slices.ContainsFunc(slices.Concat(first.cmds, first.reads), func(x Command) bool { return readsMatch(x, findMatch) }) {
+	if c.tripped || !over && (len(items) == 0 || !home && !slices.ContainsFunc(first.writes, part(findMatch)) &&
+		!slices.ContainsFunc(first.redirectGlobs, part(findMatch)) && !slices.ContainsFunc(first.cmds, globsMatch) &&
+		!slices.ContainsFunc(slices.Concat(first.cmds, first.reads), func(x Command) bool { return readsMatch(x, findMatch) })) {
 		return !c.tripped
 	}
 	loops := c.loopDepth + 1
 	mark := findMatch + "-item" + strconv.Itoa(loops) + "-"
+	if over {
+		mark = rangeMark + strconv.Itoa(loops) + "-"
+	}
 	sub := c.probeMatch(func(sub *classifier) {
 		if !c.probing || c.bodyProbe {
 			sub.bodyProbe, sub.homeUnsure, sub.pwdUnsure = true, c.homeUnsure, c.pwdUnsure
@@ -2549,6 +2575,20 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 		sub.walkStmts(cmd.Do, bsc, depth, via)
 	})
 	if c.tripped {
+		return false
+	}
+	if over && slices.ContainsFunc(slices.Concat(sub.writes, sub.redirectGlobs), func(w WriteTarget) bool { return holds(w, mark) }) {
+		limits.note(ReasonBraceWords)
+	}
+	parts := slices.ContainsFunc(slices.Concat(sub.writes, sub.redirectGlobs), part(mark)) ||
+		slices.ContainsFunc(sub.cmds, func(x Command) bool { return writesWord(x, mark) })
+	tooMany := func() bool {
+		if parts || len(filled) > 0 && slices.ContainsFunc(sub.writes, func(w WriteTarget) bool { return whole(w, mark) }) {
+			limits.note(ReasonLoopNames)
+		}
+		// The reads are filled in whatever becomes of the writes.
+		c.fillReads(sub, mark, items, here)
+		c.takesOver()
 		return false
 	}
 	marked := func(ws []WriteTarget) []WriteTarget {
@@ -2565,18 +2605,18 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 	// An inner loop's targets are among these already, one for each of its
 	// items, so the product is of all the loops around the body.
 	names := len(items) * (len(writes) + len(globs) + len(cmds))
+	if !parts {
+		// Every write is of an item as it is, one name however often, and
+		// forItemWrites has judged all but those filled in here.
+		names = len(items)*len(cmds) + len(filled)*min(len(writes), 1)
+	}
 	if names > MaxLoopNames {
-		// The reads are filled in whatever becomes of the writes.
-		c.fillReads(sub, mark, items, here)
-		c.takesOver()
-		return false
+		return tooMany()
 	}
 	// What becomes of a target is left out: it adds no name.
 	if key := fmt.Sprint(items, withoutFate(writes), withoutFate(globs), cmds); !c.probing && !c.loopWork.counted[key] {
 		if names += c.loopWork.names; names > MaxLoopNames {
-			c.fillReads(sub, mark, items, here)
-			c.takesOver()
-			return false
+			return tooMany()
 		}
 		if c.loopWork.counted == nil {
 			c.loopWork.counted = map[string]bool{}
@@ -4241,6 +4281,7 @@ type arg struct {
 	// globBy is the first character that makes the word a glob, or 0 when
 	// it isn't one or that isn't clear. Only a refusal's wording reads it.
 	globBy byte
+	over   overWords // see overWords
 	via    string
 	// base is the file-name part (after the last /) and baseLit whether it
 	// is literal even when the directory part isn't.
@@ -4295,6 +4336,8 @@ type wordInfo struct {
 	// the shell splits into any number of words.
 	fields bool
 	split  bool
+	// rangeOver: see braceRangeOver. wordValue sets it.
+	rangeOver bool
 }
 
 // quotedFields reports whether double-quoted parts hold an expansion that
@@ -4319,7 +4362,7 @@ func quotedFields(parts []syntax.WordPart) bool {
 // evalArgs evaluates a command's words. A word with an unquoted brace
 // expansion becomes the words the shell would make of it ({gh,} is gh;
 // pr {merge,view} is pr merge view); an expansion that would make more than
-// maxBraceWords words stays one non-literal glob word.
+// MaxBraceWords words stays one non-literal glob word.
 func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
@@ -4484,6 +4527,7 @@ func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
 	v, active, _ := c.wordParts(w, sc)
 	brace := hasBraceExpansion(v, active)
 	for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
+		c.noteWords([]arg{a}, "")
 		switch {
 		case a.tilde:
 			if brace {
@@ -4526,10 +4570,9 @@ func splitFields(v string, active []bool) []braceAlt {
 func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wordInfo) []arg {
 	var alts []braceAlt
 	ok := false
-	// Each alternative copies the word, so a word long enough that
-	// maxBraceWords copies could pass MaxValue isn't expanded: it stays a
-	// non-literal glob, as an expansion with too many words does.
-	if len(v) <= MaxValue/maxBraceWords && !c.tripped {
+	// A word over MaxBraceBytes isn't expanded: it stays a non-literal glob,
+	// as an expansion with too many words does.
+	if len(v) <= MaxBraceBytes && !c.tripped {
 		alts, ok = expandBraces(v, active)
 	}
 	if ok {
@@ -4550,6 +4593,17 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 			alts, ok = nil, false
 		}
 	}
+	// A word left with a list or range in it is marked, but for one left so
+	// because the walk is past its limits.
+	add := func(a arg, v string, active []bool) {
+		switch {
+		case c.tripped:
+			a.over = overNone
+		case a.over == overNone && braceRangeOver(v, active):
+			a.over = overRange
+		}
+		out = append(out, c.noteXpat(a))
+	}
 	switch {
 	case ok:
 		for _, a := range alts {
@@ -4562,13 +4616,17 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 				// {a,"$x"} the shell still makes the word a.
 				own.literal = true
 			}
-			out = append(out, c.noteXpat(finishArg(a.s, a.active, own, c.zsh)))
+			add(finishArg(a.s, a.active, own, c.zsh), a.s, a.active)
 		}
 	case hasBraceExpansion(v, active):
-		info.literal = false
-		out = append(out, arg{val: v, glob: true, globBy: '{', tilde: info.tilde, via: info.via})
+		// A range here may be a short one in a word over MaxBraceBytes.
+		a := arg{val: v, glob: true, globBy: '{', tilde: info.tilde, via: info.via, over: overRange}
+		if hasBraceList(v, active) {
+			a.over = overList
+		}
+		add(a, v, active)
 	default:
-		out = append(out, c.noteXpat(finishArg(v, active, info, c.zsh)))
+		add(finishArg(v, active, info, c.zsh), v, active)
 	}
 	return out
 }
@@ -4650,7 +4708,7 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 		info.glob = true
 	}
 	a := c.noteXpat(finishArg(v, active, info, c.zsh))
-	return a.val, wordInfo{literal: a.literal, glob: a.glob, tilde: a.tilde, via: a.via, base: a.base, baseLit: a.baseLit}
+	return a.val, wordInfo{literal: a.literal, glob: a.glob, tilde: a.tilde, via: a.via, base: a.base, baseLit: a.baseLit, rangeOver: braceRangeOver(v, active)}
 }
 
 // tildePrefix expands the tilde prefix that starts s, a word's first literal

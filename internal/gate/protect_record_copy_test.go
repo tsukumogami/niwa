@@ -123,6 +123,9 @@ func TestRecordCopyHardLinksPastTheBound(t *testing.T) {
 		if !ProtectedWrite(link, env) {
 			t.Errorf("a hard link to %s, with %d copies, isn't protected", name, n)
 		}
+		if why := LinkUnread(link, env); why != "" {
+			t.Errorf("a hard link to %s is refused only as one niwa can't place (%s)", name, why)
+		}
 	}
 }
 

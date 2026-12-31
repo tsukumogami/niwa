@@ -120,6 +120,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
 				return
 			}
+			c.noteWords(argv, "")
 			// The shell itself puts the alias text in place of the word:
 			// exact.
 			c.classifyJoined(text, rest, true, dialectHost, env, depth+1, ViaAlias)
@@ -2299,6 +2300,9 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 		return
 	}
 	a := argv[len(argv)-1]
+	if a.over == overRange && c.opts.limits != nil {
+		c.opts.limits.rangeDir = true
+	}
 	// cd - and cd ~- go to OLDPWD: the directory the last move left, when
 	// the walker saw that move and the line hasn't written OLDPWD. Any
 	// other is a directory the walker doesn't know.
@@ -3379,6 +3383,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if c.tripped || !c.step() || len(argv) == 0 {
 		return
 	}
+	if own := builtinTarget(argv); holdsList(argv) && (len(own) == 0 || !own[0].literal || !c.onlyPrints(own[0].val, sc)) {
+		c.opts.limits.note(ReasonBraceWords)
+	}
 	w := argv[0]
 	// A builtin runs only for a word with no directory part; zsh's =cmd
 	// expands to a path.
@@ -3461,6 +3468,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	}
 	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Dest: copyDest(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.noteRead(c.cmds[len(c.cmds)-1], sc, nameVia)
+	defer c.noteRange(argv, base, sc.dirOrEmpty())()
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its
@@ -4226,6 +4234,7 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		// The words after the text are its positional parameters, so a
 		// literal one is what $1 or "$@" names there: sh -c 'rm "$1"' sh x.
 		bindPositional(cs, rest[i+1:])
+		c.noteWords(rest[i+1:], "")
 		// The new shell's statements run, or not, on their own terms: a
 		// condition around the shell's command doesn't hold its shift or
 		// its assignments (probeHold).
@@ -6480,6 +6489,7 @@ func (c *classifier) assignArgv(a *syntax.Assign, sc *scope) {
 			}
 		}
 		words = c.evalArgs(ws, sc)
+		c.noteWords(words, "")
 	case a.Value != nil:
 		words = []arg{c.assignedWord(a.Value, sc)}
 	}
@@ -7054,8 +7064,11 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 	}
 	// The text runs on another host or in a container: none of this
 	// line's variables reach it. Every reading is classified; the line is
-	// unresolved only if one finds an operation.
-	sub := run(c.opts, c, func(sub *classifier) {
+	// unresolved only if one finds an operation. The files it writes and
+	// reads aren't this host's, so the line's limits don't count them.
+	opts := c.opts
+	opts.limits = nil
+	sub := run(opts, c, func(sub *classifier) {
 		for _, cmd := range cmds {
 			if base == "ssh" {
 				text, at, ok := sub.remoteText(cmd)
