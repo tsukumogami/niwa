@@ -560,6 +560,7 @@ var sharedParts = map[string]parts{
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
 			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
 			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
+			TakeRealLock
 			ThrowawaySlug newApplier`,
 		was: map[string]string{
 			"BusyError":              "busyInstanceError",
@@ -600,6 +601,7 @@ var sharedParts = map[string]parts{
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep NewOpenRecords
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OpenHold OrderByReached OrderStoredMappings OverKillWait OwedWakeItems OwedWakeItemsAt PassDeadline PassReviewKeeps PathWithin PreflightKept
+			ProtectedAnswer ProtectedWhy
 			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadOpenRecordsFunc ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
