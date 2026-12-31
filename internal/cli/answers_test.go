@@ -33,7 +33,9 @@ const (
 )
 
 // answerFixture is one workspace with one dispatched session stuck on a
-// question dialog that has stood past the dialog wait, with nobody there.
+// question dialog that has stood past the dialog wait, with nobody there. Its
+// host is armed, since the watcher asks a workspace's commands only there, and
+// the act is a stand-in that touches nothing.
 type answerFixture struct {
 	home, root, inst string
 	clock            fixtureClock
@@ -44,6 +46,15 @@ type answerFixture struct {
 	// extra are further sessions addSession added, each stuck on its own
 	// question dialog in the same instance.
 	extra []string
+	// asksStops wires the mode command for stops, which observerConfig leaves
+	// out while nothing brings a stopped session back.
+	asksStops bool
+	// answers are the question=word pairs the pass got about the session.
+	answers []string
+	// acts holds the acts on the session the stand-in was given, and acting
+	// says the watcher may not have settled the last one yet.
+	acts   chan observe.UnstickRequest
+	acting bool
 }
 
 // fixtureClock is a fixture's made-up time. A watcher that acts reads it from
@@ -89,6 +100,7 @@ func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 		clock:      fixtureClock{at: time.Date(2026, 12, 12, 3, 30, 0, 0, time.UTC)},
 		class:      observe.ClassQuestionDialog,
 		waitingFor: "input needed",
+		acts:       make(chan observe.UnstickRequest, 1),
 		facts: observe.SessionFacts{
 			Mode:                     observe.Fact[string]{Value: observe.ModeAuto, OK: true},
 			Wait:                     observe.Fact[bool]{OK: true},
@@ -122,6 +134,7 @@ func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 		t.Fatal(err)
 	}
 	writeQuestionRecords(t, home, answerTestSession, answerTestPID)
+	armThrowawayHome(t, home, f.now())
 	f.w = observe.NewWatcher(f.config(), "v")
 	return f
 }
@@ -181,8 +194,46 @@ func (f *answerFixture) config() observe.Config {
 	cfg.Facts = func(observe.Marker, time.Time) observe.SessionFacts { return f.facts }
 	cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
 	cfg.FillIn = nil
-	cfg.Unstick = nil
+	cfg.Unstick = f.act
+	if f.asksStops {
+		a := &observerAnswers{home: f.home}
+		cfg.Answers, cfg.Mode, cfg.BringBackMode = a.decide, a.mode, a.bringBackMode
+		cfg.PassBegin, cfg.PassEnd = a.begin, a.end
+	}
+	mode, answers := cfg.Mode, cfg.Answers
+	cfg.Mode = func(m observe.Marker, d observe.Dialog, now time.Time) observe.ModeAnswer {
+		a := mode(m, d, now)
+		if m.SessionID == answerTestSession {
+			f.answers = append(f.answers, a.Answers...)
+		}
+		return a
+	}
+	cfg.Answers = func(m observe.Marker, d observe.Dialog, st observe.UnstickState, now time.Time) observe.AnswerVerdict {
+		v := answers(m, d, st, now)
+		if m.SessionID == answerTestSession {
+			f.answers = append(f.answers, v.Answers...)
+		}
+		return v
+	}
 	return cfg
+}
+
+// act stands in for the acting function. It touches no session and answers
+// mode-changed, the refusal that leaves the kept state as it is and has the
+// next pass decide again.
+func (f *answerFixture) act(_ context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult {
+	if m.SessionID == answerTestSession {
+		f.acts <- req
+	}
+	return observe.UnstickResult{State: string(observe.WhyModeChanged), Reason: string(observe.WhyModeChanged)}
+}
+
+// disarm turns acting off on the fixture's host.
+func (f *answerFixture) disarm(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(observe.ArmedPath(f.home)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // writeConfig replaces the workspace configuration.
@@ -205,18 +256,49 @@ func (f *answerFixture) script(t testing.TB, name, body string) string {
 	return ".niwa/answers/" + name
 }
 
-// pass runs one observer pass and returns its decision line for the session.
+// pass runs one observer pass and returns its decision about the session: its
+// line, or, for a pass that started an act and so wrote none, act and
+// nobody-there with the answers the pass got and the act's case. A pass that
+// finds the last act not settled yet decides nothing, so it runs again.
 func (f *answerFixture) pass(t *testing.T) map[string]any {
 	t.Helper()
-	if err := f.w.Pass(context.Background()); err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		before := len(f.decisionLines(t))
+		f.answers = nil
+		if err := f.w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := observe.ReadUnstickState(f.home, answerTestSession); err == nil && !st.InFlight.IsZero() {
+			req := <-f.acts
+			f.acting = true
+			// The stand-in is done, so nothing is in flight for a test that
+			// reads the state or restarts the watcher.
+			st.InFlight = time.Time{}
+			if err := observe.WriteUnstickState(f.home, answerTestSession, st); err != nil {
+				t.Fatal(err)
+			}
+			f.advance(2 * time.Minute)
+			line := map[string]any{"decision": "act", "reason": "nobody-there", "attempts": st.Attempts}
+			if len(f.answers) > 0 {
+				line["answers"] = f.answers
+			}
+			if req.Case != "" {
+				line["case"] = string(req.Case)
+			}
+			return line
+		}
+		lines := f.decisionLines(t)
+		if len(lines) > before && lines[len(lines)-1]["actor"] == nil || !f.acting || time.Now().After(deadline) {
+			if len(lines) == 0 {
+				t.Fatal("the pass wrote no decision line")
+			}
+			f.acting = false
+			f.advance(2 * time.Minute)
+			return lines[len(lines)-1]
+		}
+		time.Sleep(time.Millisecond)
 	}
-	lines := f.decisionLines(t)
-	if len(lines) == 0 {
-		t.Fatal("the pass wrote no decision line")
-	}
-	f.advance(2 * time.Minute)
-	return lines[len(lines)-1]
 }
 
 // decisionLines reads every decision line the record holds for the session.
@@ -356,7 +438,7 @@ func TestAnswerGateLeaveStandingPass(t *testing.T) {
 		f := newAnswerFixture(t, "")
 		before := removalpass.ConfiguredCommandStarts.Load()
 		line := f.pass(t)
-		wantLine(t, line, map[string]any{"decision": "would-act", "reason": "nobody-there"}, "question", "command", "detail", "answers")
+		wantLine(t, line, map[string]any{"decision": "act", "reason": "nobody-there"}, "question", "command", "detail", "answers")
 		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Fatalf("%d commands started with no [session.answers] table", n)
 		}
@@ -367,7 +449,7 @@ func TestAnswerGateLeaveStandingPass(t *testing.T) {
 		cmd := f.script(t, "go.sh", answerLine("leave-standing", "go", ""))
 		f.writeConfig(t, answersTable("leave_standing", cmd))
 		line := f.pass(t)
-		wantLine(t, line, map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"}, "question", "command", "detail")
+		wantLine(t, line, map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[leave-standing=go]"}, "question", "command", "detail")
 	})
 }
 
@@ -437,7 +519,7 @@ func TestAnswerGateFailureWords(t *testing.T) {
 		f := newAnswerFixture(t, "")
 		cmd := f.script(t, "answer.sh", answerJSON(echo+`,"answer":"go","engine":{"run":7}`))
 		f.writeConfig(t, answersTable("leave_standing", cmd))
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
 	})
 
 	t.Run("an unparseable configuration", func(t *testing.T) {
@@ -555,12 +637,12 @@ func TestAnswerGateKeptHold(t *testing.T) {
 		}
 
 		f.setWord(t, "reason-gone", "gone")
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[reason-gone=gone]"}, "question")
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[reason-gone=gone]"}, "question")
 		if st := f.state(t); st.AnswerHold != nil || st.AnswerReleased == nil || st.AnswerReleased.CallID != answerTestCall {
 			t.Errorf("after gone: hold %+v, release %+v", st.AnswerHold, st.AnswerReleased)
 		}
 		// The release sticks for this call: leave-standing isn't asked again.
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "answers")
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"}, "answers")
 		if got := f.asked(t); fmt.Sprint(got) != "[reason-gone]" {
 			t.Errorf("asked %v after the release, want the one reason-gone", got)
 		}
@@ -583,7 +665,7 @@ func TestAnswerGateKeptHold(t *testing.T) {
 		f.pass(t)
 		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "leave-standing", "detail": "held by leave-standing"})
 		f.setWord(t, "leave-standing", "go")
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
 		if st := f.state(t); st.AnswerHold != nil || st.AnswerReleased == nil {
 			t.Errorf("after go: %+v", st)
 		}
@@ -596,7 +678,7 @@ func TestAnswerGateKeptHold(t *testing.T) {
 		f.setWord(t, "leave-standing", "leave")
 		f.pass(t)
 		f.writeConfig(t, answersTable("mode", f.script(t, "auto.sh", answerJSON(`"question":"mode","session_id":"`+answerTestSession+`","call_id":"`+answerTestCall+`","answer":"auto"`))))
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"})
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto]"})
 		if st := f.state(t); st.AnswerHold != nil || st.AnswerReleased != nil {
 			t.Errorf("after removing the commands: %+v", st)
 		}
@@ -628,7 +710,7 @@ func TestAnswerGateMode(t *testing.T) {
 		}
 
 		f.setWord(t, "mode", "auto")
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"}, "mode_source")
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"}, "mode_source")
 		if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
 			t.Errorf("asked %v, want mode then leave-standing", got)
 		}
@@ -657,7 +739,7 @@ func TestAnswerGateMode(t *testing.T) {
 
 		f.setWord(t, "mode", "auto")
 		f.setExtra(t, "mode", oldSince)
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]", "mode_source": "workspace"})
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"})
 		if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
 			t.Errorf("asked %v, want mode then leave-standing", got)
 		}
@@ -665,7 +747,7 @@ func TestAnswerGateMode(t *testing.T) {
 		// niwa's own record says interactive, but the command is asked
 		// first and its auto is the session's mode.
 		f.facts.Mode.Value = observe.ModeInteractive
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]", "mode_source": "workspace"})
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"})
 		if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
 			t.Errorf("asked %v about a session niwa's own record calls interactive, want mode then leave-standing", got)
 		}
@@ -835,7 +917,7 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 		registerAnswerWorkspace(t, f.home, "elsewhere", filepath.Join(f.home, "elsewhere"))
 		before := removalpass.ConfiguredCommandStarts.Load()
 
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "answers", "question")
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"}, "answers", "question")
 		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Errorf("%d commands started for an unregistered root", n)
 		}
@@ -1050,11 +1132,11 @@ func TestAnswerGuideExampleWorks(t *testing.T) {
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[reason-gone=gone]"}, "question")
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[reason-gone=gone]"}, "question")
 
 	// A new call with no hold file goes straight on.
 	f.setCall(t, "toolu_01guide")
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
 }
 
 // assertChildGone fails when the pid recorded in path is still a live

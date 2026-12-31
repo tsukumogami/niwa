@@ -66,7 +66,7 @@ func TestModeAnswerBasisAndHolderAreShownAndKept(t *testing.T) {
 
 	// No basis or holder is a valid answer too.
 	f.script(t, "mode.sh", modeAnswerScript(`"answer":"auto","since":"2020-01-01T00:00:00Z"`))
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"}, "basis", "holder")
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto]"}, "basis", "holder")
 	if n := f.state(t).ModeAnswer; n == nil || n.Answer != "auto" || n.Basis != "" || n.Holder != "" {
 		t.Errorf("kept answer %+v", n)
 	}
@@ -299,7 +299,7 @@ func TestModeAnswerOwnRecordDefersToNiwasRecord(t *testing.T) {
 
 	// niwa's own record says auto: the table goes on to leave-standing.
 	f.facts.Mode.Value = observe.ModeAuto
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=own-record leave-standing=go]"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=own-record leave-standing=go]"})
 	if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
 		t.Errorf("asked %v, want mode then leave-standing", got)
 	}
@@ -377,7 +377,7 @@ func TestModeAnswerFinalSayNeverOverridesAHandSetRecord(t *testing.T) {
 
 	// The command's backend says a person set auto by hand: it wins.
 	f.setExtra(t, "mode", oldSince+`,"basis":"hand"`)
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]", "basis": "hand", "mode_source": "workspace"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"})
 
 	// The other direction: a hand-set auto stands against an interactive
 	// answer whose basis isn't hand.
@@ -385,7 +385,7 @@ func TestModeAnswerFinalSayNeverOverridesAHandSetRecord(t *testing.T) {
 	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: "2020-01-01T00:00:00Z"})
 	f.setWord(t, "mode", "interactive")
 	f.setExtra(t, "mode", `,"basis":"no-record"`)
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=interactive leave-standing=go]", "mode_source": "niwa"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=interactive leave-standing=go]"})
 }
 
 // Under final_say an auto answer must say since when; one that doesn't, or
@@ -410,7 +410,7 @@ func TestModeAnswerFinalSayAutoNeedsSince(t *testing.T) {
 	// Without final_say since isn't needed.
 	f.writeConfig(t, answersTable("mode", cmd))
 	f.setExtra(t, "mode", "")
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"})
 }
 
 // Under final_say the dialog wait counts from the later of the dialog's
@@ -444,7 +444,7 @@ func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
 
 	// Long enough ago: the wait counts from the dialog again.
 	f.setExtra(t, "mode", `,"since":"`+f.now().Add(-time.Hour).Format(time.RFC3339)+`"`)
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "question": "mode", "command": cmd})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"})
 
 	// own-record: niwa's own record decides, and its time counts.
 	f.setWord(t, "mode", "own-record")
@@ -456,7 +456,7 @@ func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
 	f.writeConfig(t, answersTable("mode", cmd))
 	f.setWord(t, "mode", "auto")
 	f.setExtra(t, "mode", `,"since":"`+lapsed.Format(time.RFC3339)+`"`)
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "mode_source")
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"}, "mode_source")
 }
 
 // An act's re-check under final_say refuses with mode-changed when the
@@ -539,7 +539,7 @@ func TestModeAnswerMalformedSinceWithoutFinalSayIsIgnored(t *testing.T) {
 	f.setWord(t, "mode", "auto")
 	for _, extra := range []string{`,"since":"tuesday"`, `,"since":42`} {
 		f.setExtra(t, "mode", extra)
-		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"}, "mode_source")
+		wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there", "answers": "[mode=auto]"}, "mode_source")
 	}
 }
 
@@ -581,7 +581,7 @@ func TestModeAnswerFinalSayEmptySetAtCountsFromFirstSeen(t *testing.T) {
 	f.writeConfig(t, modeFinalSay(cmd))
 	f.setWord(t, "mode", "own-record")
 	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByDispatch})
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "mode_source": "niwa"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"})
 	if st := f.state(t); !st.AutoSince.IsZero() {
 		t.Errorf("auto_since %v, want none", st.AutoSince)
 	}

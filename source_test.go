@@ -625,6 +625,7 @@ var sharedParts = map[string]parts{
 			.TurnedAway .VerdictLabel .Vet .Waits .WaitsConnected .Warn .WithJobDirs AnsweredRefusal.Error
 			AnsweredRefusal.RefusalAnswer AnsweredRefusal.RefusalChecks AnsweredRefusal.Unwrap AnswerGate.Active
 			AnswerGate.Decide AnswerGate.Mode AnswerGate.Needs AnswerGate.NeedsConnected AnswerGate.Owner AnswerGate.Spend
+			AnswerGate.Unasked
 			AskBudget.Settle CapBuffer.Write ClaudeCalls.Close ClaudeRemovalRefusal.Error ClaudeSessionRow.Running
 			DestroyWorktrees.Close DestroyWorktrees.Scan GithubForge.Api JobsRootUnlistedError.Error
 			JobsRootUnlistedError.Unwrap KeptUnit.Answer MarkerLeftError.Error MarkerLeftError.RefusalDetail

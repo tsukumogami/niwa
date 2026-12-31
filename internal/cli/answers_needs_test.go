@@ -120,11 +120,11 @@ func TestNeedsReadCases(t *testing.T) {
 	cases := []struct {
 		name, question, decision, reason, kase string
 	}{
-		{"untagged", "Which branch should I use?", "would-act", "nobody-there", "untagged"},
-		{"non-blocking", "Ready for review? [need n-2]", "would-act", "nobody-there", "non-blocking"},
+		{"untagged", "Which branch should I use?", "act", "nobody-there", "untagged"},
+		{"non-blocking", "Ready for review? [need n-2]", "act", "nobody-there", "non-blocking"},
 		{"blocking", "Pick the branch [need n-1]", "leave", "blocking-need", "blocking"},
 		{"blocking beside non-blocking", "[need n-2] and [need n-1]", "leave", "blocking-need", "blocking"},
-		{"a near miss is untagged", "Pick the branch [need n-1 ] or [need n-10]", "would-act", "nobody-there", "untagged"},
+		{"a near miss is untagged", "Pick the branch [need n-1 ] or [need n-10]", "act", "nobody-there", "untagged"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -235,7 +235,7 @@ func TestNeedsReadFailuresCantTell(t *testing.T) {
 			t.Fatal(err)
 		}
 		line := f.pass(t)
-		if line["reason"] == "nobody-there" || line["decision"] == "would-act" {
+		if line["reason"] == "nobody-there" || line["decision"] == "act" {
 			t.Errorf("a dialog whose calls couldn't be read moved: %v", line)
 		}
 	})

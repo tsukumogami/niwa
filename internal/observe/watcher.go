@@ -242,6 +242,15 @@ type Config struct {
 	// the state; the pass applies the verdict's hold changes to the state it
 	// writes anyway. Package cli supplies it. Nil asks nothing.
 	Answers func(m Marker, d Dialog, st UnstickState, now time.Time) AnswerVerdict
+	// Unasked is the verdict that stands in for the workspace's commands when
+	// the pass starts none of them: about a dialog or an owed wake while acting
+	// is off, and about a stop with no BringBackMode. The pass calls it only
+	// when the result is would-act. It leaves with mode-not-asked when m's
+	// workspace configures a command that would have been asked, only the mode
+	// command with modeOnly set, and with answers-config-unreadable when that
+	// can't be told. It reads the configuration alone: it starts nothing and
+	// resolves no secret. Package cli supplies it. Nil leaves would-act.
+	Unasked func(m Marker, modeOnly bool) AnswerVerdict
 	// Mode asks the mode command m's workspace configures under
 	// [session.answers.mode] with final_say about a session standing on d,
 	// before the table's own mode row, and returns its answer (ModeAnswer). The
@@ -258,8 +267,9 @@ type Config struct {
 	// which stands on no dialog. With finalSay set it asks only a command that
 	// has final_say, whose answer is the session's mode; without, only one
 	// that doesn't, whose interactive answer holds the session back. An answer
-	// that isn't Configured is the other kind of command, or none. Package cli
-	// supplies it. Nil asks nothing.
+	// that isn't Configured is the other kind of command, or none. Nil asks
+	// nothing, on an armed host too, and package cli leaves it nil while
+	// nothing brings a session back.
 	BringBackMode func(m Marker, finalSay bool, now time.Time) ModeAnswer
 	// NeedsConnected reports whether m's workspace configures a needs read
 	// ([session.answers.needs]), without running it; a configuration that
@@ -1242,15 +1252,22 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
 	in.PromptRefusal = prompt.Refusal
+	// With acting off the answer would change nothing, so no command is
+	// started: niwa's own mode record decides, and the mode answer, auto time
+	// and hold st keeps stay as the last asking pass left them.
 	var mode ModeAnswer
-	if in.PromptOwner == PromptOwnerNone {
+	if canAct && in.PromptOwner == PromptOwnerNone {
 		mode = w.askMode(m, DialogFor(class, st.CallID, st.FirstSeen), &st, &in, now)
 	}
 	// The workspace's needs read is asked only once the mode reads auto: a
 	// session that reads interactive is left as interactive whatever the
 	// read would say, and its line carries no case.
 	var needs Needs
-	if !(mode.Configured && mode.Fail != "") {
+	switch {
+	case !canAct:
+		// The held row stays out where a needs read takes its place.
+		in.NeedsConnected = w.cfg.NeedsConnected != nil && w.cfg.NeedsConnected(m)
+	case !(mode.Configured && mode.Fail != ""):
 		needs = w.readCase(m, class, &in, now)
 	}
 	decision, reason := Decide(in)
@@ -1273,7 +1290,12 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	// moving, and can only turn that into a leave.
 	var verdict AnswerVerdict
 	asked := false
-	if (decision == DecisionAct || decision == DecisionWouldAct) && reason == WhyNobodyThere && w.cfg.Answers != nil {
+	if decision == DecisionWouldAct {
+		if verdict = w.unasked(m, false); verdict.Leave {
+			asked = true
+			decision, reason = refusalDecision(verdict.Reason), verdict.Reason
+		}
+	} else if decision == DecisionAct && reason == WhyNobodyThere && w.cfg.Answers != nil {
 		verdict = w.cfg.Answers(m, DialogFor(class, st.CallID, st.FirstSeen), st, now)
 		asked = true
 		st.applyAnswer(verdict)
@@ -1383,6 +1405,14 @@ func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHi
 		Class: class, PromptOwner: owner, Facts: facts, QuestionPending: question, Now: now,
 		HostOK: host.ok, HostActs: host.acts, CanAct: canAct,
 	}
+}
+
+// unasked is Config.Unasked's verdict for m's session, a zero one without it.
+func (w *Watcher) unasked(m Marker, modeOnly bool) AnswerVerdict {
+	if w.cfg.Unasked == nil {
+		return AnswerVerdict{}
+	}
+	return w.cfg.Unasked(m, modeOnly)
 }
 
 // askMode asks m's workspace's mode command with final_say about its session,

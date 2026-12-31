@@ -92,6 +92,14 @@ func (a *observerAnswers) decide(m observe.Marker, d observe.Dialog, st observe.
 	return a.gate.Decide(m, d, st, now)
 }
 
+// unasked is Config.Unasked. It reads the configuration and nothing else.
+func (a *observerAnswers) unasked(m observe.Marker, modeOnly bool) observe.AnswerVerdict {
+	if a.gate == nil {
+		a.gate = a.newGate()
+	}
+	return a.gate.Unasked(m.WorkspaceRoot, modeOnly)
+}
+
 // owner is Config.Owner: the pass's gate asks question-owner on the pass's
 // budget.
 func (a *observerAnswers) owner(m observe.Marker, parent string, goneSince, _ time.Time) observe.OwnerAnswer {

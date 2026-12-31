@@ -464,6 +464,12 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 			decision, reason = DecisionLeave, WhyWorkspaceHeld
 		}
 	}
+	var unasked AnswerVerdict
+	if decision == DecisionWouldAct && w.cfg.BringBackMode == nil {
+		if unasked = w.unasked(m, true); unasked.Leave {
+			decision, reason = refusalDecision(unasked.Reason), unasked.Reason
+		}
+	}
 	if mode.Skipped && kept.Cause == in.Cause.Cause && kept.Resets.Equal(in.Cause.Resets) {
 		// Nobody was asked, so the last line about this stop still holds.
 		// Writing answer-timeout here would have more stops than one pass
@@ -491,6 +497,7 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	if reason == WhyStopNotRuledOut {
 		out.line.Settle = in.Cause.Settle
 	}
+	out.line.Detail = unasked.Detail
 	out.line.showMode(mode)
 	out.line.showDoubt(in.Facts)
 	return out

@@ -59,6 +59,7 @@ func TestStopsThePassHasNoTimeForKeepTheirLine(t *testing.T) {
 	cmd := f.script(t, "mode.sh", `echo "$NIWA_SESSION_ID" >> .niwa/answers/sessions`+"\n"+modeAnswerScript(`"answer":"interactive"`))
 	f.writeConfig(t, answersTable("mode", cmd, "final_say = true", `timeout = "10s"`))
 	costEachRun(t, answerPassBudget/perPass)
+	f.asksStops = true
 	ids := f.watchStops(t, stops)
 
 	answered := map[string]bool{}
@@ -102,6 +103,7 @@ func BenchmarkStopsWithAModeCommand(b *testing.B) {
 			if final {
 				f.writeConfig(b, modeFinalSay(f.script(b, "mode.sh", modeAnswerScript(`"answer":"interactive"`))))
 			}
+			f.asksStops = true
 			f.watchStops(b, 50)
 			for b.Loop() {
 				if err := f.w.Pass(context.Background()); err != nil {

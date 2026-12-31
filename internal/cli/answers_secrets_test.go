@@ -208,13 +208,10 @@ func TestModeAnswerShortSecretDoesNotRefuseALabel(t *testing.T) {
 	f.assertNoSecretText(t)
 }
 
-// A question-owner answer's lists are redacted after they're checked, so a
-// kept identity can hold ***. The worker's kept state still reads back with
-// it, and the next passes compare it as the same note: no new line, no
-// refusal, no failure. An owner that held a secret reads back as *** too.
-func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
-	useHookStubVault(t)
-	f := newAnswerFixture(t, "")
+// idleWithParentGone makes the fixture's session an idle worker whose parent
+// has no job entry, and returns a watcher that lists it so.
+func (f *answerFixture) idleWithParentGone(t *testing.T) *observe.Watcher {
+	t.Helper()
 	claudeDir := filepath.Join(f.home, "claude-config")
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
 	jobs := filepath.Join(claudeDir, "jobs")
@@ -250,12 +247,21 @@ func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := f.script(t, "owner.sh", answerJSON(ownerEcho+`,"answer":"orphaned","identities":["`+orphanParentS+`/'"$STORE_ACCESS_KEY"'"]`))
-	f.writeConfig(t, answersTable("question_owner", cmd, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
-
 	cfg := f.config()
 	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{{ID: answerTestSession[:8], SessionID: answerTestSession, PID: 4243, Status: "idle", State: "working"}}}}
-	w := observe.NewWatcher(cfg, "v")
+	return observe.NewWatcher(cfg, "v")
+}
+
+// A question-owner answer's lists are redacted after they're checked, so a
+// kept identity can hold ***. The worker's kept state still reads back with
+// it, and the next passes compare it as the same note: no new line, no
+// refusal, no failure. An owner that held a secret reads back as *** too.
+func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
+	useHookStubVault(t)
+	f := newAnswerFixture(t, "")
+	w := f.idleWithParentGone(t)
+	cmd := f.script(t, "owner.sh", answerJSON(ownerEcho+`,"answer":"orphaned","identities":["`+orphanParentS+`/'"$STORE_ACCESS_KEY"'"]`))
+	f.writeConfig(t, answersTable("question_owner", cmd, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
 	for range 9 {
 		if err := w.Pass(context.Background()); err != nil {
 			t.Fatal(err)

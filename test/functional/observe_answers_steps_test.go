@@ -2,6 +2,7 @@ package functional
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 func registerObserveAnswersSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^an executable "([^"]*)" in the workspace root holds:$`, anExecutableInTheWorkspaceRoot)
 	ctx.Step(`^a file "([^"]*)" in the workspace root holds "([^"]*)"$`, aFileInTheWorkspaceRoot)
-	ctx.Step(`^the file "([^"]*)" in the workspace root is removed$`, theFileInTheWorkspaceRootIsRemoved)
+	ctx.Step(`^no file "([^"]*)" is in the workspace root$`, noFileInTheWorkspaceRoot)
 	ctx.Step(`^the newest decision for session "([^"]*)" names the command "([^"]*)" with detail "([^"]*)"$`, theNewestDecisionNamesTheAnswer)
 }
 
@@ -44,12 +45,18 @@ func aFileInTheWorkspaceRoot(ctx context.Context, rel, content string) error {
 	return workspaceFile(ctx, rel, content+"\n", 0o644)
 }
 
-func theFileInTheWorkspaceRootIsRemoved(ctx context.Context, rel string) error {
+// noFileInTheWorkspaceRoot checks that nothing is at rel, so a command that
+// would have left it there never ran.
+func noFileInTheWorkspaceRoot(ctx context.Context, rel string) error {
 	s := getState(ctx)
 	if s == nil {
 		return fmt.Errorf("no test state")
 	}
-	return os.Remove(filepath.Join(s.workspaceRoot, rel))
+	path := filepath.Join(s.workspaceRoot, rel)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s is there (%v)", path, err)
+	}
+	return nil
 }
 
 // theNewestDecisionNamesTheAnswer checks the answer fields of the newest

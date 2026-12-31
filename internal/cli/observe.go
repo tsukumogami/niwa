@@ -391,7 +391,8 @@ var observeDisarmCmd = &cobra.Command{
 	Long: `Turn the session watcher's acting off for this host.
 
 disarm removes ~/.niwa/observer/armed. The next pass records would-act
-where it would have acted. A host that isn't armed is left as it is.
+where it would have acted, or mode-not-asked where the workspace configures
+a command it would have asked first. A host that isn't armed is left as it is.
 
 The watcher starts nothing new from then on. A stop or a wake it is already
 carrying out still finishes. When that is a stop, the wake after it is
@@ -533,12 +534,15 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
 		// The workspace's answering commands (removalpass.AnswerGate), asked only
-		// about a session the table would get moving.
+		// about a session the table would get moving, and only while acting is
+		// on. Unasked says from the configuration alone that one went unasked.
 		Answers: answers.decide,
+		Unasked: answers.unasked,
 		Mode:    answers.mode,
-		// The mode command alone, about a stopped or stalled session
-		// (answers_bringback.go).
-		BringBackMode: answers.bringBackMode,
+		// BringBackMode stays unset until something brings a stopped session
+		// back: with nothing to act on the answer, no command is started for
+		// one, on an armed host either. answers.bringBackMode is the function
+		// for it (answers_bringback.go).
 		// The workspace's needs read, asked before the table about a
 		// session whose mode reads auto (answers_needs.go).
 		Needs:          answers.needs,

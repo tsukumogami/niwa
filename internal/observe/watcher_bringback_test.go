@@ -216,6 +216,38 @@ func (r *stopRig) kept() BringBackState {
 
 const beforeReset = "usage-limit/leave/before-reset"
 
+// With no BringBackMode no command is asked about a stop, so a due one whose
+// workspace has a mode command isn't recorded would-act. A stop another row
+// keeps down keeps that row's reason.
+func TestAStopNobodyAskedAboutIsNotDue(t *testing.T) {
+	verdict := AnswerVerdict{Leave: true, Reason: WhyModeNotAsked}
+	r := newStopRig(t)
+	r.holder = func(Marker) Holder { return HolderNone }
+	r.w.cfg.BringBackMode = nil
+	r.w.cfg.Unasked = func(_ Marker, modeOnly bool) AnswerVerdict {
+		if !modeOnly {
+			t.Error("asked about commands that aren't asked about a stop")
+		}
+		return verdict
+	}
+	due := limitResets.Add(ResetGrace)
+	r.at(limitAt.Add(10 * time.Minute))
+	r.at(due)
+	r.want(beforeReset, "usage-limit/leave/mode-not-asked")
+
+	verdict = AnswerVerdict{Leave: true, Reason: WhyAnswersConfigUnreadable, Detail: "no such table"}
+	r.at(due.Add(2 * time.Minute))
+	if l := r.last(); l["decision"] != "cant-tell" || l["reason"] != "answers-config-unreadable" || l["detail"] != "no such table" {
+		t.Errorf("an unreadable configuration gave %v", l)
+	}
+
+	verdict = AnswerVerdict{}
+	r.at(due.Add(4 * time.Minute))
+	if l := r.last(); l["decision"] != "would-act" {
+		t.Errorf("no command gave %v", l)
+	}
+}
+
 // TestAUsageLimitWaitsForItsReset walks one session from its limit past its
 // reset: the wait, the grace, and then what the holder read says. A pass that
 // finds nothing new writes nothing, a restarted watcher's included.

@@ -443,7 +443,10 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // the answer of the workspace's mode command where that has final_say, asked
 // as for a dialog (askMode): the wait then counts from when the session last
 // turned auto too, and a command that couldn't answer is a cant-tell line that
-// leaves the wake owed. An act finishes the wake without a second stop and
+// leaves the wake owed. While acting is off the command isn't asked and niwa's
+// own mode record decides, so a would-act reads mode-not-asked where one is
+// configured; the wake stays owed, and the first pass that can act asks. An act
+// finishes the wake without a second stop and
 // writes the state itself, which started reports; any other decision is a
 // line. A try that was refused less than RefusedWait ago isn't made again yet,
 // and that is the one case with no line and nothing started.
@@ -477,8 +480,16 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 	// so a wake the table lets through isn't refused after the stop.
 	in.NeedsConnected = false
 	// The request is the one the act's own re-check sends for this wake.
-	mode := w.askMode(m, DialogFor(dialog, "", st.FirstSeen), st, &in, now)
+	var mode ModeAnswer
+	if canAct {
+		mode = w.askMode(m, DialogFor(dialog, "", st.FirstSeen), st, &in, now)
+	}
 	line.Decision, line.Reason = Decide(in)
+	if line.Decision == DecisionWouldAct {
+		if v := w.unasked(m, true); v.Leave {
+			line.Decision, line.Reason, line.Detail = refusalDecision(v.Reason), v.Reason, v.Detail
+		}
+	}
 	if mode.Fail != "" {
 		line.Decision, line.Reason = DecisionCantTell, mode.Fail
 	}

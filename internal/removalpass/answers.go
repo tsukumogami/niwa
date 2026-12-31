@@ -254,6 +254,23 @@ func (g *AnswerGate) Active(root string) bool {
 	return l.Err != nil || l.Cfg.Any()
 }
 
+// Unasked is the verdict on a session in root whose workspace's commands
+// aren't asked: leave with mode-not-asked when one that would have been is
+// configured, the mode command alone with modeOnly set, and with
+// answers-config-unreadable when the configuration can't be read. It starts no
+// command and resolves no secret.
+func (g *AnswerGate) Unasked(root string, modeOnly bool) observe.AnswerVerdict {
+	l := g.Load(root)
+	if l.Err != nil {
+		return observe.AnswerVerdict{Leave: true, Reason: observe.WhyAnswersConfigUnreadable,
+			Detail: ScrubGateText(l.Err.Error(), maxAnswerReason)}
+	}
+	if l.Cfg.Mode.Configured() || !modeOnly && (l.Cfg.Any() || l.Cfg.Needs.Configured()) {
+		return observe.AnswerVerdict{Leave: true, Reason: observe.WhyModeNotAsked}
+	}
+	return observe.AnswerVerdict{}
+}
+
 // decide asks m's workspace's commands about its session standing on d, with
 // the kept state st, and returns the verdict. The order is mode (unless it
 // has final_say, which asks it before niwa's own mode row); then, when st

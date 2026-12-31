@@ -6,7 +6,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 )
 
-// bringBackMode is Config.BringBackMode: the workspace's mode command, asked
+// bringBackMode is for Config.BringBackMode, which observerConfig leaves unset
+// until something brings a stopped session back: the workspace's mode command, asked
 // about a stopped or stalled session on the pass's budget. The request's
 // dialog is null. finalSay picks which kind of command is asked: one of the
 // other kind answers not Configured, and so does a workspace with none.

@@ -524,7 +524,9 @@ type ModeFact struct {
 	// Answered is the last answer the workspace's mode command gave about
 	// the session on a dialog, as the observer kept it. An answer about a
 	// stop is on its decision line alone. It is left out when the
-	// workspace configures no mode command or no answer is kept.
+	// workspace configures no mode command or no answer is kept. The
+	// observer asks only while acting is on, so with acting off the kept
+	// answer gets no newer, and its At says how old it is.
 	Answered *ModeAnswered `json:"answered,omitempty"`
 }
 

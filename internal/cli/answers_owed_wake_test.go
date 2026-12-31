@@ -37,7 +37,6 @@ type owedWakeFixture struct {
 func newOwedWakeFixture(t *testing.T) *owedWakeFixture {
 	t.Helper()
 	f := &owedWakeFixture{answerFixture: newAnswerFixture(t, ""), stopping: make(chan struct{})}
-	armThrowawayHome(t, f.home, f.now())
 	log := filepath.Join(f.home, "daemon.log")
 	line := "[2026-12-12T03:30:00.000Z] [bg] bg settled " + answerTestSession[:8] + " (killed)\n"
 	if err := os.WriteFile(log, []byte(line), 0o600); err != nil {
@@ -57,7 +56,7 @@ func newOwedWakeFixture(t *testing.T) *owedWakeFixture {
 }
 
 // armThrowawayHome arms the temporary home on a record of finished stops.
-func armThrowawayHome(t *testing.T, home string, now time.Time) {
+func armThrowawayHome(t testing.TB, home string, now time.Time) {
 	t.Helper()
 	day := now.AddDate(0, 0, -1)
 	var b strings.Builder

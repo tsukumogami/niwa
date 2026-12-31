@@ -157,7 +157,7 @@ func TestQuestionOwnerAloneLeavesDialogsToNiwa(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "owner.sh", "echo asked >> .niwa/answers/asked\n"+answerJSON(ownerEcho+`,"answer":"none"`))
 	f.writeConfig(t, answersTable("question_owner", cmd))
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "answers")
+	wantLine(t, f.pass(t), map[string]any{"decision": "act", "reason": "nobody-there"}, "answers")
 	if _, err := os.Stat(filepath.Join(f.root, ".niwa", "answers", "asked")); !os.IsNotExist(err) {
 		t.Fatalf("question-owner was asked about a dialog: %v", err)
 	}
