@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,53 @@ func TestRetaskTurnsStateTheirVersion(t *testing.T) {
 	}
 	if got := stated(); got != "niwa.retask-turns/v1" {
 		t.Errorf("after the next record the file states %v, want niwa.retask-turns/v1", got)
+	}
+}
+
+// A file with no schema member follows an older niwa's rules for a person, so
+// the next record, which gives the file its version, keeps such a turn as
+// unknown. The other kinds stay, and so does every turn of a file that states
+// its version.
+func TestAnOlderPersonsRetaskTurnReadsAsUnknown(t *testing.T) {
+	of := func(at time.Duration, by attribution.Attribution) RetaskTurn {
+		turn := retaskTurn(retaskAt.Add(at * time.Minute))
+		turn.By = by
+		return turn
+	}
+	held := []RetaskTurn{
+		of(0, attribution.Attribution{Kind: attribution.Person, Evidence: "a terminal"}),
+		of(1, attribution.Attribution{Kind: attribution.Agent, Session: movedSID, Evidence: "its caller key"}),
+		of(2, attribution.Attribution{Kind: attribution.Agent, Evidence: "an agent variable"}),
+		of(3, attribution.Attribution{Kind: attribution.Unknown, Evidence: "no controlling terminal"}),
+	}
+	next := of(4, attribution.Attribution{Kind: attribution.Person, Evidence: "a terminal"})
+	unknown := held[0]
+	unknown.By = attribution.Attribution{Kind: attribution.Unknown, Evidence: olderPersonEvidence}
+
+	for name, tc := range map[string]struct {
+		stated bool
+		want   []RetaskTurn
+	}{
+		"no version":       {false, append(append([]RetaskTurn{unknown}, held[1:]...), next)},
+		"states a version": {true, append(append([]RetaskTurn{}, held...), next)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			path := recordedTurns(t, root, held...)
+			if !tc.stated {
+				doc := turnsDocument(t, path)
+				delete(doc, "schema")
+				putTurnsDocument(t, path, doc)
+			}
+			recordedTurns(t, root, next)
+			got, err := ReadRetaskTurns(root, stateSID)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("after the next record: %+v, %v; want %+v", got, err, tc.want)
+			}
+			if doc := turnsDocument(t, path); doc["schema"] != RetaskTurnsSchema {
+				t.Errorf("the file states %v, want %s", doc["schema"], RetaskTurnsSchema)
+			}
+		})
 	}
 }
 

@@ -13,11 +13,11 @@ import (
 
 // findCaller gathers what niwa can tell about the caller of niwa authority
 // change, niwa watch --once, niwa watch discard and, on cron, niwa watch
-// schedule install, and about one niwa stop or niwa cleanup can't place
-// (unplacedAsPerson). They and niwa dispatch (dispatchCaller) all judge it with
-// callerplace.WhoseAct: the act is the person's unless an agent session was
-// detected behind the caller. The terminal is the one a dispatch reads, which
-// the functional suite can set.
+// schedule install, about the sender of a niwa retask (retaskSender), and about
+// one niwa stop or niwa cleanup can't place (unplacedAsPerson). They and niwa
+// dispatch (dispatchCaller) all judge it with callerplace.WhoseAct: the act is
+// the person's unless an agent session was detected behind the caller. The
+// terminal is the one a dispatch reads, which the functional suite can set.
 func findCaller(root string) callerplace.Found {
 	f := callerplace.Find(root)
 	f.Terminal = callerHasTerminal()

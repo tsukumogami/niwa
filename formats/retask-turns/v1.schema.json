@@ -7,7 +7,7 @@
       "enum": [
         "niwa.retask-turns/v1"
       ],
-      "description": "The version of this file. Check it before reading anything else. A file an older niwa wrote has no such member, and the rest of it reads the same."
+      "description": "The version of this file. Check it before reading anything else. A file with no schema was written by an older niwa. It reads as version 1, except that person in it isn't to be taken for a person."
     },
     "session_id": {
       "type": "string",
