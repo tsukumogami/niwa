@@ -190,8 +190,12 @@ pass `--workspace`. Finding the workspace from the working directory works
 the way other niwa commands find it, so a workspace left mid-refresh has its
 configuration restored first, with a line on standard error saying so. `niwa
 sessions` only looks: it leaves such a workspace as it is and refuses with
-`mid-refresh`. A command that restores it, such as `niwa list` run from the same
-folder, puts the configuration back.
+`mid-refresh`. A refresh that is still running can give `mid-refresh` for a
+moment, so a program can try once more. After an interrupted one there are two
+cases. With `.niwa` missing, a command such as `niwa list` run from the same
+folder puts the configuration back. With a `.niwa` that has no `workspace.toml`
+beside `.niwa.prev`, niwa moves neither, and `niwa list` names the two folders
+for a person to compare.
 
 ## Versioning
 
@@ -1275,10 +1279,10 @@ problems always gets the same word:
    read. niwa checks those limits before the syntax, so a file past one can get
    this word without being valid TOML.
 
-The check itself writes nothing, takes no lock and repairs nothing. Before it
-runs, niwa checks that the session watcher is up, and may start or replace it.
-It reads the configuration and validates it in memory, so it resolves no secret
-reference and makes no network call.
+The check itself writes nothing, takes no lock and repairs nothing. It reads the
+configuration and validates it in memory, so it resolves no secret reference and
+makes no network call. Before it runs, niwa checks that the session watcher is
+up, and may start or replace it.
 
 ### niwa.create.progress/v1
 

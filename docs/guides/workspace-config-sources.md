@@ -187,8 +187,9 @@ A few cases need a decision from you, or are worth knowing:
   it may be the only copy.
 - If a refresh is killed between moving the old snapshot aside and
   moving the new one in, `.niwa/` is missing and `.niwa.prev/` holds
-  the old snapshot. The next niwa command puts it back and says so on
-  stderr; the next refresh then runs normally.
+  the old snapshot. A command such as `niwa list`, run in the workspace,
+  puts it back and says so on stderr; the next refresh then runs
+  normally. `niwa sessions` leaves it as it is.
 - Local files are copied on every refresh, so keep large data
   elsewhere. niwa's own writes into `.niwa/` (session mappings) wait
   for a refresh in progress, but anything else written into `.niwa/`
@@ -266,7 +267,7 @@ run there at some point. These wait on the lock:
   save never creates `.niwa/`. One that only records which one-time
   notices were shown waits at most a second and is then skipped, so a
   notice can appear again;
-- workspace discovery, which every command runs first, before it puts
+- workspace discovery, in a command such as `niwa list`, before it puts
   `.niwa.prev/` back. Once it holds the lock it looks for `.niwa/`
   again, so it only restores a swap that really died, never one
   another command is in the middle of;

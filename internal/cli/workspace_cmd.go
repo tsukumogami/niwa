@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/testfault"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -27,6 +28,12 @@ const (
 	// refusals.
 	verbWorkspaceList  = "workspace list"
 	verbWorkspaceCheck = "workspace check"
+
+	// enclosingPrevCheckMark is the testfault label checked after
+	// enclosingWorkspaceRoot finds no configuration in a directory and before
+	// it looks for .niwa.prev there, so a test can finish a refresh between
+	// the two looks.
+	enclosingPrevCheckMark = "enclosing-prev-check"
 
 	workspaceJSONFlag = "json"
 )
@@ -437,7 +444,9 @@ func refuseNotARoot(folder, abs string) error {
 // and returns "" when there is none. It only stats. Where Discover would
 // restore a configuration an interrupted refresh left in .niwa.prev, under the
 // snapshot lock, this refuses mid-refresh instead, so nothing is renamed or
-// locked. workspace.ClassifyCwd isn't used because it calls config.Discover.
+// locked. A refresh still running can give that refusal too, for the moment
+// between its two renames. workspace.ClassifyCwd isn't used because it calls
+// config.Discover.
 //
 // A stat that fails counts as nothing there, as it does in Discover. Inside
 // an instance it passes over every directory within it, as Discover does, so
@@ -455,9 +464,17 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 		if present, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
 			return dir, nil
 		}
+		if err := testfault.Maybe(enclosingPrevCheckMark); err != nil {
+			return "", err
+		}
 		if prev, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile)); prev {
 			return "", enginebase.Refuse(clidoc.ReasonMidRefresh,
 				"the workspace at %s, which holds this folder, was left partway through a configuration refresh", dir)
+		}
+		// A refresh may have finished between the two looks, so .niwa is
+		// looked for again.
+		if present, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
+			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

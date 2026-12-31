@@ -1940,8 +1940,8 @@ session mapping then.
   doesn't replace the running watcher while the file is there. The refusal names
   the file. Look at the session it is named after first: whether niwa cut it
   off is what the file would have said. Once that session's work is safe, delete
-  the file, and the next niwa command can replace the watcher. If an act's
-  outcome was still waiting, the next pass writes a new file from it.
+  the file and run `niwa observe ensure`, which can then replace the watcher. If
+  an act's outcome was still waiting, the next pass writes a new file from it.
 
 ### The same prompt, and no other
 

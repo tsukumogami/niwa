@@ -135,9 +135,10 @@ func sessionFactsCommand(out io.Writer, jsonOut, lastMsg, wsSet bool, wsValue, t
 
 // sessionReviewRoots is where niwa sessions <target> looks a review name up:
 // the --workspace root when one is given, else every registered workspace
-// and the working directory's. A --workspace value that doesn't resolve, or a
-// working directory outside any workspace, adds nothing here; the dispatched
-// lookup after it gives that refusal.
+// and the working directory's. A --workspace value that doesn't resolve, a
+// working directory outside any workspace, or one in a workspace left
+// mid-refresh adds nothing here; the dispatched lookup after it gives that
+// refusal.
 func sessionReviewRoots(wsSet bool, wsValue string) []string {
 	if wsSet {
 		if root, err := sessionsReadRoot(true, wsValue); err == nil {
@@ -154,7 +155,8 @@ func sessionReviewRoots(wsSet bool, wsValue string) []string {
 
 // sessionsReadRoot is sessionWorkspaceRoot for niwa sessions <target>, a plain
 // read: where that one restores a workspace left mid-refresh, this one leaves
-// it as it is and refuses mid-refresh.
+// it as it is and refuses mid-refresh. A refresh that is still running can give
+// that word for a moment too, so a program can try once more.
 func sessionsReadRoot(wsSet bool, wsValue string) (string, error) {
 	if wsSet {
 		return resolveWorkspaceFlag(wsValue)
