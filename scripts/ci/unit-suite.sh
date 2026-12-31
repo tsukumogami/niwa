@@ -29,10 +29,11 @@
 # checks the macOS job's four parts the same way: the same script picks them,
 # from the whole list with the tests that read docs/ still in it, and that job
 # doesn't check them. (The two halves each part runs in are the other way round:
-# only that job checks them.) This script checks the packages of the five macOS
+# only that job checks them.) This script checks the packages of the six macOS
 # jobs too:
 # macos-packages.sh picks them there and here, from macos-beside-packages.txt,
-# the ones the fifth job runs alone and the ones it runs after that among them.
+# the one with a job of its own, and the ones the last job runs alone and the ones
+# it runs after that among them.
 # internal/removal's tests run there in two halves, beside two of the parts, and
 # are compared with its full list here too: macos-removal.sh picks them, there
 # and here.
@@ -152,8 +153,8 @@ for ((part = 1; part <= macos_parts; part++)); do
     stop "cli-shard.sh failed for macOS part $part"
   macos_lists+=("$work/macos-$part")
 done
-# The macOS jobs' packages: internal/cli with the ones beside its parts, and the
-# two runs of the job for the rest.
+# The macOS jobs' packages: internal/cli with the ones beside its parts, the two
+# runs of the job for the rest, and the one with a job of its own.
 cp "$work/packages-cli" "$work/macos-cli-jobs" || stop "internal/cli's name couldn't be copied"
 for ((part = 1; part <= macos_parts; part++)); do
   scripts/ci/macos-packages.sh beside $((part - 1)) scripts/ci/macos-beside-packages.txt >> "$work/macos-cli-jobs" ||
@@ -180,6 +181,8 @@ scripts/ci/macos-packages.sh alone "$work/packages-other" scripts/ci/macos-besid
   stop "macos-packages.sh failed for the packages macOS runs alone"
 scripts/ci/macos-packages.sh other "$work/packages-other" scripts/ci/macos-beside-packages.txt > "$work/macos-other" ||
   stop "macos-packages.sh failed for macOS's other packages"
+scripts/ci/macos-packages.sh own scripts/ci/macos-beside-packages.txt > "$work/macos-own" ||
+  stop "macos-packages.sh failed for the package with a macOS job of its own"
 
 if grep -v -x -F -f "$work/tests" "$work/tests-docs" > "$work/docs-gone"; then
   echo "::error::unit-suite.sh: scripts/ci/cli-docs-tests.txt names tests that internal/cli doesn't have; rename or remove them there:"
@@ -205,8 +208,8 @@ scripts/ci/check-split.sh "internal/cli tests, macOS parts" \
   "$work/tests" "${macos_lists[@]}" || whole=false
 scripts/ci/check-split.sh "internal/removal tests, macOS halves" \
   "$work/removal-tests" "${removal_lists[@]}" || whole=false
-if ! scripts/ci/check-split.sh "packages, macOS jobs" "$work/packages" "$work/macos-cli-jobs" "$work/macos-alone" "$work/macos-other"; then
-  echo "scripts/ci/macos-beside-packages.txt names the packages that run beside a part or alone; correct its lines"
+if ! scripts/ci/check-split.sh "packages, macOS jobs" "$work/packages" "$work/macos-cli-jobs" "$work/macos-own" "$work/macos-alone" "$work/macos-other"; then
+  echo "scripts/ci/macos-beside-packages.txt names the packages that run beside a part, in a job of their own or alone; correct its lines"
   whole=false
 fi
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"

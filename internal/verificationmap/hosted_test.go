@@ -150,7 +150,7 @@ var guardSteps = []string{
 // packages for the macOS jobs only, and macos-removal.sh, which picks and runs
 // internal/removal's two halves there.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "c0bb45c827adf6aae1c9de3f70bc3129434a2f5823b26dba3bd4190d686580eb",
+	"scripts/ci/unit-suite.sh":  "3d1de4d1be221d4fffa5d343c10a78aa385f7648e565acacd0e6cd8f343365c0",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "584ce811d67e4f1451afe5d6840b2f9158324f6e783bfd448a75f300710fced6",
 }

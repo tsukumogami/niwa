@@ -18,8 +18,8 @@ import (
 // the check that they hold the part once, go test over each half, and the check
 // that a half finished the tests it was given.
 // It checks the packages the same way: the other lines pick the ones that run
-// beside a part, the ones the fifth job runs alone and the ones it runs after
-// that, and run go test over them.
+// beside a part, the one the fifth job is there for, the ones the last job runs
+// alone and the ones it runs after that, and run go test over them.
 // macos-removal.sh runs internal/removal in two halves, beside two of the parts.
 const macOSUnitMatrix = `      matrix:
         include:
@@ -31,12 +31,17 @@ const macOSUnitMatrix = `      matrix:
             cli_index: '2'
           - part: internal/cli 4 of 4
             cli_index: '3'
+          - part: internal/gate
+            cli_index: own
           - part: other packages
             cli_index: ''
 `
 
 var macOSUnitLines = []string{
 	`          CLI_INDEX: ${{ matrix.cli_index }}`,
+	`          if [ "$CLI_INDEX" = own ]; then`,
+	`            scripts/ci/macos-packages.sh own scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-own.txt"`,
+	`            xargs go test -race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-own.txt" || status=$?`,
 	`            scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"`,
 	`                xargs go test -race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?`,
 	`              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }`,
@@ -94,7 +99,16 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 		"a job runs another job's half of removal":      {`macos-removal.sh run "$CLI_INDEX"`, `macos-removal.sh run 2`},
 		"no job runs removal's halves":                  {`macos-removal.sh run "$CLI_INDEX"`, `macos-removal.sh pick "$CLI_INDEX"`},
 		"a failed half of removal passes":               {`macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || failed=1`, `macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || true`},
-		"the result beside a part is saved for a cache": {`go test -race -count=1 -timeout 20m`, `go test -race -timeout 20m`},
+		"the result beside a part is saved for a cache": {`-race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`},
+
+		"no job is there for one package":             {"          - part: internal/gate\n            cli_index: own\n", ""},
+		"the job for one package gets another's list": {`macos-packages.sh own scripts/ci/macos-beside-packages.txt`, `macos-packages.sh own scripts/ci/macos-some-packages.txt`},
+		"the job for one package runs the ones alone": {`macos-packages.sh own scripts/ci/macos-beside-packages.txt`, `macos-packages.sh alone /dev/null scripts/ci/macos-beside-packages.txt`},
+		"the job for one package runs another":        {`$' < "$RUNNER_TEMP/pkgs-own.txt"`, `$' < "$RUNNER_TEMP/pkgs-some.txt"`},
+		"the package with its own job loses tests":    {`-skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-own.txt"`, `-skip . < "$RUNNER_TEMP/pkgs-own.txt"`},
+		"the package with its own job, another limit": {`-timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-own.txt"`, `-timeout 40m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-own.txt"`},
+		"the result of its own job is saved":          {`-race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-own.txt"`, `-race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-own.txt"`},
+		"the package with its own job fails unseen":   {`"$RUNNER_TEMP/pkgs-own.txt" || status=$?`, `"$RUNNER_TEMP/pkgs-own.txt" || true`},
 	} {
 		edited := strings.Replace(workflow, edit[0], edit[1], 1)
 		if edited == workflow {
@@ -118,6 +132,69 @@ func checkMacOSUnitJobs(workflow string) error {
 		if strings.Count(job, line+"\n") != 1 {
 			return fmt.Errorf("macos-unit in %s doesn't have this line once. Check that its jobs still run each part cli-shard.sh picks and each other package once, then update it here: %s", testsYML, line)
 		}
+	}
+	return nil
+}
+
+// TestTheMacOSJobForOnePackageCarriesItsName compares the job that runs one
+// package with the line that names the package. unit-suite.sh sees each package in
+// one job either way; it doesn't see a job that runs another package than its name
+// says, or two beside each other.
+func TestTheMacOSJobForOnePackageCarriesItsName(t *testing.T) {
+	const listPath = "scripts/ci/macos-beside-packages.txt"
+	workflow, list, mod := readRepo(t, testsYML), readRepo(t, listPath), readRepo(t, "go.mod")
+	if err := checkMacOSOwnJob(workflow, list, mod); err != nil {
+		t.Error(err)
+	}
+	const (
+		job  = "          - part: internal/gate\n            cli_index: own\n"
+		line = "\nown github.com/tsukumogami/niwa/internal/gate\n"
+	)
+	for _, tc := range []struct{ what, path, old, new string }{
+		{"the job has another package's name", testsYML, job, strings.Replace(job, "gate", "watch", 1)},
+		{"no job runs the package", testsYML, job, ""},
+		{"two jobs run it", testsYML, job, job + job},
+		{"the line names another package", listPath, line, strings.Replace(line, "gate", "watch", 1)},
+		{"the line names a longer path", listPath, line, "\nown github.com/tsukumogami/niwa/x/internal/gate\n"},
+		{"the line is gone", listPath, line, "\n"},
+		{"a second line gives the job two packages", listPath, line, line + "own github.com/tsukumogami/niwa/internal/watch\n"},
+		{"the package is beside a part again", listPath, line, strings.Replace(line, "own", "0", 1)},
+	} {
+		w, l := workflow, list
+		text := &w
+		if tc.path == listPath {
+			text = &l
+		}
+		if strings.Count(*text, tc.old) != 1 {
+			t.Errorf("%s: %s doesn't have %q once; update this case", tc.what, tc.path, tc.old)
+			continue
+		}
+		*text = strings.Replace(*text, tc.old, tc.new, 1)
+		if checkMacOSOwnJob(w, l, mod) == nil {
+			t.Errorf("%s: the check passes", tc.what)
+		}
+	}
+}
+
+var (
+	macOSOwnJob  = regexp.MustCompile(`(?m)^ *- part: (.*)\n *cli_index: own$`)
+	macOSOwnLine = regexp.MustCompile(`(?m)^[ \t]*own[ \t]+([^ \t\n]+)`)
+	modulePath   = regexp.MustCompile(`(?m)^module (\S+)$`)
+)
+
+// checkMacOSOwnJob says why the job for one package in macos-unit may not run the
+// package it's named after, or nil when it has one job and one "own" line, and
+// both name the same package.
+func checkMacOSOwnJob(workflow, list, mod string) error {
+	matrix := block(strings.SplitAfter(withoutComments(workflow), "\n"), "  macos-unit:\n")
+	jobs := macOSOwnJob.FindAllStringSubmatch(matrix, -1)
+	lines := macOSOwnLine.FindAllStringSubmatch(list, -1)
+	module := modulePath.FindStringSubmatch(mod)
+	if len(jobs) != 1 || len(lines) != 1 || module == nil {
+		return fmt.Errorf("macos-unit in %s has %d jobs with cli_index own, and scripts/ci/macos-beside-packages.txt has %d own lines; want one of each", testsYML, len(jobs), len(lines))
+	}
+	if want := module[1] + "/" + jobs[0][1]; lines[0][1] != want {
+		return fmt.Errorf("macos-unit in %s has a job named for %s, and the own line of scripts/ci/macos-beside-packages.txt names %s; make them the same, and prepare-release.yml too", testsYML, want, lines[0][1])
 	}
 	return nil
 }
@@ -414,6 +491,8 @@ func TestTheMacOSUnitStepKeepsEveryResult(t *testing.T) {
 		return "::error::example.com/niwa/internal/cli, half " + half + ": FAILED (it didn't run the tests it was given)\n"
 	}
 	const wholeSplit = "example.com/niwa/internal/cli, this shard's halves: 1 + 1 = 2, each in exactly one part\n"
+	// The cases without a list of their own have a package beside part 1.
+	const ownList = "2,3 example.com/niwa/internal/removal\nalone example.com/niwa\nown example.com/niwa/internal/gate\n"
 	half3, half4 := "removal ^(TestR|TestU)$", "removal ^(TestS|TestT)$"
 	gate := "package example.com/niwa/internal/gate"
 	part1, part2 := []string{"cli-a ^(TestE)$", "cli-b ^(TestI)$"}, []string{"cli-a ^(TestF)$", "cli-b ^(TestB|TestJ)$"}
@@ -489,6 +568,18 @@ func TestTheMacOSUnitStepKeepsEveryResult(t *testing.T) {
 			want: []string{cliOK, half("a", "passed"), cliOK, half("b", "passed"), removalFailed + "3 of 4: FAILED (exit unknown: the run left no status)", cliPassed}},
 		{name: "a half of the part beside half of removal fails", index: "2", fake: map[string]string{"cli-a-exit": "1"}, red: true, runs: part3,
 			want: []string{cliFail, half("a", "1)"), cliOK, half("b", "passed"), "3 of 4: passed in ", cliFailed + "1)"}, lacks: []string{removalFailed}},
+		{name: "the job for one package", index: "own", fake: map[string]string{"beside": ownList},
+			runs: []string{gate}, want: []string{"this shard runs example.com/niwa/internal/gate, with nothing beside it\n", gateOK + gatePassed[1:]}, lacks: []string{"::error::"}},
+		{name: "the job for one package, and it fails", index: "own", fake: map[string]string{"beside": ownList, "package-exit": "1"}, red: true,
+			runs: []string{gate}, want: []string{gateFail, gateFailed}, lacks: []string{gatePassed}},
+		{name: "the job for one package, and none is named", index: "own", red: true,
+			want: []string{"::error::this shard picked 0 packages, not one: []\n"}},
+		{name: "the job for one package, and two are named", index: "own", fake: map[string]string{"beside": ownList + "own example.com/niwa/cmd\n"}, red: true,
+			want: []string{"::error::this shard picked 2 packages, not one: [example.com/niwa/internal/gate example.com/niwa/cmd]\n"}},
+		{name: "part 1 with no package beside it", index: "0", fake: map[string]string{"beside": ownList, "together": "cli-a cli-b"},
+			runs: part1, want: []string{cliOK, cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
+		{name: "the last job leaves the package with its own job out", index: "", fake: map[string]string{"beside": ownList},
+			runs: []string{alone, others}, want: []string{"this shard runs 3 of 6 packages", alonePassed, othersPassed}, lacks: []string{"::error::"}},
 		{name: "the last job, a new package in its second run", index: "", runs: []string{alone, others},
 			want: []string{"this shard runs 3 of 6 packages", ", 1 of them first and alone\n", aloneOK, alonePassed, othersOK, othersPassed}, lacks: []string{"::error::"}},
 		{name: "the last job's second run starts with the package named first", index: "",

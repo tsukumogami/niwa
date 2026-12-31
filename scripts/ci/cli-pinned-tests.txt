@@ -67,7 +67,8 @@
 #     their own, only the sum for the part they ran in.
 #   - Nothing extra for the package beside it: the three runs had it there too.
 #     In them all of internal/removal ran beside part 3 and nothing beside part 4;
-#     now half of it runs beside each.
+#     now half of it runs beside each. internal/gate ran beside part 1 in them;
+#     now it has a job of its own, and part 1 has no package beside it.
 # With each test's mean time, and 0.42 s for the others, that gives 998, 1136,
 # 925 and 1037 s. With each test's slowest time, and 0.51 s, the most the others
 # took in one part, it gives 1174, 1333, 1088 and 1215 s. It's an estimate: in
@@ -83,12 +84,13 @@
 # sorted list of tests and this file.
 #
 # A pin that goes from a part with no package beside it to one that has one takes
-# longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
-# and 1.24 times beside internal/removal (run 51991116385), and as much less the
-# other way. In both runs a part was still one process, and all of
-# internal/removal ran beside it, not half as now. If placing the pins again
-# isn't enough, move a package or split again. Don't move single tests after one
-# run: the runner's speed changes a part's time more than they do.
+# longer there: at most 1.24 times as long beside internal/removal (run
+# 51991116385), and as much less the other way. It was at most 1.07 times beside
+# internal/gate (run 51979612150), from the time when that package ran beside
+# part 1. In both runs a part was still one process, and all of internal/removal
+# ran beside it, not half as now. If placing the pins again isn't enough, move a
+# package or split again. Don't move single tests after one run: the runner's
+# speed changes a part's time more than they do.
 
 0a TestPipelineWalkProbes                                            # unit; 35.4 s
 0a TestApplyPipelineReachersAreAnnotated                             # unit; 32.7 s

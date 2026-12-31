@@ -1,15 +1,22 @@
-# Packages the macOS unit jobs run beside a part of internal/cli, alone, or first.
+# Packages the macOS unit jobs run beside a part of internal/cli, in a job of their
+# own, alone, or first.
 #
 # scripts/ci/macos-packages.sh reads this file. Each line is
 # "<index> <import path>": index 0 is the job "internal/cli 1 of 4", and so on,
-# the same index scripts/ci/cli-shard.sh takes. "alone <import path>" names a
-# package the job "other packages" runs before the others, with nothing beside it:
-# name only one, since two would run beside each other. "first <import path>" names
-# one that the second go test run of that job starts with. A package that isn't
-# here follows there, so one added later needs no line.
+# the same index scripts/ci/cli-shard.sh takes. A part needs no line here, and
+# parts 1 and 2 have none now.
+# "own <import path>" names the package that has a job to itself. There's one such
+# job, named after the package in the matrix of macos-unit in
+# .github/workflows/test.yml, so there has to be exactly one such line:
+# internal/verificationmap compares the two.
+# "alone <import path>" names a package the job "other packages" runs before the
+# others, with nothing beside it: name only one, since two would run beside each
+# other. "first <import path>" names one that the second go test run of that job
+# starts with. A package that isn't here follows there, so one added later needs no
+# line.
 # The list can't be empty: macos-packages.sh fails when it names no package.
 #
-# A part runs as two processes side by side, and a package here makes a third.
+# A part runs as two processes side by side, and a package beside it makes a third.
 # Most tests in a part run one after another, so the three don't have to fill the
 # machine's three processors, though they slow each other down. On three
 # processors of a Linux machine they kept fewer than two busy: a part's slower half
@@ -20,13 +27,13 @@
 # less than 800 seconds for each half of a part, whose limit is 30 minutes. When
 # halves often take longer, or a package gets near its own limit of 20 minutes,
 # place the pinned tests again as scripts/ci/cli-pinned-tests.txt says, or move a
-# package. internal/removal can't be moved here: scripts/ci/macos-removal.sh names
-# its two parts, and scripts/ci/removal-pinned-tests.txt says what to do when one of
-# its halves takes long.
+# package. internal/removal can't be moved by its line: scripts/ci/macos-removal.sh
+# names its two parts, and scripts/ci/removal-pinned-tests.txt says what to do when
+# one of its halves takes long.
 #
 # go test's seconds in three runs of main in December 2026, 52254780246,
 # 52256690827 and 52258473354. Each part was one process then, internal/gate ran
-# beside part 1 as now, and internal/removal ran whole, beside part 3:
+# beside part 1, and internal/removal ran whole, beside part 3:
 #
 #   internal/cli 1 of 4    1035    851   1038
 #   internal/cli 2 of 4    1147   1185    965
@@ -41,9 +48,13 @@
 #   half b                  605    721    878
 #
 # On Linux scripts/ci/unit-suite.sh fails before any test unless each package is
-# in exactly one macOS run and at least one is alone. A package that is renamed or
-# removed has to be changed here too.
-0 github.com/tsukumogami/niwa/internal/gate
+# in exactly one macOS run, at least one is alone and at least one has its own job.
+# A package that is renamed or removed has to be changed here too.
+
+# Beside part 1 go test took 1123 seconds for this one in one run, near its limit of
+# 20 minutes, and 717 in a later one, when its tests had been made faster. Its tests
+# keep growing, so it runs with nothing beside it now.
+own github.com/tsukumogami/niwa/internal/gate
 
 # This one runs in two halves, beside parts 3 and 4, and
 # scripts/ci/macos-removal.sh runs them. "2,3" is no index macos-packages.sh
