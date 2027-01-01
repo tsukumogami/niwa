@@ -94,15 +94,20 @@ func NewRoot(dir string) (Root, error) {
 	return r, nil
 }
 
-// processStart returns pid's start time as ps reports it, or "" when it can't
-// be read. A pid reused by a later process has a different start time.
+// processStart returns pid's start time as ps reports it, in startText's form,
+// or "" when it can't be read. A pid reused by a later process has a different
+// start time.
 func processStart(pid int) string {
 	out, err := psCommand("-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return startText(string(out))
 }
+
+// startText is a start time with one space between its fields. ps pads a
+// one-digit day with a second one.
+func startText(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // Sweep removes the temp roots a killed run left in dir, after stopping
 // every process still under each. A root is stale only when its name has
@@ -135,7 +140,7 @@ func Sweep(dir string) (removed []string, problems []string) {
 		if json.Unmarshal(b, &o) != nil || o.PID <= 0 {
 			continue
 		}
-		if now := processStart(o.PID); now != "" && (o.Start == "" || now == o.Start) {
+		if now := processStart(o.PID); now != "" && (o.Start == "" || now == startText(o.Start)) {
 			continue // the owner is still running, or can't be told from a reused pid
 		}
 		procs, err := Under(path)

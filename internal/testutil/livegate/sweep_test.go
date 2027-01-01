@@ -2,6 +2,7 @@ package livegate
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,68 @@ func TestUnderStopRechecksStart(t *testing.T) {
 	Stop(procs)
 	if !exited(sleeper, 5*time.Second) {
 		t.Fatal("Stop didn't stop the matching process")
+	}
+}
+
+// paddedStart is a start time as ps prints it on a one-digit day, and
+// plainStart the same time in the form this package compares.
+const (
+	paddedStart = "Fri Jan  1 00:05:18 2027"
+	plainStart  = "Fri Jan 1 00:05:18 2027"
+)
+
+// noSuchPID is above every pid a system hands out, so no process has it.
+const noSuchPID = 999999999
+
+// stubPS puts a ps on PATH that says noSuchPID runs under root and gives
+// paddedStart as the start time of every process.
+func stubPS(t *testing.T, root string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for ps is a shell script")
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\ncase $1 in\n-axo) echo '%d %d %s sleep %s/x' ;;\n*) echo '%s' ;;\nesac\n",
+		noSuchPID, os.Getuid(), paddedStart, root, paddedStart)
+	if err := os.WriteFile(filepath.Join(bin, "ps"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+}
+
+// TestStartTimeOnAOneDigitDay shows a process's start time reads the same
+// from the scan and from the look at one pid when ps pads the day.
+func TestStartTimeOnAOneDigitDay(t *testing.T) {
+	root := filepath.Join(shortDir(t), RootPrefix+"oneday00")
+	stubPS(t, root)
+	procs, err := Under(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(procs) != 1 || procs[0] != (Proc{PID: noSuchPID, Start: plainStart}) {
+		t.Fatalf("Under = %+v, want pid %d started %q", procs, noSuchPID, plainStart)
+	}
+	if got := processStart(noSuchPID); got != plainStart {
+		t.Errorf("processStart = %q, want %q", got, plainStart)
+	}
+	if !running(procs[0]) {
+		t.Error("running says the process the scan found is gone")
+	}
+}
+
+// TestSweepReadsEitherSpacing shows Sweep leaves a live owner's root alone
+// whether its marker holds the day padded or not.
+func TestSweepReadsEitherSpacing(t *testing.T) {
+	dir := shortDir(t)
+	stubPS(t, filepath.Join(dir, "no-root-here"))
+	for name, start := range map[string]string{"padded00": paddedStart, "plain000": plainStart} {
+		root := seedRoot(t, dir, RootPrefix+name, noSuchPID, start)
+		if removed, problems := Sweep(dir); len(removed) != 0 || len(problems) != 0 {
+			t.Errorf("owner started %q: Sweep removed %v (problems %v), want nothing", start, removed, problems)
+		}
+		if _, err := os.Lstat(root); err != nil {
+			t.Errorf("owner started %q: %v", start, err)
+		}
 	}
 }
 

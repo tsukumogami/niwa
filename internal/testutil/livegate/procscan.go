@@ -58,7 +58,8 @@ func Under(root string) ([]Proc, error) {
 }
 
 // psCommand runs ps in the C locale, so lstart always prints as five
-// fields ("Thu Dec 11 10:00:00 2026") and compares equal across calls.
+// fields ("Thu Dec 11 10:00:00 2026"). A one-digit day is padded with a second
+// space, so start times are compared with one space between the fields.
 func psCommand(args ...string) *exec.Cmd {
 	cmd := exec.Command("ps", args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
