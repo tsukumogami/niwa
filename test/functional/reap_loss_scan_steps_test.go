@@ -573,6 +573,7 @@ type verdictsDocument struct {
 		Reached  bool   `json:"reached"`
 		Checks   []struct {
 			Check    string   `json:"check"`
+			Reason   string   `json:"reason"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
 			Items    []struct {

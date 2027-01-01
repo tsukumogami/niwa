@@ -229,6 +229,7 @@ type verdictsDocMirror struct {
 		Answer    string `json:"removal_answer"`
 		Checks    []struct {
 			Check    string   `json:"check"`
+			Reason   string   `json:"reason"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
 			Items    []struct {
@@ -376,8 +377,8 @@ func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
 		}
 	}
 	for field := range documented {
-		if field == "items" || field == "sessions" {
-			continue // only a scan, forge or session check carries them
+		if field == "items" || field == "sessions" || field == "reason" {
+			continue // only a scan, forge, session or liveness check carries them
 		}
 		if _, ok := loose.Units[0].Checks[0][field]; !ok {
 			t.Errorf("program-results.md lists %q for a check, which a dated check doesn't carry", field)

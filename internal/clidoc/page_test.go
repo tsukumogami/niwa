@@ -331,6 +331,10 @@ func TestPageListsEveryOverState(t *testing.T) {
 	compareSets(t, "over state", OverStates(), tableWords(pageSection(t, readPage(t), overStateSection)))
 }
 
+func TestPageListsEveryVerdictCheckReason(t *testing.T) {
+	compareSets(t, "verdict check reason", VerdictCheckReasons(), tableWords(pageSection(t, readPage(t), "## Verdict check reasons")))
+}
+
 func TestPageListsEveryVerdictItemKind(t *testing.T) {
 	compareSets(t, "verdict item kind", VerdictItemKinds(), tableWords(pageSection(t, readPage(t), itemKindSection)))
 }

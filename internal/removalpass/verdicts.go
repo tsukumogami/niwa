@@ -158,7 +158,10 @@ type verdictTrimJSON struct {
 // at the keep again (RFC 3339), left out when the keep has no date; Due is
 // true once that time has passed or the keep has no date it can trust.
 type verdictCheckJSON struct {
-	Check    string   `json:"check"`
+	Check string `json:"check"`
+	// Reason is one of clidoc.VerdictCheckReasons, left out for every cause
+	// that has no word.
+	Reason   string   `json:"reason,omitempty"`
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
 	// Items are the findings of a scan or forge check, one each, built from
@@ -234,6 +237,7 @@ func VerdictsDocument(vs []UnitVerdict, stopped ...*LookupStop) VerdictsDoc {
 			for _, c := range u.Verdict.Checks {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),
+					Reason:   c.Reason,
 					Paths:    []string{},
 					Evidence: removal.ScrubEvidence(c.Evidence, CheckEvidenceMax(c.Name)),
 					Due:      c.Due,

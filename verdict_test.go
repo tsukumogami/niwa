@@ -45,6 +45,7 @@ var verdictOnlyInDocument = map[string]string{
 
 	"lookups_stopped.not_checked": "the instances left unchecked, which for one instance's verdict is that one",
 
+	"units.checks.reason":       "a fixed word for one cause of a liveness check, which WriteJSON gives a caller",
 	"units.checks.paths":        "where in the instance the check looked; Evidence says what it found",
 	"units.checks.items.repo":   "what Evidence says, in parts",
 	"units.checks.items.kind":   "what Evidence says, in parts",

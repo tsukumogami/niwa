@@ -51,6 +51,21 @@ func LookupStopReasons() []string {
 	return []string{LookupStopRateLimit, LookupStopCredentials, LookupStopLimit}
 }
 
+// CheckReasonStoppedUnmarked is the reason of a niwa.verdicts/v1 liveness
+// check: the session is stopped and the instance carries no valid retire mark
+// (none, or one that is voided, damaged, unreadable, made for another instance
+// or not vouched for by niwa's ledger). Stopped is what the session's job entry
+// says, so an open but idle session has it too. It says why that one check
+// keeps the instance and permits nothing. The reference page's "Verdict check
+// reasons" section lists the same words.
+const CheckReasonStoppedUnmarked = "stopped-unmarked"
+
+// VerdictCheckReasons returns every reason word a check can carry, in the
+// order the reference page lists them.
+func VerdictCheckReasons() []string {
+	return []string{CheckReasonStoppedUnmarked}
+}
+
 // VerdictItemKinds is every kind word a scan or forge check's item can
 // carry on a niwa.verdicts/v1 check, the scan's own loss kinds. The
 // reference page's "Each item" table lists the same words.

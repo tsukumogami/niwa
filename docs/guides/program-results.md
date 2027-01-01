@@ -1523,12 +1523,39 @@ Each check:
 |---|---|
 | `check` | The check that keeps the unit: `liveness`, `hold` (a hold on the unit, or a session of it that another program has open or niwa can't tell about, a damaged session record that may name the instance included; the `evidence` for a session begins `open-elsewhere: ` or `open-elsewhere-unknown: `), `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, one Claude Code still lists that has no session record, or a session listing that couldn't be read), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another command or program holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
+| `reason` | A fixed word for why this check keeps the unit, one of the [verdict check reasons](#verdict-check-reasons). Only a `liveness` check can have one; left out for every cause that has no word |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
 | `sessions` | For a `session` check that found a running session, the ids of the holding sessions, each a valid session id, so a caller can run `niwa stop <id>`. A session whose id isn't a valid session id is left out of `sessions` (its `evidence` still names it), and so is every session of a check that couldn't list them. Left out when none remains |
 | `evidence` | What it saw, as human text. Show it to a person; never parse it |
 | `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts or from the keep record can have one; left out when the keep has no date |
 | `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. For the keep record's hold: `true` once `review` has passed, `false` when the record has no review day. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
+
+A `liveness` check has the `reason` `stopped-unmarked` when the unit's session
+is stopped and the unit carries no valid retire mark. A mark that doesn't count
+is no valid mark: one that later work voided, one that's damaged or can't be
+read, one made for another instance, or one niwa's ledger doesn't vouch for. The
+check for a session that's working, for a process inside the instance or for a
+process list niwa couldn't read never has the word.
+
+niwa reads "stopped" from the session's job entry, which says that the session
+isn't working. A session that's open but idle reads the same way, so it has the
+word too. When Claude Code lists that session as running, a `session` check
+stands beside this one, and it means that the session may still be running.
+
+The word isn't permission to remove anything: the unit is kept and its
+`removal_answer` is `held`. It's also the reason of one check only, so read them
+all. For such a unit niwa looks at the processes too, and each process whose
+working directory is inside the instance, or a list it couldn't read, is a
+`liveness` check of its own after this one. A process registered with
+`niwa helper` isn't listed, and neither is one that only has a file open in the
+instance. When any other check stands beside this one, the unit is kept for that
+reason as well.
+
+Even when this is the only check, a mark alone may not let the unit go. niwa
+makes more checks once a unit is marked, of its launch record and of the job
+directories of the instance's other sessions among them, and `niwa cleanup`
+makes its own before it removes an instance.
 
 A `hold` check comes from the dispatch-retain marker, from the unit's keep
 record (`.niwa/keep.json`, see the ephemeral session instances guide), or from a session mapped
@@ -3089,6 +3116,15 @@ The `state` of a `niwa.verdicts/v1` unit's `over` object is one of these.
 | `working` | The unit's session is working, so it wasn't asked |
 | `marked` | The unit carries a valid mark its ledger vouches for, so it wasn't asked; `mark` is that mark |
 | `not-asked` | The unit is stopped with no valid mark and wasn't asked, for the reason in `note`: the dispatch-retain marker holds it, the preview's time ran out, or a reap wouldn't ask it either |
+
+## Verdict check reasons
+
+The `reason` of a `niwa.verdicts/v1` check is one of these. A cause that isn't
+here has no `reason`.
+
+| Word | Meaning |
+|---|---|
+| `stopped-unmarked` | On a `liveness` check: the unit's session is stopped, by its job entry, and the unit carries no valid retire mark. The unit is still kept |
 
 ## Verdict item kinds
 
