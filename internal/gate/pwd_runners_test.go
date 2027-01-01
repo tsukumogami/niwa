@@ -76,7 +76,6 @@ func TestPWDRunnersHarmless(t *testing.T) {
 		for _, s := range sedWriteSessions() {
 			for _, line := range []string{
 				`env -C "$PWD"/build rm -f out.txt`,
-				`env -C "$PWD"/.claude cat settings.json`,
 				`sudo -D "$PWD"/build rm -f out.txt`,
 				`env -C "$HOME"/build rm -f out.txt`,
 				`echo x | xargs rm -f "$PWD"/build/out.txt`,
@@ -93,6 +92,20 @@ func TestPWDRunnersHarmless(t *testing.T) {
 				if got := decideClassifiedLine(line, shell, env, s.b); got.Verdict != VerdictNone {
 					t.Errorf("%s, %s: %q: %s/%s, want none", shell, s.name, line, got.Verdict, got.Rule)
 				}
+			}
+		}
+	}
+}
+
+// A runner's command that writes nothing is still refused when it prints a
+// settings file.
+func TestPWDRunnersSecretRead(t *testing.T) {
+	env, _ := protectFixture(t)
+	line := `env -C "$PWD"/.claude cat settings.json`
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			if got := decideClassifiedLine(line, shell, env, s.b); got.Verdict != VerdictDeny || got.Rule != "operation:secret-read" {
+				t.Errorf("%s, %s: %q: %s/%s, want a refused read", shell, s.name, line, got.Verdict, got.Rule)
 			}
 		}
 	}
