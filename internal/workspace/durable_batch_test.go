@@ -309,3 +309,28 @@ func TestParseMergeTreeStdin(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeTreeVersionThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		version          string
+		writeTree, batch bool
+	}{
+		{"unknown", false, false},
+		{"git version 2.37.6", false, false},
+		{"git version 2.38.0", true, false},
+		{"git version 2.39.0", true, true},
+		{"git version 2.39.5 (Apple Git-154)", true, true},
+		{"git version 3.0.0", true, true},
+	} {
+		cfg := newScanConfig(nil)
+		cfg.git = func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+			return exec.CommandContext(ctx, "printf", "%s\n", tc.version), nil
+		}
+		if got := cfg.mergeTreeSupported("."); got != tc.writeTree {
+			t.Errorf("%s: --write-tree support = %t, want %t", tc.version, got, tc.writeTree)
+		}
+		if got := cfg.mergeTreeBatchSupported("."); got != tc.batch {
+			t.Errorf("%s: --stdin support = %t, want %t", tc.version, got, tc.batch)
+		}
+	}
+}

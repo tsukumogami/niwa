@@ -928,7 +928,7 @@ func landedByContent(cfg scanConfig, dir, tip, def string) (bool, error) {
 }
 
 // landedByContentOnce is landedByContent without the memo. With a git that
-// has `merge-tree --stdin` (git 2.40 and later) it reads every candidate's
+// has `merge-tree --stdin` (git 2.39 and later) it reads every candidate's
 // tree with one rev-parse and merges tip into them mergeChunk at a time,
 // rather than starting two processes per candidate; a batch that can't run,
 // or whose output doesn't parse, is answered one candidate at a time, as an
@@ -1615,7 +1615,7 @@ var contentEachOnly bool
 
 // mergeTreeProbe is one scan's answer to whether its git has `git merge-tree
 // --write-tree` (git 2.38 and later), and whether it has `--stdin` too (git
-// 2.40 and later), read once per scan.
+// 2.39 and later), read once per scan.
 type mergeTreeProbe struct {
 	once  sync.Once
 	ok    bool
@@ -1681,7 +1681,7 @@ func (c scanConfig) mergeTreeSupported(dir string) bool {
 		}
 		major, minor, ok := parseGitVersion(out)
 		c.mergeTree.ok = ok && (major > 2 || (major == 2 && minor >= 38))
-		c.mergeTree.stdin = ok && (major > 2 || (major == 2 && minor >= 40))
+		c.mergeTree.stdin = ok && (major > 2 || (major == 2 && minor >= 39))
 	})
 	return c.mergeTree.ok
 }
