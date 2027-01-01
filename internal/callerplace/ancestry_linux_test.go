@@ -192,6 +192,86 @@ func TestReadProc_PidReusedMidRead(t *testing.T) {
 	}
 }
 
+// TestReadProc_EndsWhileRead: a process that ends while niwa reads it counts
+// as not read. A live process with an empty environment is read in full, and
+// another user's process reads the same whether it ends or not.
+func TestReadProc_EndsWhileRead(t *testing.T) {
+	skipAsRoot(t)
+	const live, exiting = "4194560", "4194564"
+	stat := func(state, flags string) string {
+		return fmt.Sprintf("42 (a) b (c) %s 7 42 42 0 -1 %s 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0", state, flags)
+	}
+	otherUser := uint32(os.Geteuid()) + 1
+	for _, tc := range []struct {
+		name string
+		// stat is what the read's last look at the process finds.
+		stat          string
+		environMode   os.FileMode
+		owner         uint32
+		envUnreadable bool
+	}{
+		{"live, with an empty environment", stat("S", live), 0o600, uint32(os.Geteuid()), false},
+		{"ended, its environment empty", stat("Z", exiting), 0o600, uint32(os.Geteuid()), true},
+		{"ended, its environment refused", stat("Z", exiting), 0, uint32(os.Geteuid()), true},
+		{"dead", stat("X", exiting), 0o600, uint32(os.Geteuid()), true},
+		{"ending, its state not changed yet", stat("R", exiting), 0o600, uint32(os.Geteuid()), true},
+		{"another user's, ended", stat("Z", exiting), 0o600, otherUser, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := fakeProc(t)
+			if err := os.Mkdir(filepath.Join(root, "self"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "self", "status"), []byte("CapPrm:\t0000000000000000\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeProc(t, root, 42, map[string]string{
+				"stat":    stat("S", live),
+				"cmdline": "",
+				"comm":    "bash\n",
+				"environ": "",
+				"status":  "CapPrm:\t0000000800000000\n",
+			}, map[string]os.FileMode{"environ": tc.environMode})
+			prevHook, prevOwner := procReadHook, procOwner
+			t.Cleanup(func() { procReadHook, procOwner = prevHook, prevOwner })
+			procOwner = func(string) (uint32, error) { return tc.owner, nil }
+			procReadHook = func(dir string) {
+				if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(tc.stat), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := ReadProc(42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.EnvUnreadable != tc.envUnreadable || got.PPid != 7 {
+				t.Errorf("info = %+v, want unreadable %v and parent 7", got, tc.envUnreadable)
+			}
+		})
+	}
+}
+
+// TestReadProc_RealEndedProcess: a real child that has ended and hasn't been
+// waited for counts as not read.
+func TestReadProc_RealEndedProcess(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+	var si unix.Siginfo
+	if err := unix.Waitid(unix.P_PID, cmd.Process.Pid, &si, unix.WEXITED|unix.WNOWAIT, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ReadProc(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.EnvUnreadable || info.PPid != os.Getpid() {
+		t.Errorf("info = %+v, want an unreadable process whose parent is %d", info, os.Getpid())
+	}
+}
+
 // TestReadProc_ThisProcess: the real reader finds this process's parent and
 // a start time no earlier than its parent's.
 func TestReadProc_ThisProcess(t *testing.T) {

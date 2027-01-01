@@ -23,7 +23,7 @@ var ttyPath = "/dev/tty"
 // statFields returns the fields of a /proc/<pid>/stat line after the command
 // name. The name in parentheses may hold spaces or ')', so the fields are
 // read after the last ')': index 0 is the state, 1 the parent pid, 4 the
-// controlling terminal and 19 the start time.
+// controlling terminal, 6 the kernel's flags and 19 the start time.
 func statFields(stat []byte) ([]string, error) {
 	i := bytes.LastIndexByte(stat, ')')
 	if i < 0 {
@@ -44,10 +44,13 @@ func statFields(stat []byte) ([]string, error) {
 // command name and line are hidden too (hidepid), since then nothing about
 // it can be checked.
 //
+// A process that ends while niwa reads it counts as not read: it is marked
+// EnvUnreadable too, unless it is another user's.
+//
 // The error matches ErrNoProcess when no process has the id.
 func ReadProc(pid int) (ProcInfo, error) {
 	dir := filepath.Join(procRoot, strconv.Itoa(pid))
-	ppid, start, err := readStat(dir)
+	ppid, start, _, err := readStat(dir)
 	if err != nil {
 		return ProcInfo{}, noProcess(pid, err)
 	}
@@ -86,12 +89,16 @@ func ReadProc(pid int) (ProcInfo, error) {
 	// in between, they may describe another process, so a start time that
 	// changed makes the whole read fail, and the walk reads it as unknown.
 	procReadHook(dir)
-	if _, again, err := readStat(dir); err != nil || again != start {
+	_, again, ended, err := readStat(dir)
+	if err != nil || again != start {
 		changed := fmt.Errorf("process %d changed while it was read", pid)
 		if err != nil {
 			return ProcInfo{}, noProcess(pid, changed)
 		}
 		return ProcInfo{}, changed
+	}
+	if ended && !anotherUsers(dir) {
+		info.EnvUnreadable = true
 	}
 	return info, nil
 }
@@ -100,26 +107,61 @@ func ReadProc(pid int) (ProcInfo, error) {
 // Tests use it to replace the process mid-read.
 var procReadHook = func(string) {}
 
-// readStat reads a /proc/<pid> entry's parent pid and start time.
-func readStat(dir string) (ppid int, start uint64, err error) {
+// procOwner is the user a /proc/<pid> directory belongs to: the process's own,
+// also once it has ended. Tests replace it.
+var procOwner = func(dir string) (uint32, error) {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return 0, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, errors.New("no owner")
+	}
+	return st.Uid, nil
+}
+
+// anotherUsers reports whether dir's process is another user's, which this
+// one couldn't have read while it ran either. Root reads every user's.
+func anotherUsers(dir string) bool {
+	euid := os.Geteuid()
+	if euid == 0 {
+		return false
+	}
+	uid, err := procOwner(dir)
+	return err == nil && uid != uint32(euid)
+}
+
+// flagExiting is PF_EXITING in a stat's flags field. The kernel sets it when a
+// process starts to end, before its state changes, and never clears it.
+const flagExiting = 0x4
+
+// readStat reads a /proc/<pid> entry's parent pid and start time, and whether
+// the process has ended or is ending.
+func readStat(dir string) (ppid int, start uint64, ended bool, err error) {
 	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
 	fields, err := statFields(stat)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
 	if len(fields) < 20 {
-		return 0, 0, fmt.Errorf("malformed stat")
+		return 0, 0, false, fmt.Errorf("malformed stat")
 	}
 	if ppid, err = strconv.Atoi(fields[1]); err != nil {
-		return 0, 0, fmt.Errorf("malformed stat: %w", err)
+		return 0, 0, false, fmt.Errorf("malformed stat: %w", err)
 	}
 	if start, err = strconv.ParseUint(fields[19], 10, 64); err != nil {
-		return 0, 0, fmt.Errorf("malformed stat: %w", err)
+		return 0, 0, false, fmt.Errorf("malformed stat: %w", err)
 	}
-	return ppid, start, nil
+	flags, err := strconv.ParseUint(fields[6], 10, 64)
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("malformed stat: %w", err)
+	}
+	ended = fields[0] == "Z" || fields[0] == "X" || flags&flagExiting != 0
+	return ppid, start, ended, nil
 }
 
 // withheldFromSameUser reports whether the kernel withholds dir's process

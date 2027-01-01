@@ -1207,7 +1207,7 @@ this answer.
 A definition of a file niwa writes is under `formats/`, as a JSON Schema
 document for each version. `formats/index.json` lists them with the string a
 file of each version holds in its `schema` member, and says whether niwa writes
-that version or only reads it. Three files are published formats, each path
+that version or only reads it. Four files are published formats, each path
 relative to the workspace root:
 
 - The session mapping, `.niwa/sessions/<session id>.json`, is
@@ -1216,6 +1216,8 @@ relative to the workspace root:
   [what niwa recorded about a dispatch](dispatch-lineage.md#the-lineage-record).
 - The session-state file, `.niwa-launch/session-state/<session id>.json`, is
   [what niwa records about a session after its launch](program-results.md#the-session-state-file).
+- The retask-turns file, `<session id>.retask-turns`, beside the session-state file, is
+  [who sent a session each `niwa retask` message](program-results.md#the-retask-turns-file).
 
 These are their definitions:
 
@@ -1225,6 +1227,7 @@ These are their definitions:
 | `lineage-entry` | 1 | `formats/lineage-entry/v1.schema.json` |
 | `session-state` | 1 | `formats/session-state/v1.schema.json` |
 | `session-state` | 2 | `formats/session-state/v2.schema.json` |
+| `retask-turns` | 1 | `formats/retask-turns/v1.schema.json` |
 
 No other file niwa writes is a published format, whatever its `schema` member
 says, and any other file may change at any release.
@@ -1232,7 +1235,8 @@ says, and any other file may change at any release.
 Read `schema` before anything else: a file may be of a version later than the
 ones you know. A session mapping has no `schema` member, and that means
 version 1. Look for the member all the same, because every later version carries
-it.
+it. A retask-turns file an older niwa wrote has none either, and that means
+version 1 too, except that `person` in it isn't to be taken for a person.
 
 Take care with an older niwa beside a newer one: when it rewrites a mapping of a
 later version, the members it doesn't know are lost.

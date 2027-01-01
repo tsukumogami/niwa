@@ -334,7 +334,8 @@ Right before the wake a retask also records who asked for it and the SHA-256 of
 the text it sends, never the text, so that a removal can tell [a turn an agent's
 retask sent](ephemeral-session-instances.md#a-turn-an-agents-retask-sent) from a
 person's. When that can't be written, a line on standard error says so and the
-retask goes out all the same. A review follow-up makes no such record.
+retask goes out all the same. A review follow-up makes no such record. The
+record is a published format: see [The retask-turns file](#the-retask-turns-file).
 
 Only a delivered retask prints it, in place of the `Retasked session` line,
 the `instance:` line and the re-entry hints. A refusal prints
@@ -2873,6 +2874,79 @@ holds exactly this hook, alone, as dispatch writes it, falling back to an
 absolute, clean path whose base name is `niwa` or the running niwa's own
 name. A record carrying anything else under `hooks`, the first-read guard
 included, refuses `invalid-record` as before.
+
+## The retask-turns file
+
+The retask-turns file says who sent a session each message that went out with
+`niwa retask`. With it, a program can tell a message another agent session sent
+from one a person sent, which the ledger of [the session-state
+file](#the-session-state-file) doesn't show. A follow-up sent to a `niwa watch`
+review isn't in it. The file is there to prevent mistakes: any program of the
+same user can change it, so nothing in it is proof.
+
+**Location.** `<session id>.retask-turns`, beside the session-state file, a 0600
+file. A program inside the session finds its own as
+`$NIWA_SESSION_STATE_DIR/<its session id>.retask-turns`.
+
+**Schema.** A JSON object, defined in `formats/retask-turns/v1.schema.json`:
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.retask-turns/v1` |
+| `session_id` | The session the messages were sent to, which the file is named for |
+| `turns` | The newest 32 messages at most, the oldest first |
+| `turns[].at` | The `at` of the message's `retask` entry in the ledger (RFC 3339). niwa copies the value and never reads the clock a second time, so the two are the same to the nanosecond, and a reader finds a ledger entry's sender by comparing them |
+| `turns[].by` | Who asked for the message: `kind`, `session` and `evidence` |
+| `turns[].by.kind` | `person`, `agent` or `unknown` (see below) |
+| `turns[].by.session` | The id of the agent session. Left out when niwa couldn't name it, and for the other two kinds |
+| `turns[].by.evidence` | A short phrase for people on what niwa went by. Its wording can change at any release, so don't match on it |
+| `turns[].text_sha256` | The SHA-256, in lowercase hex, of the text as niwa handed it to Claude Code, with whatever niwa put ahead of the task. The text itself is never kept |
+
+**What each kind means.**
+
+- `person`: niwa read every process above the caller and found no agent session.
+  The caller can be a command typed at a terminal, or a program with no
+  terminal, such as a desktop app or a scheduled job. Of another user's process,
+  and on macOS of a system program such as `/bin/zsh`, niwa reads the names only
+  (see [Placing the caller](authority-grants.md#placing-the-caller)).
+- `agent`: niwa found an agent session behind the caller, by the signs in [Who is
+  calling](authority-grants.md#who-is-calling).
+- `unknown`: niwa found no agent session, but couldn't read every process above
+  the caller. A process that ends while niwa reads it counts as not read. Never
+  take `unknown` for a person.
+
+A job an agent session started and detached can be recorded as a person's, and a
+message sent through a person's program counts as the person's, also when an
+agent operates that program.
+
+**When the sender isn't known.** A missing file means the sender isn't known, and
+so does a `retask` entry in the ledger that no turn here matches. Neither says
+that a person sent the message. It happens when an older niwa sent it, when the
+record couldn't be written, when 32 newer messages have followed, and after the
+session's id changed: niwa removes the file then, and doesn't carry it over to
+the new id. The file holds only messages sent by `niwa retask`. A message niwa
+sends itself when it wakes a session, and a follow-up to a `niwa watch` review,
+have a `retask` entry in the ledger and no turn here. A prompt given to
+`niwa resume` isn't in the file.
+
+Like the ledger entry, a turn is written before the message goes out, so it
+doesn't show that the message arrived.
+
+**Versions.** Ignore a member you don't know. When a member is added, or the
+meaning of one changes, the file gets a new version. A file an older niwa wrote
+has no `schema` member and reads as version 1. Its turns follow the older niwa's
+rules, so don't take `person` in such a file for a person. When niwa adds a turn
+to it, it writes the older `person` turns as `unknown` and states the version, so
+in a file with `schema`, `person` always means what it says above. In both kinds
+of file, an older `unknown` can also be a person's program with no terminal, or
+an agent session niwa now recognises, and an older `agent` a caller whose agent
+variable was set but empty. An older niwa ignores the `schema` member, and leaves
+it out when it next writes the file. niwa doesn't read a file that states a
+version it doesn't know, and the next retask replaces it.
+
+**Writing.** Only niwa writes the file, by temp file and rename, so a reader
+takes no lock and never sees part of it. It is removed with the session-state
+file.
 
 ## Reason words
 

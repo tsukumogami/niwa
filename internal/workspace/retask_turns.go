@@ -18,9 +18,12 @@ import (
 
 // The turns niwa retask sent to a session, with who asked for each and the
 // digest of its text. The session state's ledger says when a prompt went out;
-// this file lets a removal pass tell the turn it became from a person's. It
-// sits beside the state file and isn't part of it, so the state's schema stays
-// as it is and a niwa that doesn't know the file reads what it always did.
+// this file lets a removal pass tell the turn it became from a person's, and
+// tells any other program who sent it. It sits beside the state file and isn't
+// part of it, so the state's schema stays as it is and a niwa that doesn't know
+// the file reads what it always did. It is a published format, defined in
+// formats/retask-turns: a new member, or a new meaning for one, takes a new
+// version.
 //
 // Losing it costs nothing but time: a turn with no record holds its session as
 // a person's may.
@@ -35,11 +38,20 @@ type RetaskTurn struct {
 	TextSHA256 string `json:"text_sha256"`
 }
 
-// retaskTurns is the file.
-type retaskTurns struct {
+// RetaskTurnsSchema is the version the file states. A niwa from before it was
+// published wrote no schema member, and such a file reads as this version.
+const RetaskTurnsSchema = "niwa.retask-turns/v1"
+
+// RetaskTurns is the file.
+type RetaskTurns struct {
+	Schema    string       `json:"schema"`
 	SessionID string       `json:"session_id"`
 	Turns     []RetaskTurn `json:"turns"`
 }
+
+// olderPersonEvidence is the evidence of a turn that was a person's in a file
+// with no version.
+const olderPersonEvidence = "recorded as a person's in a file with no version"
 
 // MaxRetaskTurns is how many turns the file keeps, the newest ones: as many as
 // the ledger keeps entries, since a turn with no entry counts for nothing.
@@ -64,7 +76,9 @@ func RetaskTurnsPath(root, sessionID string) (string, error) {
 
 // RecordRetaskTurn adds turn to sessionID's file, under the session's state
 // lock and by temp file and rename. A file that can't be read is replaced by
-// one holding turn alone.
+// one holding turn alone. In a file with no version, a person's turn follows an
+// older niwa's rules, so it is kept as unknown: in a file that states its
+// version, person means what the definition says.
 func RecordRetaskTurn(ctx context.Context, root, sessionID string, turn RetaskTurn) error {
 	path, err := RetaskTurnsPath(root, sessionID)
 	if err != nil {
@@ -79,15 +93,23 @@ func RecordRetaskTurn(ctx context.Context, root, sessionID string, turn RetaskTu
 		return err
 	}
 	defer release()
-	turns, err := ReadRetaskTurns(root, sessionID)
+	file, err := readRetaskTurns(root, sessionID)
 	if err != nil {
-		turns = nil
+		file = RetaskTurns{}
+	}
+	turns := file.Turns
+	if file.Schema == "" {
+		for i := range turns {
+			if turns[i].By.IsPerson() {
+				turns[i].By = attribution.Attribution{Kind: attribution.Unknown, Evidence: olderPersonEvidence}
+			}
+		}
 	}
 	turns = append(turns, turn)
 	if drop := len(turns) - MaxRetaskTurns; drop > 0 {
 		turns = turns[drop:]
 	}
-	data, err := json.MarshalIndent(retaskTurns{SessionID: sessionID, Turns: turns}, "", "  ")
+	data, err := json.MarshalIndent(RetaskTurns{Schema: RetaskTurnsSchema, SessionID: sessionID, Turns: turns}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding the retask turns: %w", err)
 	}
@@ -111,48 +133,57 @@ func RecordRetaskTurn(ctx context.Context, root, sessionID string, turn RetaskTu
 // that wraps fs.ErrNotExist; any other error means a file is there and can't
 // be trusted.
 func ReadRetaskTurns(root, sessionID string) ([]RetaskTurn, error) {
+	file, err := readRetaskTurns(root, sessionID)
+	return file.Turns, err
+}
+
+// readRetaskTurns is ReadRetaskTurns with the version the file states.
+func readRetaskTurns(root, sessionID string) (RetaskTurns, error) {
 	path, err := RetaskTurnsPath(root, sessionID)
 	if err != nil {
-		return nil, err
+		return RetaskTurns{}, err
 	}
 	if err := checkLaunchStore(root, SessionStateDirName); err != nil {
-		return nil, err
+		return RetaskTurns{}, err
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return RetaskTurns{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return RetaskTurns{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("the retask turns are not a regular file")
+		return RetaskTurns{}, errors.New("the retask turns are not a regular file")
 	}
 	if err := checkOwnerMode(info, 0o600); err != nil {
-		return nil, fmt.Errorf("the retask turns: %w", err)
+		return RetaskTurns{}, fmt.Errorf("the retask turns: %w", err)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxRetaskTurnsBytes+1))
 	if err != nil {
-		return nil, err
+		return RetaskTurns{}, err
 	}
 	if len(data) > MaxRetaskTurnsBytes {
-		return nil, fmt.Errorf("the retask turns are larger than %d bytes", MaxRetaskTurnsBytes)
+		return RetaskTurns{}, fmt.Errorf("the retask turns are larger than %d bytes", MaxRetaskTurnsBytes)
 	}
-	var file retaskTurns
+	var file RetaskTurns
 	if err := json.Unmarshal(data, &file); err != nil {
-		return nil, errors.New("the retask turns do not parse")
+		return RetaskTurns{}, errors.New("the retask turns do not parse")
+	}
+	if file.Schema != "" && file.Schema != RetaskTurnsSchema {
+		return RetaskTurns{}, errors.New("the retask turns are of a version this niwa doesn't know")
 	}
 	if file.SessionID != sessionID {
-		return nil, errors.New("the retask turns name another session")
+		return RetaskTurns{}, errors.New("the retask turns name another session")
 	}
 	for _, turn := range file.Turns {
 		if err := turn.check(); err != nil {
-			return nil, err
+			return RetaskTurns{}, err
 		}
 	}
-	return file.Turns, nil
+	return file, nil
 }
 
 // check reports why r can't stand in the file, or nil. It holds a turn to the

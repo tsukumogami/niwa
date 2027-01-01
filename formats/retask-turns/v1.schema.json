@@ -1,0 +1,74 @@
+{
+  "type": "object",
+  "description": "The messages niwa retask sent to a session, with who asked for each, version 1. A prompt given to niwa resume isn't in it. The file is removed when the session's id changes; a missing file, or a message with no entry here, means that the sender isn't known. Any program of the same user can change the file, so nothing in it is proof.",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "niwa.retask-turns/v1"
+      ],
+      "description": "The version of this file. Check it before reading anything else. A file with no schema was written by an older niwa. It reads as version 1, except that person in it isn't to be taken for a person."
+    },
+    "session_id": {
+      "type": "string",
+      "description": "The session the messages were sent to. The file is named for it."
+    },
+    "turns": {
+      "type": "array",
+      "description": "The newest 32 messages at most, the oldest first.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When the message went out, an RFC 3339 time in UTC with up to nine decimal places. It is copied from the retask's entry in the ledger of the session-state file, so the two are the same instant."
+          },
+          "by": {
+            "type": "object",
+            "description": "Who asked for the message, as far as niwa could tell.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "agent",
+                  "unknown"
+                ],
+                "description": "person: niwa read every process above the caller and none was an agent. Of another user's process, and on macOS of a system program, it reads the names only. agent: niwa found an agent session behind the caller. unknown: niwa couldn't read everything, so it can't say; never take it for a person."
+              },
+              "session": {
+                "type": "string",
+                "description": "The id of the agent session. Absent when niwa couldn't name it, and always for a person or an unknown caller."
+              },
+              "evidence": {
+                "type": "string",
+                "description": "A short phrase for people on what niwa went by. Its wording can change at any release, so don't match on it."
+              }
+            },
+            "required": [
+              "kind",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          "text_sha256": {
+            "type": "string",
+            "description": "The SHA-256, in lowercase hex, of the text exactly as niwa handed it to Claude Code, with whatever niwa put ahead of the task. The text itself is never kept."
+          }
+        },
+        "required": [
+          "at",
+          "by",
+          "text_sha256"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "session_id",
+    "turns"
+  ],
+  "additionalProperties": false
+}

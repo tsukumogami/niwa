@@ -8,6 +8,13 @@
       "status": "written"
     },
     {
+      "format": "retask-turns",
+      "version": 1,
+      "states": "niwa.retask-turns/v1",
+      "file": "retask-turns/v1.schema.json",
+      "status": "written"
+    },
+    {
       "format": "session-mapping",
       "version": 1,
       "states": null,

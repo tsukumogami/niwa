@@ -1610,7 +1610,9 @@ Apart from the open question above, nothing in the removal check looks at how
 the session's last turn ended.
 
 The records sit beside the session's state file, as `<session id>.retask-turns`,
-at most 32 of them, and are removed with it. An older niwa never opens that file
+at most 32 of them, and are removed with it, and when the session's id changes.
+[The retask-turns file](program-results.md#the-retask-turns-file) has the format
+and says what each kind of caller means. An older niwa never opens that file
 and keeps the unit as it always did. A retask an older niwa runs leaves no
 record, so its turn keeps the unit too. When an older niwa removes the instance,
 the file stays behind and does nothing.

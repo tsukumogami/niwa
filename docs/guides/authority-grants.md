@@ -1158,6 +1158,9 @@ as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
 `niwa stop` and `niwa cleanup` go by the table, except that a caller it leaves
 unknown is a person there too, unless there is a sign of an agent
 ([program-results.md](program-results.md#stop-and-cleanup-from-an-app)).
+`niwa retask` keeps who asked for each message, and there a caller with no
+terminal is a person when every ancestor was read and nothing marks an agent
+([program-results.md](program-results.md#the-retask-turns-file)).
 
 | Placement | When |
 |-----------|------|
