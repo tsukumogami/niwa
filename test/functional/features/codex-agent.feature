@@ -557,6 +557,42 @@ Feature: prepare every instance for both agents
     And the Codex skills tree "demo" at "ws/tools/app" mirrors "ws/tools/mkt/plugins/demo"
     And the git status of every repo in instance "ws" is clean
 
+  @critical
+  Scenario: apply says when a marketplace declares a plugin from another repository
+    Given a clean niwa environment
+    And a local git server is set up
+    And a fake claude for plugin pre-warming
+    And a staged file ".claude-plugin/marketplace.json" with body:
+      """
+      {"name":"tools","plugins":[{"name":"demo","source":{"source":"github","repo":"example/demo"}}]}
+      """
+    And a source repo "mkt" exists with the staged files
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [claude]
+      plugins = ["demo@tools"]
+
+      [[claude.marketplaces]]
+      source = "repo:mkt/.claude-plugin/marketplace.json"
+
+      [repos.mkt]
+      url = "{repo:mkt}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    When I run "niwa create ws"
+    Then the exit code is 0
+    When I run "niwa apply --cascade ws"
+    Then the exit code is 0
+    And the error output contains "demo@tools"
+    And the error output contains "source that is not a folder"
+
   # ---------------------------------------------------------------------
   # The same trees one directory higher, at the instance root -- which is where
   # `niwa dispatch` puts a background worker's working directory, and the one

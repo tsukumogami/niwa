@@ -481,13 +481,27 @@ func resolvePluginRoot(pluginName, marketplaceName string, roots, errs map[strin
 	sort.Strings(names)
 
 	var lastReason MissingPluginRoot
+	var foundDeclaration bool
 	for _, name := range names {
 		marketplaceRoot := candidates[name]
-		source, ok := readPluginSourceDir(marketplaceRoot, pluginName)
-		if !ok {
-			lastReason = MissingPluginRoot{
-				Path:   marketplaceRoot,
-				Reason: fmt.Sprintf("marketplace %q is not on disk, or its manifest declares no plugin named %q", name, pluginName),
+		source, err := readPluginSourceDir(marketplaceRoot, name, pluginName)
+		if err != nil {
+			// Don't let an unrelated manifest error hide a declared source.
+			nonFolder := errors.Is(err, errNonFolderSource)
+			if nonFolder || !foundDeclaration {
+				lastReason = MissingPluginRoot{Path: marketplaceRoot, Reason: err.Error()}
+				foundDeclaration = nonFolder
+			}
+			continue
+		}
+		if source == "" {
+			// A later marketplace with no such entry shouldn't hide why
+			// another marketplace couldn't supply the plugin.
+			if lastReason.Reason == "" {
+				lastReason = MissingPluginRoot{
+					Path:   marketplaceRoot,
+					Reason: fmt.Sprintf("the manifest of marketplace %q declares no plugin named %q", name, pluginName),
+				}
 			}
 			continue
 		}
@@ -501,14 +515,19 @@ func resolvePluginRoot(pluginName, marketplaceName string, roots, errs map[strin
 		}
 
 		fi, statErr := os.Stat(root)
-		if statErr != nil || !fi.IsDir() {
-			lastReason = MissingPluginRoot{
-				Path:   root,
-				Reason: fmt.Sprintf("marketplace %q declares the plugin, but its source directory is not there", name),
-			}
-			continue
+		if statErr == nil && fi.IsDir() {
+			return root, MissingPluginRoot{}
 		}
-		return root, MissingPluginRoot{}
+		foundDeclaration = true
+		lastReason.Path = root
+		switch {
+		case statErr == nil:
+			lastReason.Reason = fmt.Sprintf("marketplace %q declares plugin %q, but its source is not a folder", name, pluginName)
+		case os.IsNotExist(statErr):
+			lastReason.Reason = fmt.Sprintf("marketplace %q declares plugin %q, but its source directory is not there", name, pluginName)
+		default:
+			lastReason.Reason = fmt.Sprintf("cannot inspect the source of plugin %q in marketplace %q: %v", pluginName, name, statErr)
+		}
 	}
 
 	if lastReason.Reason == "" {
@@ -520,15 +539,17 @@ func resolvePluginRoot(pluginName, marketplaceName string, roots, errs map[strin
 	return "", lastReason
 }
 
-// readPluginSourceDir reads the plugin's declared source directory from the
-// marketplace manifest. It returns ("", false) when the manifest is missing,
-// unparseable, declares no plugin by that name, or declares a source niwa
-// cannot turn into a local directory (an external source object, for instance)
-// -- every one of which is a case the caller reports rather than guesses past.
-func readPluginSourceDir(marketplaceRoot, pluginName string) (string, bool) {
+var errNonFolderSource = errors.New("a source that is not a folder in the marketplace")
+
+// readPluginSourceDir returns ("", nil) only when the manifest doesn't
+// declare the plugin. A plugin at the marketplace root has source ".".
+func readPluginSourceDir(marketplaceRoot, marketplaceName, pluginName string) (string, error) {
 	data, err := os.ReadFile(marketplaceManifestPath(marketplaceRoot))
 	if err != nil {
-		return "", false
+		if _, statErr := os.Stat(marketplaceRoot); os.IsNotExist(statErr) {
+			return "", fmt.Errorf("marketplace %q is not on disk", marketplaceName)
+		}
+		return "", fmt.Errorf("cannot read the manifest of marketplace %q: %w", marketplaceName, err)
 	}
 
 	var manifest struct {
@@ -538,7 +559,7 @@ func readPluginSourceDir(marketplaceRoot, pluginName string) (string, bool) {
 		} `json:"plugins"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return "", false
+		return "", fmt.Errorf("cannot parse the manifest of marketplace %q: %w", marketplaceName, err)
 	}
 
 	for _, p := range manifest.Plugins {
@@ -547,19 +568,19 @@ func readPluginSourceDir(marketplaceRoot, pluginName string) (string, bool) {
 		}
 		if len(p.Source) == 0 {
 			// An omitted source means the marketplace root is the plugin root.
-			return ".", true
+			return ".", nil
 		}
-		var source string
-		if err := json.Unmarshal(p.Source, &source); err != nil {
-			return "", false
+		var source *string
+		if err := json.Unmarshal(p.Source, &source); err != nil || source == nil {
+			return "", fmt.Errorf("marketplace %q declares plugin %q with %w", marketplaceName, pluginName, errNonFolderSource)
 		}
-		if source == "" {
-			return ".", true
+		if *source == "" {
+			return ".", nil
 		}
-		return source, true
+		return *source, nil
 	}
 
-	return "", false
+	return "", nil
 }
 
 // splitPluginEntry splits a configured plugin entry into its plugin name and

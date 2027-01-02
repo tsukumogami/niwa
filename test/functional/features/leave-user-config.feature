@@ -463,6 +463,7 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
     And the refusal reason is "environment-unusable"
     And the error output contains "declared plugins"
     And the error output contains "no copy of the plugin"
+    And the error output contains "niwa apply"
     And the error output contains "ghost"
     And the fake claude was not launched
     And no dispatch instance remains

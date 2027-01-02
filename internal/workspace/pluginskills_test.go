@@ -192,6 +192,88 @@ func TestResolvePluginTreesReportsWhatItCannotResolve(t *testing.T) {
 	}
 }
 
+func TestResolvePluginRootReportsTheMarketplaceProblem(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		onDisk         bool
+		manifest, want string
+	}{
+		{"absent marketplace", false, "", "is not on disk"},
+		{"missing manifest", true, "", "cannot read"},
+		{"bad manifest", true, "{", "cannot parse"},
+		{"other plugin", true, `{"plugins":[{"name":"other"}]}`, `declares no plugin named "demo"`},
+		{"null source", true, `{"plugins":[{"name":"demo","source":null}]}`, "not a folder"},
+		{"external source", true, `{"plugins":[{"name":"demo","source":{"source":"github","repo":"example/demo"}}]}`, `plugin "demo" with a source that is not a folder`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "tools")
+			if tc.onDisk {
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.manifest != "" {
+				writeMarketplaceTree(t, dir)
+				writeFile(t, marketplaceManifestPath(dir), tc.manifest)
+			}
+			root, missing := resolvePluginRoot("demo", "tools", map[string]string{"tools": dir}, nil)
+			if root != "" || missing.Path != dir {
+				t.Fatalf("root = %q, missing path = %q, want a failure at %q", root, missing.Path, dir)
+			}
+			if !strings.Contains(missing.Reason, `marketplace "tools"`) || !strings.Contains(missing.Reason, tc.want) {
+				t.Errorf("reason = %q, want %q for marketplace tools", missing.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolvePluginRootBareEntry(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	writeMarketplaceTree(t, first)
+	writeMarketplaceTree(t, second)
+	writeFile(t, marketplaceManifestPath(first), `{"plugins":[{"name":"demo","source":{"source":"npm"}}]}`)
+	roots := map[string]string{"a": first, "b": second}
+	// The second marketplace doesn't declare demo. Keep the first one's diagnosis.
+	if _, missing := resolvePluginRoot("demo", "", roots, nil); !strings.Contains(missing.Reason, "not a folder") {
+		t.Errorf("reason = %q, want the unsupported source", missing.Reason)
+	}
+	// A malformed manifest elsewhere shouldn't hide a known declaration either.
+	writeFile(t, marketplaceManifestPath(second), "{")
+	if _, missing := resolvePluginRoot("demo", "", roots, nil); missing.Path != first || !strings.Contains(missing.Reason, "not a folder") {
+		t.Errorf("got %v, want the unsupported source in marketplace a", missing)
+	}
+	// A usable copy in the second marketplace still wins.
+	writeFile(t, marketplaceManifestPath(second), `{"plugins":[{"name":"demo"}]}`)
+	if root, missing := resolvePluginRoot("demo", "", roots, nil); root != second || missing.Reason != "" {
+		t.Errorf("root = %q, reason = %q, want %q", root, missing.Reason, second)
+	}
+}
+
+func TestResolvePluginRootLocalSource(t *testing.T) {
+	tools, other := t.TempDir(), t.TempDir()
+	writeMarketplaceTree(t, tools)
+	writeMarketplaceTree(t, other)
+	writeFile(t, marketplaceManifestPath(tools), `{"plugins":[{"name":"demo","source":"./bundle"}]}`)
+	writeFile(t, marketplaceManifestPath(other), "{")
+	roots := map[string]string{"tools": tools, "z": other}
+	path := filepath.Join(tools, "bundle")
+
+	// A broken manifest elsewhere must not hide a matching entry.
+	_, missing := resolvePluginRoot("demo", "", roots, nil)
+	if missing.Path != path || !strings.Contains(missing.Reason, "source directory is not there") {
+		t.Errorf("missing directory: %v", missing)
+	}
+	writeFile(t, path, "a regular file")
+	for _, market := range []string{"tools", ""} {
+		root, missing := resolvePluginRoot("demo", market, roots, nil)
+		if root != "" || missing.Path != path ||
+			!strings.Contains(missing.Reason, `marketplace "tools" declares plugin "demo"`) ||
+			!strings.Contains(missing.Reason, "not a folder") {
+			t.Errorf("regular file, marketplace %q: root %q, missing %v", market, root, missing)
+		}
+	}
+}
+
 // TestResolvePluginTreesDoesNoNetworkWorkWithoutAFetcher covers the worktree
 // path, which re-delivers from what an instance apply already fetched.
 func TestResolvePluginTreesDoesNoNetworkWorkWithoutAFetcher(t *testing.T) {

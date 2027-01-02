@@ -139,7 +139,7 @@ func MergeDeclaredPlugins(callerEnv *Environment, instancePath string, instanceR
 		}
 	}
 	if len(quoted) > 0 {
-		return nil, declaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it", strings.Join(quoted, ", "))
+		return nil, declaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it. Run niwa apply to see why", strings.Join(quoted, ", "))
 	}
 
 	var dirs, names []string
